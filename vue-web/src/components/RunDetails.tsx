@@ -1014,7 +1014,7 @@ const RunDetails: React.FC<{ processId: string }> = ({ processId }) => {
                 {executionData.final_output_paths.map((file: string, index: number) => (
                   <a
                     key={index}
-                    href={file.startsWith('/users/') ? downloadWorkspaceUrl2(file) : downloadWorkspaceUrl3(file)}
+                    href={file.startsWith('/users/') ? downloadWorkspaceUrl3(file) : downloadWorkspaceUrl2(file)}
                     target="_blank"
                     rel="noopener noreferrer"
                     style={{
