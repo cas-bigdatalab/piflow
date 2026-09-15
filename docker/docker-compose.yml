@@ -1,6 +1,6 @@
 services:
   postgres:
-    image: postgres:15
+    image: registry.cn-hangzhou.aliyuncs.com/cnic-piflow/postgres:15
     container_name: piflow-postgres
     restart: unless-stopped
     environment:
@@ -12,11 +12,13 @@ services:
       interval: 10s
       timeout: 5s
       retries: 10
+      start_period: 10s
     volumes:
-      - piflow_postgres_data:/var/lib/postgresql/data
+      - ./postgres-data:/var/lib/postgresql/data:z
+#      - piflow_postgres_data:/var/lib/postgresql/data
 
   app:
-    image: piflow:2.0.0
+    image: registry.cn-hangzhou.aliyuncs.com/cnic-piflow/piflow:2.0.0
     build:
       context: ..
       dockerfile: docker/Dockerfile.app
@@ -42,5 +44,5 @@ services:
       - ./config/llm.yaml:/app/config/llm.yaml:ro
       - ./config/app.yaml:/app/config/app.yaml:ro
 
-volumes:
-  piflow_postgres_data:
+#volumes:
+  #piflow_postgres_data:
