@@ -1,0 +1,50 @@
+app:
+  app_name: Flow DeepAgent
+  debug: false
+  log_level: INFO
+  log_to_console: true
+  log_file: app.log
+  log_max_bytes: 5242880
+  log_backup_count: 5
+  port: 8081
+
+workspace:
+  root: ./workspace
+
+  dirs:
+    artifacts: artifacts
+    outputs: outputs
+    temp: temp
+    logs: logs
+
+piflow_engine:
+  sandbox_enabled: false
+
+minio:
+  endpoint: "10.0.82.141:9998"
+  access_key: "6wrkUf48t46XJd8KV1c8"
+  secret_key: "PoFt8Dm2VcPQq6VqRPZIDewQTajXgdjWfa6d9a2S"
+  secure: false
+  base_prefix: "corpus/output/piflow"
+
+community_server:
+  base_url: "10.0.87.111:8099"
+
+juicefs:
+  endpoint: "10.0.86.244:9000"
+  access_key: "minioadmin"
+  secret_key: "minioadmin"
+  secure: false
+  base_prefix: "corpus/output/piflow"
+
+corpus_route:
+  base_url: "http://10.0.82.213:7003"
+
+rustfs_admin:
+  base_url: "http://10.0.85.201:9001"
+  access_key: "rustfsadmin"
+  secret_key: "rustfsadmin"
+  session_token: ""
+  service: "s3"
+  region: "us-east-1"
+  timeout_seconds: 30

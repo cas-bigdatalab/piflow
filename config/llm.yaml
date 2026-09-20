@@ -8,10 +8,10 @@
 #  model: gpt-5.4
 #  temperature: 0
 
-llm:
-  provider: dashscope
-  model: qwen3.5-plus
-  temperature: 0
+#llm:
+#  provider: dashscope
+#  model: qwen3.5-plus
+#  temperature: 0
 
 #llm:
 #  provider: dashscope
@@ -29,10 +29,10 @@ llm:
 #  model: qwen3.5
 #  temperature: 0
 
-#llm:
-#  provider: deepseek
-#  model: deepseek-v4-flash
-#  temperature: 0
+llm:
+  provider: deepseek
+  model: deepseek-v4.1-flash
+  temperature: 0
 
 providers:
   dashscope:
@@ -48,5 +48,5 @@ providers:
     api_key_env: GLM_API_KEY
   
   deepseek:
-    base_url: https://api.deepseek.com/v1
+    base_url: https://api.relayrouter.ai/v1
     api_key_env: DEEPSEEK_API_KEY
