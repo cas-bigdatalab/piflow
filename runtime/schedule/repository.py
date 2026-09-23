@@ -40,6 +40,7 @@ SCHEDULE_DDL_STATEMENTS = [
         misfire_policy VARCHAR(32) NOT NULL DEFAULT 'SKIP',
         max_running_instances INTEGER NOT NULL DEFAULT 1,
         concurrency_policy VARCHAR(32) NOT NULL DEFAULT 'SKIP_CURRENT',
+        description TEXT,
         status VARCHAR(32) NOT NULL DEFAULT 'DRAFT',
         next_fire_time TIMESTAMPTZ,
         last_fire_time TIMESTAMPTZ,
@@ -74,6 +75,8 @@ SCHEDULE_DDL_STATEMENTS = [
     "CREATE INDEX IF NOT EXISTS idx_schedule_job_due ON schedule_job(status, next_fire_time)",
     "CREATE INDEX IF NOT EXISTS idx_schedule_job_owner_status ON schedule_job(owner_id, status)",
     "CREATE INDEX IF NOT EXISTS idx_schedule_job_dag_task ON schedule_job(dag_task_id, status)",
+    # 旧表增量迁移：新增 description 字段（CREATE TABLE IF NOT EXISTS 不会对已存在的表加列）
+    "ALTER TABLE schedule_job ADD COLUMN IF NOT EXISTS description TEXT",
     """
     CREATE TABLE IF NOT EXISTS schedule_run (
         id BIGSERIAL PRIMARY KEY,
@@ -150,6 +153,7 @@ def _row_to_schedule_job(row: dict) -> ScheduleJob:
         misfire_policy=row["misfire_policy"],
         max_running_instances=row["max_running_instances"],
         concurrency_policy=row["concurrency_policy"],
+        description=row["description"],
         status=row["status"],
         next_fire_time=row["next_fire_time"],
         last_fire_time=row["last_fire_time"],
@@ -197,6 +201,7 @@ def create_schedule_job(
     misfire_policy: str = MisfirePolicy.SKIP,
     max_running_instances: int = 1,
     concurrency_policy: str = ConcurrencyPolicy.SKIP_CURRENT,
+    description: str | None = None,
     payload_json: dict | None = None,
     schedule_job_id: str | None = None,
 ) -> ScheduleJob:
@@ -246,13 +251,14 @@ def create_schedule_job(
                         misfire_policy,
                         max_running_instances,
                         concurrency_policy,
+                        description,
                         status,
                         next_fire_time,
                         last_fire_time,
                         payload_json
                     )
                     VALUES (
-                        %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s
+                        %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s
                     )
                     RETURNING
                         schedule_job_id,
@@ -269,6 +275,7 @@ def create_schedule_job(
                         misfire_policy,
                         max_running_instances,
                         concurrency_policy,
+                        description,
                         status,
                         next_fire_time,
                         last_fire_time,
@@ -291,6 +298,7 @@ def create_schedule_job(
                         misfire_policy,
                         max_running_instances,
                         concurrency_policy,
+                        description,
                         status,
                         resolved_next_fire_time,
                         last_fire_time,
@@ -320,6 +328,7 @@ def _select_schedule_job_row(cursor, schedule_job_id: str, owner_id: str | None 
             misfire_policy,
             max_running_instances,
             concurrency_policy,
+            description,
             status,
             next_fire_time,
             last_fire_time,
@@ -379,6 +388,7 @@ def _update_schedule_job(
             misfire_policy,
             max_running_instances,
             concurrency_policy,
+            description,
             status,
             next_fire_time,
             last_fire_time,
@@ -464,6 +474,7 @@ def list_schedule_jobs(
                     misfire_policy,
                     max_running_instances,
                     concurrency_policy,
+                    description,
                     status,
                     next_fire_time,
                     last_fire_time,
@@ -499,6 +510,7 @@ def update_schedule_job(
     misfire_policy: str | None = None,
     max_running_instances: int | None = None,
     concurrency_policy: str | None = None,
+    description: str | None = None,
     payload_json: dict | None = None,
 ) -> ScheduleJob:
     current = get_schedule_job_by_id(schedule_job_id, owner_id=owner_id)
@@ -548,6 +560,8 @@ def update_schedule_job(
         if concurrency_policy not in ConcurrencyPolicy.ALL:
             raise ValueError(f"unsupported concurrency policy: {concurrency_policy}")
         updates["concurrency_policy"] = concurrency_policy
+    if description is not None:
+        updates["description"] = description
     if payload_json is not None:
         updates["payload_json"] = payload_json
     if not updates:
@@ -692,6 +706,7 @@ def _schedule_job_select_sql() -> str:
             misfire_policy,
             max_running_instances,
             concurrency_policy,
+            description,
             status,
             next_fire_time,
             last_fire_time,

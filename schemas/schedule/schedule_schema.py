@@ -22,6 +22,8 @@ class CreateScheduleRequest(BaseModel):
     misfire_policy: str = "SKIP"
     max_running_instances: int = 1
     concurrency_policy: str = "SKIP_CURRENT"
+    # 定时任务描述（如"xxx任务定时任务，进行xxxx计划"），可选
+    description: Optional[str] = None
     payload_json: Optional[dict] = None
 
 
@@ -35,6 +37,8 @@ class UpdateScheduleRequest(BaseModel):
     misfire_policy: Optional[str] = None
     max_running_instances: Optional[int] = None
     concurrency_policy: Optional[str] = None
+    # 定时任务描述；None 表示不改，传字符串（含空串）则更新为该值
+    description: Optional[str] = None
     payload_json: Optional[dict] = None
 
 

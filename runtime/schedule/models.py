@@ -22,6 +22,7 @@ class ScheduleJob:
     misfire_policy: str = "SKIP"
     max_running_instances: int = 1
     concurrency_policy: str = "SKIP_CURRENT"
+    description: str | None = None
     next_fire_time: datetime | None = None
     last_fire_time: datetime | None = None
     payload_json: dict[str, Any] = field(default_factory=dict)

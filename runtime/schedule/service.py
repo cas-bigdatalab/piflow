@@ -203,6 +203,7 @@ def create_schedule_job(
     misfire_policy: str = MisfirePolicy.FIRE_ONCE,
     max_running_instances: int = 1,
     concurrency_policy: str = ConcurrencyPolicy.SKIP_CURRENT,
+    description: str | None = None,
     payload_json: dict[str, Any] | None = None,
 ):
     owner_id = _require_user(owner_id)
@@ -259,6 +260,7 @@ def create_schedule_job(
         misfire_policy=misfire_policy,
         max_running_instances=max_running_instances,
         concurrency_policy=concurrency_policy,
+        description=description,
         payload_json=payload_json,
     )
 
@@ -275,6 +277,7 @@ def update_schedule_job(
     misfire_policy: str | None = None,
     max_running_instances: int | None = None,
     concurrency_policy: str | None = None,
+    description: str | None = None,
     payload_json: dict[str, Any] | None = None,
 ):
     owner_id = _require_user(owner_id)
@@ -299,6 +302,7 @@ def update_schedule_job(
         misfire_policy=misfire_policy,
         max_running_instances=max_running_instances,
         concurrency_policy=concurrency_policy,
+        description=description,
         payload_json=payload_json,
     )
 

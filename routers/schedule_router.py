@@ -44,6 +44,7 @@ def _job_to_dict(job: ScheduleJob) -> dict:
         "misfire_policy": job.misfire_policy,
         "max_running_instances": job.max_running_instances,
         "concurrency_policy": job.concurrency_policy,
+        "description": job.description,
         "status": job.status,
         "next_fire_time": job.next_fire_time,
         "last_fire_time": job.last_fire_time,
@@ -100,6 +101,7 @@ async def create_schedule_api(
             misfire_policy=req.misfire_policy,
             max_running_instances=req.max_running_instances,
             concurrency_policy=req.concurrency_policy,
+            description=req.description,
             payload_json=req.payload_json,
         )
         return {"message": "success", "result": _job_to_dict(job), "code": 200}
@@ -177,6 +179,7 @@ async def update_schedule_api(
             misfire_policy=req.misfire_policy,
             max_running_instances=req.max_running_instances,
             concurrency_policy=req.concurrency_policy,
+            description=req.description,
             payload_json=req.payload_json,
         )
         return {"message": "success", "result": _job_to_dict(job), "code": 200}
