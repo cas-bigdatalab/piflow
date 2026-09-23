@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from datetime import datetime
 from typing import Any
+from zoneinfo import ZoneInfo
 
 from database.postgres import get_connection
 from psycopg2.extras import RealDictCursor
