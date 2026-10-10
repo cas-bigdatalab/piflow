@@ -24,14 +24,14 @@
     },
     {
       "name": "text_columns",
-      "role": "config",
+      "role": "data",
       "type": "string",
       "required": false,
       "description": "处理的文本列，逗号分隔；默认全部字符串列"
     },
     {
       "name": "disable_date",
-      "role": "config",
+      "role": "data",
       "type": "string",
       "required": false,
       "default": "False",
@@ -39,7 +39,7 @@
     },
     {
       "name": "disable_currency",
-      "role": "config",
+      "role": "data",
       "type": "string",
       "required": false,
       "default": "False",

@@ -23,14 +23,14 @@
     },
     {
       "name": "text_columns",
-      "role": "config",
+      "role": "data",
       "type": "string",
       "required": false,
       "description": "处理的文本列，逗号分隔；默认全部字符串列"
     },
     {
       "name": "min_repeat",
-      "role": "config",
+      "role": "data",
       "type": "string",
       "required": false,
       "description": "最小连续重复次数（默认4），低于此值不视为装饰行"

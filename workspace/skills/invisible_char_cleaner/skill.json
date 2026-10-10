@@ -23,14 +23,14 @@
     },
     {
       "name": "text_columns",
-      "role": "config",
+      "role": "data",
       "type": "string",
       "required": false,
       "description": "处理的文本列，逗号分隔；默认全部字符串列"
     },
     {
       "name": "keep_format",
-      "role": "config",
+      "role": "data",
       "type": "string",
       "required": false,
       "description": "保留零宽连接符/非连接符（ZWJ/ZWNJ），用于保留阿拉伯文/梵文等连字格式"

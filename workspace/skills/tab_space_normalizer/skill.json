@@ -23,14 +23,14 @@
     },
     {
       "name": "text_columns",
-      "role": "config",
+      "role": "data",
       "type": "string",
       "required": false,
       "description": "处理的文本列，逗号分隔"
     },
     {
       "name": "tab_width",
-      "role": "config",
+      "role": "data",
       "type": "string",
       "required": false,
       "default": "4",
@@ -38,7 +38,7 @@
     },
     {
       "name": "strip_trailing",
-      "role": "config",
+      "role": "data",
       "type": "string",
       "required": false,
       "default": "True",
@@ -46,7 +46,7 @@
     },
     {
       "name": "dedent",
-      "role": "config",
+      "role": "data",
       "type": "string",
       "required": false,
       "default": "False",

@@ -24,7 +24,7 @@
     },
     {
       "name": "merge_repeated",
-      "role": "config",
+      "role": "data",
       "type": "string",
       "required": false,
       "default": "True",
@@ -32,7 +32,7 @@
     },
     {
       "name": "max_repeat",
-      "role": "config",
+      "role": "data",
       "type": "string",
       "required": false,
       "default": "1",
@@ -40,7 +40,7 @@
     },
     {
       "name": "normalize_width",
-      "role": "config",
+      "role": "data",
       "type": "string",
       "required": false,
       "default": "auto",
@@ -48,7 +48,7 @@
     },
     {
       "name": "normalize_quotes",
-      "role": "config",
+      "role": "data",
       "type": "string",
       "required": false,
       "default": "True",
@@ -56,7 +56,7 @@
     },
     {
       "name": "quote_style",
-      "role": "config",
+      "role": "data",
       "type": "string",
       "required": false,
       "default": "chinese",
@@ -64,7 +64,7 @@
     },
     {
       "name": "normalize_ellipsis",
-      "role": "config",
+      "role": "data",
       "type": "string",
       "required": false,
       "default": "True",
@@ -72,7 +72,7 @@
     },
     {
       "name": "remove_space_around_punct",
-      "role": "config",
+      "role": "data",
       "type": "string",
       "required": false,
       "default": "True",
@@ -80,7 +80,7 @@
     },
     {
       "name": "text_field",
-      "role": "config",
+      "role": "data",
       "type": "string",
       "required": false,
       "default": "text",

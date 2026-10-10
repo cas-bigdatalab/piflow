@@ -23,7 +23,7 @@
     },
     {
       "name": "text_columns",
-      "role": "config",
+      "role": "data",
       "type": "string",
       "required": false,
       "default": "",
@@ -31,7 +31,7 @@
     },
     {
       "name": "norm_form",
-      "role": "config",
+      "role": "data",
       "type": "string",
       "required": false,
       "default": "",
@@ -39,7 +39,7 @@
     },
     {
       "name": "keep_newlines",
-      "role": "config",
+      "role": "data",
       "type": "string",
       "required": false,
       "default": "False",

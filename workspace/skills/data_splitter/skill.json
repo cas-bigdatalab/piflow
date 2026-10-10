@@ -22,12 +22,14 @@
     },
     {
       "name": "ratios",
+      "role": "data",
       "type": "string",
       "required": true,
       "description": "分割比例，逗号分隔（如0.7,0.2,0.1）"
     },
     {
       "name": "stratify_field",
+      "role": "data",
       "type": "string",
       "required": false,
       "default": "",
@@ -35,6 +37,7 @@
     },
     {
       "name": "seed",
+      "role": "data",
       "type": "string",
       "required": false,
       "default": "42",
@@ -42,6 +45,7 @@
     },
     {
       "name": "log_file",
+      "role": "data",
       "type": "string",
       "required": false,
       "default": "",

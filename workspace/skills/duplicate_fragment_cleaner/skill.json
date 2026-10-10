@@ -23,6 +23,7 @@
     },
     {
       "name": "text_field",
+      "role": "data",
       "type": "string",
       "required": false,
       "default": "text",
@@ -30,6 +31,7 @@
     },
     {
       "name": "min_fragment_length",
+      "role": "data",
       "type": "string",
       "required": false,
       "default": "30",
@@ -37,6 +39,7 @@
     },
     {
       "name": "max_fragment_length",
+      "role": "data",
       "type": "string",
       "required": false,
       "default": "500",
@@ -44,6 +47,7 @@
     },
     {
       "name": "similarity_threshold",
+      "role": "data",
       "type": "string",
       "required": false,
       "default": "0.88",
@@ -51,6 +55,7 @@
     },
     {
       "name": "keep_first",
+      "role": "data",
       "type": "string",
       "required": false,
       "default": "True",
@@ -58,6 +63,7 @@
     },
     {
       "name": "mark_cleaned",
+      "role": "data",
       "type": "string",
       "required": false,
       "default": "True",
@@ -65,6 +71,7 @@
     },
     {
       "name": "log_file",
+      "role": "data",
       "type": "string",
       "required": false,
       "default": "",

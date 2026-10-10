@@ -23,56 +23,56 @@
     },
     {
       "name": "check_field",
-      "role": "config",
+      "role": "data",
       "type": "string",
       "required": true,
       "description": "检测字段名"
     },
     {
       "name": "time_field",
-      "role": "config",
+      "role": "data",
       "type": "string",
       "required": true,
       "description": "时间字段名"
     },
     {
       "name": "time_format",
-      "role": "config",
+      "role": "data",
       "type": "string",
       "required": true,
       "description": "时间格式（如 %Y-%m-%d %H:%M:%S）"
     },
     {
       "name": "jump_threshold",
-      "role": "config",
+      "role": "data",
       "type": "string",
       "required": false,
       "description": "突变跳点阈值（相邻变化绝对值上限），默认不限制"
     },
     {
       "name": "window_size",
-      "role": "config",
+      "role": "data",
       "type": "string",
       "required": false,
       "description": "振荡检测窗口大小（默认5），窗口内方向反转次数超限即标记"
     },
     {
       "name": "oscillation_limit",
-      "role": "config",
+      "role": "data",
       "type": "string",
       "required": false,
       "description": "窗口内允许的最大方向反转次数（默认2）"
     },
     {
       "name": "qc_mark",
-      "role": "config",
+      "role": "data",
       "type": "string",
       "required": true,
       "description": "质控标识"
     },
     {
       "name": "mark_field_name",
-      "role": "config",
+      "role": "data",
       "type": "string",
       "required": false,
       "description": "质控标识字段名（默认QC0000）"

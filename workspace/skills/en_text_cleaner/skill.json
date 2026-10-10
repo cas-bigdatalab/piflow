@@ -23,6 +23,7 @@
     },
     {
       "name": "text_field",
+      "role": "data",
       "type": "string",
       "required": false,
       "default": "text",
@@ -30,6 +31,7 @@
     },
     {
       "name": "expand_abbreviations",
+      "role": "data",
       "type": "string",
       "required": false,
       "default": "True",
@@ -37,6 +39,7 @@
     },
     {
       "name": "fix_spelling",
+      "role": "data",
       "type": "string",
       "required": false,
       "default": "True",
@@ -44,6 +47,7 @@
     },
     {
       "name": "normalize_case",
+      "role": "data",
       "type": "string",
       "required": false,
       "default": "False",
@@ -51,6 +55,7 @@
     },
     {
       "name": "mark_cleaned",
+      "role": "data",
       "type": "string",
       "required": false,
       "default": "True",
@@ -58,6 +63,7 @@
     },
     {
       "name": "custom_abbreviations",
+      "role": "data",
       "type": "string",
       "required": false,
       "default": "",
@@ -65,6 +71,7 @@
     },
     {
       "name": "custom_spellings",
+      "role": "data",
       "type": "string",
       "required": false,
       "default": "",

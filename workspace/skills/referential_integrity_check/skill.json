@@ -23,35 +23,35 @@
     },
     {
       "name": "check_field",
-      "role": "config",
+      "role": "data",
       "type": "string",
       "required": true,
       "description": "子表检查字段"
     },
     {
       "name": "reference_path",
-      "role": "config",
+      "role": "data",
       "type": "string",
       "required": false,
       "description": "外部参考表路径；不指定则使用同表中的 reference_column"
     },
     {
       "name": "reference_column",
-      "role": "config",
+      "role": "data",
       "type": "string",
       "required": true,
       "description": "参考列名"
     },
     {
       "name": "qc_mark",
-      "role": "config",
+      "role": "data",
       "type": "string",
       "required": true,
       "description": "质控标识"
     },
     {
       "name": "mark_field_name",
-      "role": "config",
+      "role": "data",
       "type": "string",
       "required": false,
       "default": "QC0000",

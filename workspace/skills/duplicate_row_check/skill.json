@@ -23,21 +23,21 @@
     },
     {
       "name": "dup_columns",
-      "role": "config",
+      "role": "data",
       "type": "string",
       "required": false,
       "description": "检测列，逗号分隔；不指定则全列比较"
     },
     {
       "name": "qc_mark",
-      "role": "config",
+      "role": "data",
       "type": "string",
       "required": true,
       "description": "质控标识"
     },
     {
       "name": "mark_field_name",
-      "role": "config",
+      "role": "data",
       "type": "string",
       "required": false,
       "description": "质控标识字段名",

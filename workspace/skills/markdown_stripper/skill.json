@@ -23,7 +23,7 @@
     },
     {
       "name": "no_code_blocks",
-      "role": "config",
+      "role": "data",
       "type": "string",
       "required": false,
       "default": "False",
@@ -31,7 +31,7 @@
     },
     {
       "name": "no_images",
-      "role": "config",
+      "role": "data",
       "type": "string",
       "required": false,
       "default": "False",
@@ -39,7 +39,7 @@
     },
     {
       "name": "no_tables",
-      "role": "config",
+      "role": "data",
       "type": "string",
       "required": false,
       "default": "False",

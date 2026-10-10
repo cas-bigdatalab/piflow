@@ -7,12 +7,37 @@
   "script_path": "scripts/scichem_normalizer.py",
   "entrypoint": "python scripts/scichem_normalizer.py",
   "input_params": [
-    {"name": "input_path", "role": "input_data", "type": "string", "required": true, "description": "输入文件路径"},
-    {"name": "output_path", "role": "output_data", "type": "string", "required": true, "description": "输出文件路径"},
-    {"name": "text_columns", "role": "config", "type": "string", "required": false, "description": "处理的文本列，逗号分隔；默认全部字符串列"}
+    {
+      "name": "input_path",
+      "role": "input_data",
+      "type": "string",
+      "required": true,
+      "description": "输入文件路径"
+    },
+    {
+      "name": "output_path",
+      "role": "output_data",
+      "type": "string",
+      "required": true,
+      "description": "输出文件路径"
+    },
+    {
+      "name": "text_columns",
+      "role": "data",
+      "type": "string",
+      "required": false,
+      "description": "处理的文本列，逗号分隔；默认全部字符串列"
+    }
   ],
   "output_params": [
-    {"name": "output_path", "role": "output_data", "type": "string", "required": true, "default": "scichem_normalizer_output.csv", "description": "规整后的文件"}
+    {
+      "name": "output_path",
+      "role": "output_data",
+      "type": "string",
+      "required": true,
+      "default": "scichem_normalizer_output.csv",
+      "description": "规整后的文件"
+    }
   ],
   "command_template": [
     "python",

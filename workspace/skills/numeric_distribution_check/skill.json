@@ -23,7 +23,7 @@
     },
     {
       "name": "mode",
-      "role": "config",
+      "role": "data",
       "type": "string",
       "required": false,
       "default": "numeric",
@@ -31,7 +31,7 @@
     },
     {
       "name": "value_field",
-      "role": "config",
+      "role": "data",
       "type": "string",
       "required": false,
       "default": "",
@@ -39,7 +39,7 @@
     },
     {
       "name": "stat_constraints",
-      "role": "config",
+      "role": "data",
       "type": "string",
       "required": false,
       "default": "",
@@ -47,7 +47,7 @@
     },
     {
       "name": "category_field",
-      "role": "config",
+      "role": "data",
       "type": "string",
       "required": false,
       "default": "",
@@ -55,7 +55,7 @@
     },
     {
       "name": "max_categories",
-      "role": "config",
+      "role": "data",
       "type": "string",
       "required": false,
       "default": "0",
@@ -63,7 +63,7 @@
     },
     {
       "name": "max_single_ratio",
-      "role": "config",
+      "role": "data",
       "type": "string",
       "required": false,
       "default": "0",
@@ -71,14 +71,14 @@
     },
     {
       "name": "qc_mark",
-      "role": "config",
+      "role": "data",
       "type": "string",
       "required": true,
       "description": "质控标识"
     },
     {
       "name": "mark_field_name",
-      "role": "config",
+      "role": "data",
       "type": "string",
       "required": false,
       "default": "QC0000",

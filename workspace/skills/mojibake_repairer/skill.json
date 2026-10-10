@@ -23,21 +23,21 @@
     },
     {
       "name": "text_columns",
-      "role": "config",
+      "role": "data",
       "type": "string",
       "required": false,
       "description": "处理的文本列，逗号分隔；默认全部字符串列"
     },
     {
       "name": "min_score",
-      "role": "config",
+      "role": "data",
       "type": "string",
       "required": false,
       "description": "最小修复评分阈值(0-1)，低于此值不替换原文（默认0.6）"
     },
     {
       "name": "chain",
-      "role": "config",
+      "role": "data",
       "type": "string",
       "required": false,
       "description": "手动指定编码修复链，如 gbk:utf-8；不指定则自动检测"

@@ -23,21 +23,21 @@
     },
     {
       "name": "constraints",
-      "role": "config",
+      "role": "data",
       "type": "string",
       "required": true,
       "description": "约束表达式，逗号分隔。格式：左字段,运算符,右字段。如 start,<,end 或 min,<=,max"
     },
     {
       "name": "qc_mark",
-      "role": "config",
+      "role": "data",
       "type": "string",
       "required": true,
       "description": "质控标识"
     },
     {
       "name": "mark_field_name",
-      "role": "config",
+      "role": "data",
       "type": "string",
       "required": false,
       "description": "质控标识字段名（默认QC0000）"

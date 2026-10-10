@@ -22,6 +22,7 @@
     },
     {
       "name": "num_splits",
+      "role": "data",
       "type": "string",
       "required": false,
       "default": "0",
@@ -29,6 +30,7 @@
     },
     {
       "name": "chunk_size",
+      "role": "data",
       "type": "string",
       "required": false,
       "default": "1000",
@@ -36,6 +38,7 @@
     },
     {
       "name": "output_prefix",
+      "role": "data",
       "type": "string",
       "required": false,
       "default": "split",
@@ -43,6 +46,7 @@
     },
     {
       "name": "shuffle",
+      "role": "data",
       "type": "string",
       "required": false,
       "default": "False",
@@ -50,6 +54,7 @@
     },
     {
       "name": "random_seed",
+      "role": "data",
       "type": "string",
       "required": false,
       "default": "42",

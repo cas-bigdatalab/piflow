@@ -23,21 +23,21 @@
     },
     {
       "name": "text_columns",
-      "role": "config",
+      "role": "data",
       "type": "string",
       "required": false,
       "description": "处理的文本列，逗号分隔；默认全部字符串列"
     },
     {
       "name": "dict_path",
-      "role": "config",
+      "role": "data",
       "type": "string",
       "required": false,
       "description": "缩略语词典路径，支持 json/csv/tsv"
     },
     {
       "name": "keep_abbr",
-      "role": "config",
+      "role": "data",
       "type": "string",
       "required": false,
       "description": "是否在全称后保留原缩写"

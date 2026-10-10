@@ -22,12 +22,14 @@
     },
     {
       "name": "method",
+      "role": "data",
       "type": "string",
       "required": true,
       "description": "采样方式：interval/count"
     },
     {
       "name": "interval",
+      "role": "data",
       "type": "string",
       "required": false,
       "default": "0",
@@ -35,6 +37,7 @@
     },
     {
       "name": "count",
+      "role": "data",
       "type": "string",
       "required": false,
       "default": "0",
@@ -42,6 +45,7 @@
     },
     {
       "name": "start_offset",
+      "role": "data",
       "type": "string",
       "required": false,
       "default": "0",
@@ -49,6 +53,7 @@
     },
     {
       "name": "log_file",
+      "role": "data",
       "type": "string",
       "required": false,
       "description": "日志文件路径"

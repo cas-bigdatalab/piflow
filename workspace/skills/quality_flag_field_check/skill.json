@@ -23,28 +23,28 @@
     },
     {
       "name": "flag_field_name",
-      "role": "config",
+      "role": "data",
       "type": "string",
       "required": true,
       "description": "质量标识字段名"
     },
     {
       "name": "valid_values",
-      "role": "config",
+      "role": "data",
       "type": "string",
       "required": false,
       "description": "合法标识值列表，逗号分隔（如：PASS,FAIL,WARN）；为空则只检查存在性和非空"
     },
     {
       "name": "qc_mark",
-      "role": "config",
+      "role": "data",
       "type": "string",
       "required": true,
       "description": "质控标识"
     },
     {
       "name": "mark_field_name",
-      "role": "config",
+      "role": "data",
       "type": "string",
       "required": false,
       "description": "质控标识字段名（默认QC0000）"

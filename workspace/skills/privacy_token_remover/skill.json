@@ -24,14 +24,14 @@
     },
     {
       "name": "text_columns",
-      "role": "config",
+      "role": "data",
       "type": "string",
       "required": false,
       "description": "处理的文本列，逗号分隔；默认全部字符串列"
     },
     {
       "name": "remove_email",
-      "role": "config",
+      "role": "data",
       "type": "string",
       "required": false,
       "default": "False",
@@ -39,7 +39,7 @@
     },
     {
       "name": "remove_ip",
-      "role": "config",
+      "role": "data",
       "type": "string",
       "required": false,
       "default": "False",
@@ -47,7 +47,7 @@
     },
     {
       "name": "remove_phone",
-      "role": "config",
+      "role": "data",
       "type": "string",
       "required": false,
       "default": "False",
@@ -55,7 +55,7 @@
     },
     {
       "name": "replace_token",
-      "role": "config",
+      "role": "data",
       "type": "string",
       "required": false,
       "default": "",

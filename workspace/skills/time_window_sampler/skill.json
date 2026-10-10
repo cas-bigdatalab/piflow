@@ -22,24 +22,28 @@
     },
     {
       "name": "time_field",
+      "role": "data",
       "type": "string",
       "required": true,
       "description": "时间字段名"
     },
     {
       "name": "window_size",
+      "role": "data",
       "type": "string",
       "required": true,
       "description": "窗口大小（如1d, 2h, 1m, 1w）"
     },
     {
       "name": "time_format",
+      "role": "data",
       "type": "string",
       "required": false,
       "description": "时间格式字符串"
     },
     {
       "name": "sample_per_window",
+      "role": "data",
       "type": "string",
       "required": false,
       "default": "1",
@@ -47,6 +51,7 @@
     },
     {
       "name": "log_file",
+      "role": "data",
       "type": "string",
       "required": false,
       "description": "日志文件路径"

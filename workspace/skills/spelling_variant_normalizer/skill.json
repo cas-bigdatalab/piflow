@@ -23,21 +23,21 @@
     },
     {
       "name": "text_columns",
-      "role": "config",
+      "role": "data",
       "type": "string",
       "required": false,
       "description": "处理的文本列，逗号分隔；默认全部字符串列"
     },
     {
       "name": "direction",
-      "role": "config",
+      "role": "data",
       "type": "string",
       "required": false,
       "description": "转换方向：british_to_american（默认）或 american_to_british"
     },
     {
       "name": "custom_dict",
-      "role": "config",
+      "role": "data",
       "type": "string",
       "required": false,
       "description": "自定义词典文件路径（JSON/CSV/TSV）"
