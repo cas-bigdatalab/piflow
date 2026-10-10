@@ -12,6 +12,7 @@ class DagSkill:
         file_path: str = None,
         input_params: dict = None,
         output_params: dict = None,
+        dynamic_ports: dict = None,
         skill_type: str = None,
         language: str = None,
         command: str = None,
@@ -33,6 +34,7 @@ class DagSkill:
         self.file_path = file_path
         self.input_params = input_params or {}
         self.output_params = output_params or {}
+        self.dynamic_ports = dynamic_ports or {}
         self.skill_type = skill_type
         self.language = language
         self.command = command

@@ -1,3 +1,4 @@
+import json
 import logging
 import re
 import shutil
@@ -227,6 +228,7 @@ def insert_dag_skill(
     file_path: str = "",
     input_params: dict = None,
     output_params: dict = None,
+    dynamic_ports: dict = None,
     skill_type: str = "",
     language: str = "",
     command: str = "",
@@ -249,11 +251,11 @@ def insert_dag_skill(
                         """
                         INSERT INTO dag_skills (
                             skill_id, skill_name, name_zh, description, skill_path, file_path,
-                            input_params, output_params, skill_type,
+                            input_params, output_params, dynamic_ports, skill_type,
                             language, command, icon_path, version,
                             disciplinary_field, publisher
                         )
-                        VALUES (%s, %s, %s, %s, %s, %s, %s::jsonb, %s::jsonb, %s, %s, %s, %s, %s, %s, %s)
+                        VALUES (%s, %s, %s, %s, %s, %s, %s::jsonb, %s::jsonb, %s::jsonb, %s, %s, %s, %s, %s, %s, %s)
 
 
                         ON CONFLICT (skill_name, version)
@@ -266,6 +268,7 @@ def insert_dag_skill(
                             file_path = EXCLUDED.file_path,
                             input_params = EXCLUDED.input_params,
                             output_params = EXCLUDED.output_params,
+                            dynamic_ports = EXCLUDED.dynamic_ports,
                             skill_type = EXCLUDED.skill_type,
                             language = EXCLUDED.language,
                             command = EXCLUDED.command,
@@ -280,6 +283,7 @@ def insert_dag_skill(
                             skill_id, skill_name, name_zh, description, skill_path or "", file_path or "",
                             psycopg2.extras.Json(input_params or {}),
                             psycopg2.extras.Json(output_params or {}),
+                            psycopg2.extras.Json(dynamic_ports or {}),
                             skill_type, language or "", command or "", icon_path, version,
                             disciplinary_field, publisher,
                         ),
@@ -365,6 +369,18 @@ def _parse_dag_skill_frontmatter(skill_dir: Path) -> Optional[dict]:
         return None
 
 
+def _load_dynamic_ports_from_skill_json(skill_dir: Path) -> dict:
+    """从 skill.json 读取 dynamic_ports 字段，不存在时返回空 dict。"""
+    skill_json_path = skill_dir / "skill.json"
+    if not skill_json_path.exists():
+        return {}
+    try:
+        data = json.loads(skill_json_path.read_text(encoding="utf-8"))
+        return data.get("dynamic_ports") or {}
+    except Exception:
+        return {}
+
+
 def _find_skill_script_path(skill_dir: Path) -> str:
     scripts_dir = skill_dir / "scripts"
     if not scripts_dir.exists():
@@ -425,7 +441,8 @@ def _process_single_skill_dir(skill_dir: Path, path_prefix: str) -> dict | None:
     publisher = info.get("publisher", "PRIVATE")
     input_params = info["input_params"]
     output_params = info["output_params"]
-    
+    dynamic_ports = _load_dynamic_ports_from_skill_json(skill_dir)
+
     # output_names = {p["name"] for p in output_params.get("params", [])}
     # input_params["params"] = [
     #         p for p in input_params.get("params", []) if p["name"] not in output_names
@@ -445,6 +462,7 @@ def _process_single_skill_dir(skill_dir: Path, path_prefix: str) -> dict | None:
         file_path=file_path,
         input_params=input_params,
         output_params=output_params,
+        dynamic_ports=dynamic_ports,
         skill_type=skill_type,
         language=language,
         command=command,
@@ -611,6 +629,7 @@ def init_skill_to_database(skill_dir: Path, version: str, path_prefix: str = "sk
     disciplinary_field = info.get("disciplinary_field", "基础")
     input_params = info["input_params"]
     output_params = info["output_params"]
+    dynamic_ports = _load_dynamic_ports_from_skill_json(skill_dir)
 
     skill_path = f"{path_prefix}/{skill_dir.name}"
     file_path = _find_skill_script_path(skill_dir)
@@ -626,6 +645,7 @@ def init_skill_to_database(skill_dir: Path, version: str, path_prefix: str = "sk
         file_path=file_path,
         input_params=input_params,
         output_params=output_params,
+        dynamic_ports=dynamic_ports,
         skill_type=skill_type,
         language=language,
         command=command,

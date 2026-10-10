@@ -131,6 +131,7 @@ def init_dag_db():
             file_path TEXT,
             input_params JSONB NOT NULL DEFAULT '{}'::jsonb,
             output_params JSONB NOT NULL DEFAULT '{}'::jsonb,
+            dynamic_ports JSONB DEFAULT '{}'::jsonb,
             skill_type VARCHAR(128),
             language VARCHAR(64),
             command TEXT,
@@ -207,6 +208,12 @@ def migrate_dag_skills(cursor):
     cursor.execute("""
         ALTER TABLE dag_skills
         ALTER COLUMN publisher SET DEFAULT 'PRIVATE';
+    """)
+
+    # 新增 dynamic_ports
+    cursor.execute("""
+        ALTER TABLE dag_skills
+        ADD COLUMN IF NOT EXISTS dynamic_ports JSONB DEFAULT '{}'::jsonb;
     """)
 
 def insert_dag_task(
@@ -393,7 +400,7 @@ def get_dag_skill(skill_id: str) -> Optional[DagSkill]:
                 cursor.execute(
                     """
                     SELECT id, skill_id, skill_name, name_zh, description, skill_path, file_path,
-                           input_params, output_params, skill_type,
+                           input_params, output_params, dynamic_ports, skill_type,
                            language, command, icon_path, version,
                            disciplinary_field, publisher,
                            create_time, update_time, is_deleted
@@ -415,6 +422,7 @@ def get_dag_skill(skill_id: str) -> Optional[DagSkill]:
                     file_path=row.get("file_path"),
                     input_params=row.get("input_params"),
                     output_params=row.get("output_params"),
+                    dynamic_ports=row.get("dynamic_ports"),
                     skill_type=row.get("skill_type"),
                     language=row.get("language"),
                     command=row.get("command"),
@@ -466,7 +474,7 @@ def list_dag_skills(
                 cursor.execute(
                     f"""
                     SELECT id, skill_id, skill_name, name_zh, description, skill_path, file_path,
-                           input_params, output_params, skill_type,
+                           input_params, output_params, dynamic_ports, skill_type,
                            language, command, icon_path, version,
                            disciplinary_field, publisher,
                            create_time, update_time, is_deleted
@@ -490,6 +498,7 @@ def list_dag_skills(
                         file_path=row.get("file_path"),
                         input_params=row.get("input_params"),
                         output_params=row.get("output_params"),
+                        dynamic_ports=row.get("dynamic_ports"),
                         skill_type=row.get("skill_type"),
                         language=row.get("language"),
                         command=row.get("command"),
@@ -566,7 +575,7 @@ def list_dag_skills_by_type(
 
                 select_cols = """
                     SELECT id, skill_id, skill_name, name_zh, description, skill_path, file_path,
-                           input_params, output_params, skill_type,
+                           input_params, output_params, dynamic_ports, skill_type,
                            language, command, icon_path, version,
                            disciplinary_field, publisher,
                            create_time, update_time, is_deleted
@@ -596,6 +605,7 @@ def list_dag_skills_by_type(
                         file_path=row.get("file_path"),
                         input_params=row.get("input_params"),
                         output_params=row.get("output_params"),
+                        dynamic_ports=row.get("dynamic_ports"),
                         skill_type=row["skill_type"],
                         language=row.get("language"),
                         command=row.get("command"),
