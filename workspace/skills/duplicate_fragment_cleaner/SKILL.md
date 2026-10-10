@@ -13,61 +13,89 @@ name_zh: 重复文本片段模糊清理算子
 tag: 数据清洗
 input_params:
 - name: input
+  name_zh: 输入 JSONL 文件路径
+  role: input_data
   type: string
   required: true
   description: 输入 JSONL 文件路径
 - name: output
+  name_zh: 输出 JSONL 文件路径
+  role: output_data
   type: string
   required: true
   description: 输出 JSONL 文件路径
 - name: text_field
+  name_zh: 文本字段名
+  role: data
   type: string
   required: false
   default: text
   description: 文本字段名
 - name: min_fragment_length
+  name_zh: 候选重复片段的最小字符长度
+  role: data
   type: string
   required: false
   default: "30"
   description: 候选重复片段的最小字符长度
 - name: max_fragment_length
+  name_zh: 候选重复片段的最大字符长度
+  role: data
   type: string
   required: false
   default: "500"
   description: 候选重复片段的最大字符长度
 - name: similarity_threshold
+  name_zh: 判定为近似重复的相似度阈值
+  role: data
   type: string
   required: false
   default: "0.88"
   description: 判定为近似重复的相似度阈值
 - name: keep_first
+  name_zh: 保留第一次出现的重复片段
+  role: data
   type: string
   required: false
   default: "True"
   description: 保留第一次出现的重复片段
 - name: mark_cleaned
+  name_zh: 是否标记已清洗样本
+  role: data
   type: string
   required: false
   default: "True"
   description: 是否标记已清洗样本
 - name: log_file
+  name_zh: 删除片段日志文件路径
+  role: data
   type: string
   required: false
   description: 删除片段日志文件路径
 output_params:
 - name: output
+  name_zh: 清理后的 JSONL 文件
+  role: output_data
   type: jsonl_file
   description: 清理后的 JSONL 文件
 - name: total_samples
+  name_zh: 总样本数
+  role: output_data
   type: integer
   description: 总样本数
 - name: cleaned_samples
+  name_zh: 清洗样本数
+  role: output_data
   type: integer
   description: 清洗样本数
 - name: fragments_removed
+  name_zh: 删除片段总数
+  role: output_data
   type: integer
   description: 删除片段总数
 - name: unique_fragments
+  name_zh: 唯一片段数
+  role: output_data
   type: integer
   description: 唯一片段数
 publisher: COMMUNITY

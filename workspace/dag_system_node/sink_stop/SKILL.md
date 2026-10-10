@@ -4,14 +4,20 @@ description: DAG 输出终止算子。用于接收上游算子的输出，并将
 name_zh: 输出终止算子
 input_params:
   - name: input
+    name_zh: 上游输出引用
+    role: input_data
     type: string
     required: true
     description: 上游算子的输出引用
   - name: path
+    name_zh: 文件保存路径
+    role: output_data
     type: string
     required: true
     description: 文件保存路径
   - name: overwrite
+    name_zh: 是否覆盖
+    role: data
     type: bool
     required: false
     default: false

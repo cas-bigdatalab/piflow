@@ -6,27 +6,39 @@ description: |
 name_zh: 语种过滤算子
 input_params:
   - name: input_path
+    name_zh: 输入文件路径
+    role: input_data
     type: string
     required: true
     description: 输入文件路径（支持CSV/TSV/Excel等）
   - name: output_path
+    name_zh: 输出文件路径
+    role: output_data
     type: string
     required: true
     description: 输出文件路径（过滤后的文件）
   - name: target_lang
+    name_zh: 目标语种代码
+    role: data
     type: string
     required: true
     description: 目标语种代码（如 zh, en, fr 等）
   - name: text_columns
+    name_zh: 用于检测的文本列，逗号分隔
+    role: data
     type: string
     required: false
     description: 用于检测的文本列，逗号分隔；不填默认全部字符串列
   - name: mode
+    name_zh: keep=保留目标语种
+    role: data
     type: string
     required: false
     description: keep=保留目标语种，drop=剔除目标语种，默认 keep
 output_params:
   - name: output_path
+    name_zh: 语种过滤后的结构化数据文件
+    role: output_data
     type: csv_file
     description: 语种过滤后的结构化数据文件（含 detected_lang）
 tag: 数据清洗

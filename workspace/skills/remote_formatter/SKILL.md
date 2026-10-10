@@ -10,28 +10,38 @@ description: |
 name_zh: 远程格式化器算子
 input_params:
   - name: dataset_path
+    name_zh: HuggingFace数据集路径
+    role: data
     type: string
     required: true
     description: HuggingFace数据集路径（如 "rotten_tomatoes"）
 
   - name: output_path
+    name_zh: 输出JSONL文件路径
+    role: output_data
     type: string
     required: true
     description: 输出JSONL文件路径
 
   - name: text_keys
+    name_zh: 文本字段名列表
+    role: data
     type: list
     required: false
     default: ['text']
     description: 文本字段名列表
 
   - name: split
+    name_zh: 数据集划分
+    role: data
     type: string
     required: false
     default: train
     description: 数据集划分
 
   - name: num_proc
+    name_zh: 并行处理的进程数
+    role: data
     type: int
     required: false
     default: 1
@@ -39,6 +49,8 @@ input_params:
 
 output_params:
   - name: output_path
+    name_zh: 输出的JSONL格式数据集文件
+    role: output_data
     type: jsonl_file
     description: 输出的JSONL格式数据集文件
 tag: 数据转换

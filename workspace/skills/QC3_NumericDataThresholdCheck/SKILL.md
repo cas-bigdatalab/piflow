@@ -5,52 +5,72 @@ description: "数值数据阈值检验工具。读取结构化数据文件（CSV
 name_zh: 质控_数值数据阈值检验算子
 input_params:
   - name: input_path
+    name_zh: 输入文件路径
+    role: input_data
     type: string
     required: true
     description: 输入文件路径
 
   - name: origin_output_path
+    name_zh: 输出文件路径
+    role: output_data
     type: string
     required: true
     description: 输出文件路径（与输入文件格式相同）
 
   - name: field_name
+    name_zh: 要检查的字段名
+    role: data
     type: string
     required: true
     description: 要检查的字段名
 
   - name: max_value
+    name_zh: 最大值
+    role: data
     type: float
     required: true
     description: 最大值
 
   - name: min_value
+    name_zh: 最小值
+    role: data
     type: float
     required: true
     description: 最小值
 
   - name: qc_mark
+    name_zh: QC标记
+    role: data
     type: string
     required: true
     description: QC标记
 
   - name: error_output_path
+    name_zh: 错误数据输出文件路径
+    role: output_data
     type: string
     required: false
     description: 错误数据输出文件路径
 
   - name: additional_condition
+    name_zh: 额外条件
+    role: data
     type: string
     required: false
     description: 额外条件
 
   - name: mark_field_name
+    name_zh: 标记字段名
+    role: data
     type: string
     required: false
     default: QC0000
     description: 标记字段名
 
   - name: id_field_name
+    name_zh: ID字段名
+    role: data
     type: string
     required: false
     default: ID0000
@@ -58,10 +78,14 @@ input_params:
 
 output_params:
   - name: origin_output_path
+    name_zh: 阈值检验后的结构化数据文件
+    role: output_data
     type: csv_file
     description: 阈值检验后的结构化数据文件，带质控标记
 
   - name: error_output_path
+    name_zh: 错误数据文件
+    role: output_data
     type: csv_file
     description: 错误数据文件（可选），包含超出阈值范围的记录
 tag: 数据校验

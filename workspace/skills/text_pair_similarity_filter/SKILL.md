@@ -10,51 +10,69 @@ description: |
 name_zh: 文本对相似度过滤器算子
 input_params:
   - name: input_path
+    name_zh: 输入数据文件路径 (JSON/JSONL格式)
+    role: input_data
     type: string
     required: true
     description: 输入数据文件路径 (JSON/JSONL格式)
 
   - name: output_path
+    name_zh: 输出数据文件路径 (JSONL格式)
+    role: output_data
     type: string
     required: true
     description: 输出数据文件路径 (JSONL格式)
 
   - name: text_key_second
+    name_zh: 第二个文本字段名
+    role: data
     type: string
     required: true
     description: 第二个文本字段名
 
   - name: hf_clip
+    name_zh: HuggingFace上的CLIP模型
+    role: data
     type: string
     required: false
     default: openai/clip-vit-base-patch32
     description: HuggingFace上的CLIP模型
 
   - name: min_score
+    name_zh: 最小相似度分数
+    role: data
     type: float
     required: false
     default: 0.1
     description: 最小相似度分数
 
   - name: max_score
+    name_zh: 最大相似度分数
+    role: data
     type: float
     required: false
     default: 1.0
     description: 最大相似度分数
 
   - name: any_or_all
+    name_zh: 过滤策略
+    role: data
     type: string
     required: false
     default: any
     description: 过滤策略（any 或 all）
 
   - name: num_proc
+    name_zh: 并行处理的进程数
+    role: data
     type: int
     required: false
     default: 1
     description: 并行处理的进程数
 
   - name: text_key
+    name_zh: 要操作的文本字段名
+    role: data
     type: string
     required: false
     default: text
@@ -62,6 +80,8 @@ input_params:
 
 output_params:
   - name: output_path
+    name_zh: 过滤后的JSONL格式数据文件
+    role: output_data
     type: jsonl_file
     description: 过滤后的JSONL格式数据文件
 tag: 数据筛选

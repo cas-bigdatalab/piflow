@@ -11,35 +11,51 @@ description: '隐私标识移除工具。读取结构化文本数据，按用户
 tag: 数据清洗
 input_params:
 - name: input_path
+  name_zh: 输入文件路径
+  role: input_data
   type: string
   required: true
   description: 输入文件路径
 - name: output_path
+  name_zh: 输出文件路径
+  role: output_data
   type: string
   required: true
   description: 输出文件路径
 - name: text_columns
+  name_zh: 处理的文本列，逗号分隔
+  role: data
   type: string
   required: false
   description: 处理的文本列，逗号分隔；默认全部字符串列
 - name: remove_email
+  name_zh: 是否移除邮箱
+  role: data
   type: string
   required: false
   description: 是否移除邮箱，默认关闭
 - name: remove_ip
+  name_zh: 是否移除 IPv4 地址
+  role: data
   type: string
   required: false
   description: 是否移除 IPv4 地址，默认关闭
 - name: remove_phone
+  name_zh: 是否移除电话号码
+  role: data
   type: string
   required: false
   description: 是否移除电话号码，默认关闭
 - name: replace_token
+  name_zh: 替换占位符
+  role: data
   type: string
   required: false
   description: 替换占位符；默认空字符串表示直接删除
 output_params:
 - name: output_path
+  name_zh: 清理后的结构化数据文件
+  role: output_data
   type: string
   description: 清理后的结构化数据文件
 publisher: COMMUNITY

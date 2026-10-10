@@ -9,34 +9,46 @@ description: |
 name_zh: 图像长宽比过滤器算子
 input_params:
   - name: input
+    name_zh: 输入JSON文件路径
+    role: input_data
     type: string
     required: true
     description: 输入JSON文件路径
 
   - name: output
+    name_zh: 输出JSON文件路径
+    role: output_data
     type: string
     required: true
     description: 输出JSON文件路径
 
   - name: min_ratio
+    name_zh: 最小长宽比
+    role: data
     type: float
     required: false
     default: 0.333
     description: 最小长宽比
 
   - name: max_ratio
+    name_zh: 最大长宽比
+    role: data
     type: float
     required: false
     default: 3.0
     description: 最大长宽比
 
   - name: any_or_all
+    name_zh: 多图像过滤策略
+    role: data
     type: string
     required: false
     default: any
     description: 多图像过滤策略（any/all）
 
   - name: image_key
+    name_zh: 图像字段的键名
+    role: data
     type: string
     required: false
     default: images
@@ -44,6 +56,8 @@ input_params:
 
 output_params:
   - name: output
+    name_zh: 过滤后的JSON文件
+    role: output_data
     type: json_file
     description: 过滤后的JSON文件，包含长宽比在指定范围内的图像样本
 tag: 数据筛选

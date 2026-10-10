@@ -6,20 +6,30 @@ category: document_processing
 name_zh: 将解压的XML目录重新打包为DOCX文件算子
 input_params:
   - name: input_dir
+    name_zh: 解压的XML目录路径
+    role: data
     type: directory
     description: 解压的XML目录路径
   - name: output_path
+    name_zh: 输出DOCX文件路径
+    role: output_data
     type: docx_file
     description: 输出DOCX文件路径
   - name: original
+    name_zh: 原始DOCX文件路径
+    role: data
     type: docx_file
     description: 原始DOCX文件路径（可选）
   - name: validate
+    name_zh: 是否启用自动修复
+    role: data
     type: boolean
     description: 是否启用自动修复
     default: true
 output_params:
   - name: output_path
+    name_zh: 打包后的DOCX文件
+    role: output_data
     type: docx_file
     description: 打包后的DOCX文件
 tag: 数据转换

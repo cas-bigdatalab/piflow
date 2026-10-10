@@ -7,11 +7,15 @@ allowed-tools:
 name_zh: 沟道坡度特征计算算子
 input_params: 
   - name: operator_definition
+    name_zh: 沟道坡度算子的标准JSON片段
+    role: output_data
     type: json_file
     description: 沟道坡度算子的标准JSON片段，包含算子配置和数据源依赖
 
 output_params:
   - name: operator_definition
+    name_zh: 沟道坡度算子的标准JSON片段
+    role: output_data
     type: json_file
     description: 沟道坡度算子的标准JSON片段，包含算子配置和数据源依赖
 tag: 科学计算

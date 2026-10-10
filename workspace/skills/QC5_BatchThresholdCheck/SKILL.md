@@ -9,26 +9,36 @@ description: |
 name_zh: 质控_批量阈值检验算子
 input_params:
   - name: original_data_path
+    name_zh: 被检验数据文件路径
+    role: input_data
     type: string
     required: true
     description: 被检验数据文件路径
 
   - name: threshold_data_path
+    name_zh: 阈值表文件路径
+    role: data
     type: string
     required: true
     description: 阈值表文件路径（包含field、max_value、min_value三列）
 
   - name: output_path
+    name_zh: 处理后数据输出路径
+    role: output_data
     type: string
     required: true
     description: 处理后数据输出路径
 
   - name: qc_mark
+    name_zh: 质控标识
+    role: data
     type: string
     required: true
     description: 质控标识（如QC5）
 
   - name: mark_field_name
+    name_zh: 质控标识字段名
+    role: data
     type: string
     required: false
     default: QC0000
@@ -36,6 +46,8 @@ input_params:
 
 output_params:
   - name: output_path
+    name_zh: 批量阈值检验后的结构化数据文件
+    role: output_data
     type: csv_file
     description: 批量阈值检验后的结构化数据文件，带质控标识
 tag: 数据校验

@@ -8,45 +8,63 @@ name_zh: 分子格式转换算子
 version: 1.0.0
 input_params:
   - name: inputPath
+    name_zh: 输入文件路径
+    role: input_data
     type: string
     required: true
     description: 输入文件完整路径，例如 /work/jobs/acetic/acetic.smi
 
   - name: outType
+    name_zh: 输出格式
+    role: data
     type: string
     required: true
     description: 输出格式，例如 xyz、mol、gjf、sdf
 
   - name: isGen3d
+    name_zh: 是否生成3D构象
+    role: data
     type: bool
     required: true
     description: 是否生成3D构象
 
   - name: outputDir
+    name_zh: 输出工作目录
+    role: output_data
     type: string
     required: true
     description: 本次任务输出的工作目录(输出文件都生成在此路径下)
 
   - name: primaryOutputPath
+    name_zh: 主输出文件路径
+    role: output_data
     type: string
     required: true
     description: 主输出文件完整路径
 
   - name: compressedOutputPath
+    name_zh: 压缩包输出路径
+    role: output_data
     type: string
     required: true
     description: 其他输出文件压缩包完整路径
 
 output_params:
   - name: outputDir
+    name_zh: 输出工作目录
+    role: output_data
     type: string
     description: 本次任务输出的工作目录(输出文件都生成在此路径下)
-    
+
   - name: primaryOutputPath
+    name_zh: 主输出文件
+    role: output_data
     type: string
     description: 主输出文件
 
   - name: compressedOutputPath
+    name_zh: 压缩包输出路径
+    role: output_data
     type: string
     description: 其他输出文件压缩包路径
 

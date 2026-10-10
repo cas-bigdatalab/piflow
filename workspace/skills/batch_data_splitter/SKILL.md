@@ -9,40 +9,54 @@ description: |
 name_zh: 批量数据均匀分割算子
 input_params:
   - name: input
+    name_zh: 输入文件路径
+    role: input_data
     type: string
     required: true
     description: 输入文件路径（支持json/jsonl/csv）
 
   - name: output_dir
+    name_zh: 分割结果输出目录路径
+    role: output_data
     type: string
     required: true
     description: 分割结果输出目录路径
 
   - name: num_splits
+    name_zh: 分割份数
+    role: data
     type: string
     required: false
     default: "0"
     description: 分割份数（0表示按chunk_size分割）
 
   - name: chunk_size
+    name_zh: 每份样本数量
+    role: data
     type: string
     required: false
     default: "1000"
     description: 每份样本数量
 
   - name: output_prefix
+    name_zh: 输出文件名前缀
+    role: data
     type: string
     required: false
     default: split
     description: 输出文件名前缀
 
   - name: shuffle
+    name_zh: 是否打乱顺序后分割
+    role: data
     type: string
     required: false
     default: "False"
     description: 是否打乱顺序后分割
 
   - name: random_seed
+    name_zh: 随机种子
+    role: data
     type: string
     required: false
     default: "42"
@@ -50,6 +64,8 @@ input_params:
 
 output_params:
   - name: output_dir
+    name_zh: 分割结果清单文件路径
+    role: output_data
     type: file
     default: output_manifest.json
     description: 分割结果清单文件路径（JSON，含 splits_dir/output_files/total_count/actual_num_splits/samples_per_split）

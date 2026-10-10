@@ -10,58 +10,78 @@ description: |
 name_zh: 图像文本相似度过滤器算子
 input_params:
   - name: input_path
+    name_zh: 输入数据文件路径
+    role: input_data
     type: string
     required: true
     description: 输入数据文件路径（JSON/JSONL格式）
 
   - name: output_path
+    name_zh: 输出数据文件路径
+    role: output_data
     type: string
     required: true
     description: 输出数据文件路径（JSONL格式）
 
   - name: hf_clip
+    name_zh: HuggingFace上的CLIP模型
+    role: data
     type: string
     required: false
     default: openai/clip-vit-base-patch32
     description: HuggingFace上的CLIP模型
 
   - name: min_score
+    name_zh: 最小相似度分数
+    role: data
     type: float
     required: false
     default: 0.1
     description: 最小相似度分数
 
   - name: max_score
+    name_zh: 最大相似度分数
+    role: data
     type: float
     required: false
     default: 1.0
     description: 最大相似度分数
 
   - name: horizontal_flip
+    name_zh: 是否水平翻转图像
+    role: data
     type: bool
     required: false
     default: false
     description: 是否水平翻转图像
 
   - name: vertical_flip
+    name_zh: 是否垂直翻转图像
+    role: data
     type: bool
     required: false
     default: false
     description: 是否垂直翻转图像
 
   - name: reduce_mode
+    name_zh: 多图聚合模式
+    role: data
     type: string
     required: false
     default: avg
     description: 多图聚合模式（avg/max/min）
 
   - name: any_or_all
+    name_zh: 过滤策略
+    role: data
     type: string
     required: false
     default: any
     description: 过滤策略（any/all）
 
   - name: num_proc
+    name_zh: 并行处理的进程数
+    role: data
     type: int
     required: false
     default: 1
@@ -69,6 +89,8 @@ input_params:
 
 output_params:
   - name: output_path
+    name_zh: 过滤后的JSONL文件
+    role: output_data
     type: jsonl_file
     description: 过滤后的JSONL文件，包含图像文本相似度在指定范围内的样本
 tag: 数据筛选

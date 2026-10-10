@@ -10,24 +10,34 @@ description: '数据脱敏工具。对结构化数据中的敏感字段进行字
 name_zh: 数据脱敏算子
 input_params:
 - name: input
+  name_zh: 输入文件路径
+  role: input_data
   type: string
   required: true
   description: 输入文件路径（支持 CSV/TSV/Excel 等）
 - name: output
+  name_zh: 输出文件路径
+  role: output_data
   type: string
   required: true
   description: 输出文件路径
 - name: masking_rules
+  name_zh: 脱敏规则，格式
+  role: data
   type: string
   required: true
   description: 脱敏规则，格式：字段名:脱敏类型，多个规则用逗号分隔
 - name: mask_char
+  name_zh: 脱敏替换字符
+  role: data
   type: string
   required: false
   default: '*'
   description: 脱敏替换字符
 output_params:
 - name: output
+  name_zh: 脱敏后的结构化数据文件
+  role: output_data
   type: csv_file
   description: 脱敏后的结构化数据文件
 tag: 数据清洗

@@ -9,26 +9,36 @@ description: |
 name_zh: 质控_数据类型检查算子
 input_params:
   - name: input_path
+    name_zh: 输入文件路径
+    role: input_data
     type: string
     required: true
     description: 输入文件路径
 
   - name: output_path
+    name_zh: 输出文件路径
+    role: output_data
     type: string
     required: true
     description: 输出文件路径
 
   - name: check_fields_name
+    name_zh: 检查字段名，逗号分隔（如
+    role: data
     type: string
     required: true
     description: 检查字段名，逗号分隔（如：field1,field2）
 
   - name: qc_mark
+    name_zh: 质控标识
+    role: data
     type: string
     required: true
     description: 质控标识
 
   - name: mark_field_name
+    name_zh: 质控标识字段名
+    role: data
     type: string
     required: false
     default: QC0000
@@ -36,6 +46,8 @@ input_params:
 
 output_params:
   - name: output_path
+    name_zh: 数据类型检查后的结构化数据文件
+    role: output_data
     type: csv_file
     description: 数据类型检查后的结构化数据文件，带质控标识
 tag: 数据校验

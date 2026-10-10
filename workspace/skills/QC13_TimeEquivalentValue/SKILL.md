@@ -9,37 +9,51 @@ description: |
 name_zh: 质控_等值检验（连续数值无变化检查）算子
 input_params:
   - name: input_path
+    name_zh: 输入文件路径
+    role: input_data
     type: string
     required: true
     description: 输入文件路径
 
   - name: output_path
+    name_zh: 输出文件路径
+    role: output_data
     type: string
     required: true
     description: 输出文件路径
 
   - name: conditions
+    name_zh: 检验条件，格式
+    role: data
     type: string
     required: true
     description: 检验条件，格式：字段名,连续次数，多行用换行分隔
 
   - name: time_field
+    name_zh: 时间字段名
+    role: data
     type: string
     required: true
     description: 时间字段名（用于排序判断连续性）
 
   - name: time_format
+    name_zh: 时间格式（如
+    role: data
     type: string
     required: true
     description: 时间格式（如：%Y-%m-%d %H:%M:%S）
 
   - name: qc_mark
+    name_zh: 质控标识
+    role: data
     type: string
     required: false
     default: "等值异常"
     description: 质控标识
 
   - name: mark_field_name
+    name_zh: 质控标识字段名
+    role: data
     type: string
     required: false
     default: QC0000
@@ -47,6 +61,8 @@ input_params:
 
 output_params:
   - name: output_path
+    name_zh: 等值检验后的结构化数据文件
+    role: output_data
     type: csv_file
     description: 等值检验后的结构化数据文件，带质控标识
 tag: 数据校验

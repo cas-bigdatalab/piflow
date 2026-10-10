@@ -8,22 +8,30 @@ compatibility:
 name_zh: 单细胞样本性别判定算子
 input_params:
   - name: input_file
+    name_zh: 输入单细胞样本数据文件路径
+    role: input_data
     type: string
     required: true
     description: 输入单细胞样本数据文件路径（CSV格式）
 
   - name: species
+    name_zh: 物种类型
+    role: data
     type: string
     required: true
     description: 物种类型，如 mouse、human 等
 
   - name: output_dir
+    name_zh: 输出目录
+    role: output_data
     type: string
     required: false
     description: 输出目录，默认在上传文件所在目录
 
 output_params:
   - name: output_dir
+    name_zh: 性别判定结果CSV文件
+    role: output_data
     type: csv_file
     description: 性别判定结果CSV文件，包含每个样本的性别标签
 tag: 科学计算

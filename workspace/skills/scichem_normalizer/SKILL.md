@@ -7,19 +7,27 @@ name_zh: 科学公式化学式规整
 tag: 数据清洗
 input_params:
   - name: input_path
+    name_zh: 输入结构化文件路径
+    role: input_data
     type: string
     required: true
     description: 输入结构化文件路径
   - name: output_path
+    name_zh: 输出结构化文件路径
+    role: output_data
     type: string
     required: true
     description: 输出结构化文件路径
   - name: text_columns
+    name_zh: 处理的文本列，逗号分隔
+    role: data
     type: string
     required: false
     description: 处理的文本列，逗号分隔；默认全部字符串列
 output_params:
   - name: output_path
+    name_zh: 科学/化学符号规整后的结构化文件
+    role: output_data
     type: string
     description: 科学/化学符号规整后的结构化文件
 publisher: COMMUNITY

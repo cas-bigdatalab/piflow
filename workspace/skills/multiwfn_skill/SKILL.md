@@ -6,41 +6,61 @@ version: "1.0.0"
 tag: "科学计算"
 input_params:
   - name: input_path
+    name_zh: 输入文件路径
+    role: input_data
     type: string
     required: true
     description: "输入文件路径（.fchk, .wfn, .wfx 等）"
   - name: other_param
+    name_zh: Multiwfn 命令序列
+    role: data
     type: string
     required: false
     description: "Multiwfn 命令序列（多行字符串）"
   - name: threads
+    name_zh: 计算线程数
+    role: data
     type: int
     required: false
     description: "计算线程数（默认 32）"
   - name: multiwfn_path
+    name_zh: Multiwfn 安装路径
+    role: data
     type: string
     required: false
     description: "Multiwfn 安装路径"
   - name: output_dir
+    name_zh: 输出工作目录
+    role: output_data
     type: string
     required: true
     description: "输出工作目录(输出文件都生成在此路径下)"
   - name: mout_output_path
+    name_zh: 主输出日志路径
+    role: output_data
     type: string
     required: true
     description: "Multiwfn 主输出日志路径"
   - name: compressed_output_path
+    name_zh: 压缩包输出路径
+    role: output_data
     type: string
     required: true
     description: "其他输出文件压缩包路径"
 output_params:
   - name: output_dir
+    name_zh: 输出工作目录
+    role: output_data
     type: string
     description: "输出工作目录(输出文件都生成在此路径下)"
   - name: mout_output_path
+    name_zh: 主输出日志路径
+    role: output_data
     type: string
     description: "Multiwfn 主输出日志路径"
   - name: compressed_output_path
+    name_zh: 压缩包输出路径
+    role: output_data
     type: string
     description: "其他输出文件压缩包路径"
 disciplinary_field: 化工

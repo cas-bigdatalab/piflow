@@ -5,52 +5,74 @@ description: 用于编辑或创建 Gaussian 输入文件（.gjf），支持添�
 version: 1.0.0
 input_params:
   - name: input_path
+    name_zh: 输入 gjf 文件路径
+    role: input_data
     type: string
     required: false
     description: 输入 gjf 文件路径，若省略则从零创建新文件
   - name: output_path
+    name_zh: 输出 gjf 文件路径
+    role: output_data
     type: string
     required: true
     description: 输出 gjf 文件路径
   - name: chk
+    name_zh: 检查点文件名
+    role: data
     type: string
     required: true
     description: Gaussian 检查点文件名
   - name: oldchk
+    name_zh: 旧检查点文件名
+    role: input_data
     type: string
     required: false
     description: 上一步计算的检查点文件名，用于 restart 计算
   - name: nprocshared
+    name_zh: CPU 核数
+    role: data
     type: int
     required: false
     default: 16
     description: CPU 核数
   - name: mem
+    name_zh: 内存设置
+    role: data
     type: string
     required: false
     default: 8GB
     description: 内存设置，如 8GB
   - name: keywords
+    name_zh: Route 关键词
+    role: data
     type: string
     required: true
     description: Gaussian Route 关键词，可带或不带前导 #p
   - name: charge
+    name_zh: 分子总电荷
+    role: data
     type: int
     required: false
     default: 0
     description: 分子总电荷
   - name: multiplicity
+    name_zh: 自旋多重度
+    role: data
     type: int
     required: false
     default: 1
     description: 自旋多重度
   - name: title
+    name_zh: 标题行
+    role: data
     type: string
     required: false
     default: Acetic acid opt freq
     description: Gaussian 标题行
 output_params:
   - name: output_path
+    name_zh: 输出 gjf 文件路径
+    role: output_data
     type: file
     description: 生成的 gjf 文件路径
 tag: 科学计算

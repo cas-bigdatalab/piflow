@@ -6,41 +6,61 @@ version: 1.0.0
 tag: "科学计算"
 input_params:
   - name: input_path
+    name_zh: 输入 gjf 文件路径
+    role: input_data
     type: string
     required: true
     description: "输入 .gjf 文件路径"
   - name: output_dir
+    name_zh: 输出工作目录
+    role: output_data
     type: string
     required: true
     description: "输出工作目录(输出文件都生成在此路径下)"
   - name: log_output_path
+    name_zh: 日志文件输出路径
+    role: output_data
     type: string
     required: true
     description: "log 文件输出路径"
   - name: chk_output_path
+    name_zh: 检查点文件输出路径
+    role: output_data
     type: string
     required: true
     description: "chk 文件输出路径"
   - name: compressed_output_path
+    name_zh: 压缩包输出路径
+    role: output_data
     type: string
     required: true
     description: "输出文件压缩包路径"
   - name: other_param
+    name_zh: 额外参数
+    role: data
     type: string
     required: false
     default: ""
     description: "额外参数"
 output_params:
   - name: output_dir
+    name_zh: 输出工作目录
+    role: output_data
     type: string
     description: "输出工作目录(输出文件都生成在此路径下)"
   - name: log_output_path
+    name_zh: 日志文件输出路径
+    role: output_data
     type: string
     description: "log 文件输出路径"
   - name: chk_output_path
+    name_zh: 检查点文件输出路径
+    role: output_data
     type: string
     description: "chk 文件输出路径"
   - name: compressed_output_path
+    name_zh: 压缩包输出路径
+    role: output_data
     type: string
     description: "输出文件压缩包路径"
 disciplinary_field: 化工

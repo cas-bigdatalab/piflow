@@ -12,36 +12,52 @@ description: '时间窗口采样算子。读取JSONL时间序列记录，按指�
 name_zh: 时间窗口采样算子
 input_params:
 - name: input
+  name_zh: 输入JSONL文件路径
+  role: input_data
   type: string
   required: true
   description: 输入JSONL文件路径
 - name: output
+  name_zh: 输出JSONL文件路径
+  role: output_data
   type: string
   required: true
   description: 输出JSONL文件路径
 - name: time_field
+  name_zh: 时间字段名
+  role: data
   type: string
   required: true
   description: 时间字段名
 - name: window_size
+  name_zh: 窗口大小
+  role: data
   type: string
   required: true
   description: 窗口大小（如1d, 2h, 1m, 1w）
 - name: time_format
+  name_zh: 时间格式字符串
+  role: data
   type: string
   required: false
   description: 时间格式字符串
 - name: sample_per_window
+  name_zh: 每个窗口采样数量
+  role: data
   type: string
   required: false
   default: "1"
   description: 每个窗口采样数量
 - name: log_file
+  name_zh: 日志文件路径
+  role: data
   type: string
   required: false
   description: 日志文件路径
 output_params:
 - name: output
+  name_zh: 时间窗口采样后的数据
+  role: output_data
   type: jsonl_file
   description: 时间窗口采样后的数据
 tag: 数据筛选

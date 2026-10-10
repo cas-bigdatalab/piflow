@@ -1,38 +1,41 @@
 ---
 name: stacked_symbol_cleaner
-description: '堆叠符号清洗工具。去除纯符号装饰行/分隔线（====、****、
-publisher: COMMUNITY
-----、~~~~、* * * * *、
-
-  -=-=-=- 等），适配论坛帖子、邮件、旧文档中的符号分隔线清理。当用户提到装饰符号行、
-
-  分隔线清除、符号堆叠等需求时使用此skill。
-
-  '
+description: '堆叠符号清洗工具。去除纯符号装饰行/分隔线（====、****、----、~~~~、* * * * *、-=-=-=- 等），适配论坛帖子、邮件、旧文档中的符号分隔线清理。当用户提到装饰符号行、分隔线清除、符号堆叠等需求时使用此skill。'
 name_zh: 堆叠符号清洗算子
 input_params:
 - name: input_path
+  name_zh: 输入文件路径
+  role: input_data
   type: string
   required: true
   description: 输入文件路径
 - name: output_path
+  name_zh: 输出文件路径
+  role: output_data
   type: string
   required: true
   description: 输出文件路径
 - name: text_columns
+  name_zh: 处理的文本列
+  role: data
   type: string
   required: false
   description: 处理的文本列，逗号分隔
 - name: min_repeat
+  name_zh: 最小连续重复次数
+  role: data
   type: string
   required: false
   default: "4"
   description: 最小连续重复次数
 output_params:
 - name: output_path
+  name_zh: 清洗后的结构化数据文件
+  role: output_data
   type: csv_file
   description: 清洗后的结构化数据文件
 tag: 数据清洗
+publisher: COMMUNITY
 ---
 
 # stacked_symbol_cleaner 堆叠符号清洗Skill

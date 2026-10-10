@@ -7,27 +7,39 @@ name_zh: 缩略语展开
 tag: 数据清洗
 input_params:
   - name: input_path
+    name_zh: 输入结构化文件路径
+    role: input_data
     type: string
     required: true
     description: 输入结构化文件路径
   - name: output_path
+    name_zh: 输出结构化文件路径
+    role: output_data
     type: string
     required: true
     description: 输出结构化文件路径
   - name: text_columns
+    name_zh: 处理的文本列，逗号分隔
+    role: data
     type: string
     required: false
     description: 处理的文本列，逗号分隔；默认全部字符串列
   - name: dict_path
+    name_zh: 外部缩略语词典路径
+    role: data
     type: string
     required: false
     description: 外部缩略语词典路径，支持 json/csv/tsv
   - name: keep_abbr
+    name_zh: 是否在全称后保留原缩写
+    role: data
     type: string
     required: false
     description: 是否在全称后保留原缩写
 output_params:
   - name: output_path
+    name_zh: 缩略语展开后的结构化文件
+    role: output_data
     type: string
     description: 缩略语展开后的结构化文件
 publisher: COMMUNITY

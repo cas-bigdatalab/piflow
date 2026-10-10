@@ -9,15 +9,21 @@ name_zh: 化学表达式规范化算子
 tag: 数据转换
 input_params:
   - name: input_path
+    name_zh: 包含化学表达式的 UTF-8 文本文件路径
+    role: input_data
     type: string
     required: true
     description: 包含化学表达式的 UTF-8 文本文件路径
   - name: output_path
+    name_zh: 规范化文本文件的输出路径
+    role: output_data
     type: string
     required: true
     description: 规范化文本文件的输出路径
 output_params:
   - name: output_path
+    name_zh: 化学表达式规范化后的文本文件
+    role: output_data
     type: txt_file
     description: 化学表达式规范化后的文本文件
 publisher: COMMUNITY

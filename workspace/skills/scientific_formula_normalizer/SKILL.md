@@ -8,15 +8,21 @@ description: |
 name_zh: 科学公式格式规整算子
 input_params:
   - name: input_path
+    name_zh: 包含数理公式的 UTF-8 文本文件路径
+    role: input_data
     type: string
     required: true
     description: 包含数理公式的 UTF-8 文本文件路径
   - name: output_path
+    name_zh: 规整后文本文件的输出路径
+    role: output_data
     type: string
     required: true
     description: 规整后文本文件的输出路径
 output_params:
   - name: output_path
+    name_zh: 科学公式格式规整后的文本文件
+    role: output_data
     type: txt_file
     description: 科学公式格式规整后的文本文件
 tag: 数据清洗

@@ -7,51 +7,71 @@ description: |
 name_zh: 批量文件清单采集器
 input_params:
   - name: input
+    name_zh: 输入文件或目录路径列表
+    role: input_data
     type: string
     required: false
     description: 输入文件或目录路径列表，与 task_list 二选一
 
   - name: task_list
+    name_zh: 任务列表文件路径
+    role: input_data
     type: string
     required: false
     description: 任务列表文件路径，支持 json 或 txt，与 input 二选一
 
   - name: output
+    name_zh: 输出文件路径
+    role: output_data
     type: string
     required: true
     description: 输出文件路径
 
   - name: recursive
+    name_zh: 是否递归扫描子目录
+    role: data
     type: string
     required: false
     default: "False"
 
   - name: file_types
+    name_zh: 指定允许采集的扩展名，如 txt csv pdf
+    role: data
     type: string
     required: false
     description: 指定允许采集的扩展名，如 txt csv pdf；不填时使用脚本默认支持类型
 
   - name: batch_size
+    name_zh: 进度报告间隔
+    role: data
     type: string
     required: false
     default: "0"
     description: 进度报告间隔，0 表示不按批次报告
 
   - name: output_format
+    name_zh: 输出格式
+    role: data
     type: string
     required: false
     default: jsonl
     description: 输出格式：jsonl、json、csv 或 auto
 output_params:
   - name: output
+    name_zh: 文件元信息清单
+    role: output_data
     type: jsonl_file
     description: 文件元信息清单，每条记录包含 file_path、filename、extension、file_size、collected_at、task_index、total_tasks
 
   - name: total_files
+    name_zh: 采集到的文件总数
+    role: data
     type: integer
     description: 采集到的文件总数
 
   - name: type_counts
+    name_zh: 按扩展名统计的文件数量分布
+    role: data
     type: object
     description: 按扩展名统计的文件数量分布
 tag: 数据筛选

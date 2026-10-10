@@ -8,11 +8,15 @@ compatibility:
 name_zh: 用于识别海洋生物的技能算子
 input_params:
   - name: image_file
+    name_zh: 图片文件路径
+    role: data
     type: string
     required: true
     description: 图片文件路径
 
   - name: threshold
+    name_zh: 相似度阈值
+    role: data
     type: float
     required: false
     default: 0.1
@@ -20,6 +24,8 @@ input_params:
 
 output_params:
   - name: result
+    name_zh: 海洋生物识别结果
+    role: output_data
     type: string
     description: 海洋生物识别结果（文本格式）
 tag: 科学计算

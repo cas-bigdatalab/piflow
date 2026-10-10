@@ -8,52 +8,72 @@ compatibility:
 name_zh: 单细胞测序数据集检索算子
 input_params:
   - name: organism
+    name_zh: 生物物种
+    role: data
     type: string
     required: true
     description: 生物物种（必填参数）
 
   - name: organ
+    name_zh: 组织/器官
+    role: data
     type: string
     required: false
     description: 组织/器官
 
   - name: class
+    name_zh: 分类
+    role: data
     type: string
     required: false
     description: 分类
 
   - name: time
+    name_zh: 发育/采样时间
+    role: data
     type: string
     required: false
     description: 发育/采样时间
 
   - name: gender
+    name_zh: 性别
+    role: data
     type: string
     required: false
     description: 性别
 
   - name: cell_line
+    name_zh: 细胞系
+    role: data
     type: string
     required: false
     description: 细胞系
 
   - name: organoid
+    name_zh: 类器官
+    role: data
     type: string
     required: false
     description: 类器官
 
   - name: tumor
+    name_zh: 肿瘤相关
+    role: data
     type: string
     required: false
     description: 肿瘤相关
 
   - name: page_num
+    name_zh: 分页页码
+    role: data
     type: int
     required: false
     default: 1
     description: 分页页码（从1开始）
 
   - name: page_size
+    name_zh: 每页返回数据集数量
+    role: data
     type: int
     required: false
     default: 10
@@ -61,6 +81,8 @@ input_params:
 
 output_params:
   - name: query_result
+    name_zh: 检索结果JSON
+    role: output_data
     type: json_file
     description: 检索结果JSON，包含数据集列表和总数等信息
 tag: 科学计算

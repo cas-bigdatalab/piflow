@@ -9,42 +9,58 @@ description: |
 name_zh: 质控_单字段多条件阈值检验算子
 input_params:
   - name: original_file
+    name_zh: 被检验数据文件路径
+    role: input_data
     type: string
     required: true
     description: 被检验数据文件路径
 
   - name: threshold_file
+    name_zh: 阈值表文件路径
+    role: data
     type: string
     required: true
     description: 阈值表文件路径
 
   - name: origin_output
+    name_zh: 处理后原始数据输出路径
+    role: output_data
     type: string
     required: true
     description: 处理后原始数据输出路径
 
   - name: field_name
+    name_zh: 阈值检测字段名
+    role: data
     type: string
     required: true
     description: 阈值检测字段名
 
   - name: qc_mark
+    name_zh: 质控标识
+    role: data
     type: string
     required: true
     description: 质控标识
 
   - name: error_output
+    name_zh: 异常数据输出路径
+    role: output_data
     type: string
     required: false
     description: 异常数据输出路径（可选）
 
   - name: mark_field_name
+    name_zh: 质控标识字段名
+    role: data
     type: string
     required: false
     default: QC0000
     description: 质控标识字段名
 
   - name: id_field_name
+    name_zh: 唯一ID字段名
+    role: data
     type: string
     required: false
     default: ID0000
@@ -52,10 +68,14 @@ input_params:
 
 output_params:
   - name: origin_output
+    name_zh: 处理后原始数据文件
+    role: output_data
     type: csv_file
     description: 处理后原始数据文件，带质控标识
 
   - name: error_output
+    name_zh: 异常数据文件
+    role: output_data
     type: csv_file
     description: 异常数据文件（可选），包含不满足阈值条件的记录
 tag: 数据校验

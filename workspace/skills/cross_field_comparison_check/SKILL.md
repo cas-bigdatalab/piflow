@@ -9,26 +9,36 @@ description: |
 name_zh: cross_field_comparison_check_跨字段比较校验算子
 input_params:
   - name: input_path
+    name_zh: 输入文件路径
+    role: input_data
     type: string
     required: true
     description: 输入文件路径（支持CSV/TSV/Excel/SPSS等）
 
   - name: output_path
+    name_zh: 输出文件路径
+    role: output_data
     type: string
     required: true
     description: 输出文件路径（带质控标识的结果文件）
 
   - name: constraints
+    name_zh: "约束表达式，| 分隔。格式"
+    role: data
     type: string
     required: true
     description: 约束表达式，| 分隔。格式：左字段,运算符,右字段。如 start,<,end|min,<=,max
 
   - name: qc_mark
+    name_zh: 质控标识
+    role: data
     type: string
     required: true
     description: 质控标识（如QC标识）
 
   - name: mark_field_name
+    name_zh: 质控标识字段名
+    role: data
     type: string
     required: false
     default: QC0000
@@ -36,6 +46,8 @@ input_params:
 
 output_params:
   - name: output_path
+    name_zh: 带质控标识的输出文件
+    role: output_data
     type: csv_file
     description: 带质控标识的输出文件
 tag: 数据校验

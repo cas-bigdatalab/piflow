@@ -12,29 +12,41 @@ description: '关键词提取标注工具。读取包含文本字段的表格或
 name_zh: 关键词提取算子
 input_params:
 - name: input
+  name_zh: 输入文件路径
+  role: input_data
   type: string
   required: true
   description: 输入文件路径（支持CSV/TSV/JSON等）
 - name: output
+  name_zh: 输出文件路径
+  role: output_data
   type: string
   required: true
   description: 输出文件路径
 - name: text_field
+  name_zh: 文本字段名
+  role: data
   type: string
   required: true
   description: 文本字段名
 - name: label_field
+  name_zh: 输出关键词字段名
+  role: data
   type: string
   required: false
   default: keywords
   description: 输出关键词字段名
 - name: topk
+  name_zh: 提取关键词数量
+  role: data
   type: string
   required: false
   default: "5"
   description: 提取关键词数量
 output_params:
 - name: output
+  name_zh: 关键词提取后的数据文件
+  role: output_data
   type: csv_file
   description: 关键词提取后的数据文件
 tag: 数据衍生

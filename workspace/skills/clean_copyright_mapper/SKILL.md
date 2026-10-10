@@ -7,17 +7,23 @@ description: |
 name_zh: 清理版权注释开头的文本样本算子
 input_params:
   - name: input_path
+    name_zh: 输入JSON文件路径
+    role: input_data
     type: string
     required: true
     description: 输入JSON文件路径
 
   - name: output_path
+    name_zh: 输出JSON文件路径
+    role: output_data
     type: string
     required: true
     description: 输出JSON文件路径
 
 output_params:
   - name: output_path
+    name_zh: 清理版权注释后的JSON文件
+    role: output_data
     type: json_file
     description: 清理版权注释后的JSON文件
 tag: 数据转换

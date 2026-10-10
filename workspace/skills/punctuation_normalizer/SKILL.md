@@ -8,58 +8,78 @@ name_zh: 文本标点规范化算子
 tag: 数据清洗
 input_params:
   - name: input
+    name_zh: 输入文件路径
+    role: input_data
     type: string
     required: true
     description: 输入文件路径，支持 txt/json/jsonl/csv
 
   - name: output
+    name_zh: 输出文件路径
+    role: output_data
     type: string
     required: true
     description: 输出文件路径
 
   - name: merge_repeated
+    name_zh: 是否合并重复标点
+    role: data
     type: string
     required: false
     default: "True"
     description: 是否合并重复标点
 
   - name: max_repeat
+    name_zh: 允许的最大重复次数
+    role: data
     type: string
     required: false
     default: "1"
     description: 允许的最大重复次数
 
   - name: normalize_width
+    name_zh: 全半角规范化模式
+    role: data
     type: string
     required: false
     default: auto
     description: 全半角规范化模式（auto、full、half、none）
 
   - name: normalize_quotes
+    name_zh: 是否规范化引号
+    role: data
     type: string
     required: false
     default: "True"
     description: 是否规范化引号
 
   - name: quote_style
+    name_zh: 引号风格
+    role: data
     type: string
     required: false
     default: chinese
     description: 引号风格（chinese 或 english）
 
   - name: normalize_ellipsis
+    name_zh: 是否规范化省略号
+    role: data
     type: string
     required: false
     default: "True"
     description: 是否规范化省略号
 
   - name: remove_space_around_punct
+    name_zh: 是否移除标点周围的多余空格
+    role: data
     type: string
     required: false
     default: "True"
     description: 是否移除标点周围的多余空格
 
   - name: text_field
+    name_zh: JSON/JSONL 输入时的文本字段名
+    role: data
     type: string
     required: false
     default: text
@@ -67,14 +87,20 @@ input_params:
 
 output_params:
   - name: output
+    name_zh: 规范化后的文件
+    role: output_data
     type: file
     description: 规范化后的文件
 
   - name: total_count
+    name_zh: 处理的样本总数
+    role: output_data
     type: integer
     description: 处理的样本总数
 
   - name: modified_count
+    name_zh: 被修改的样本数
+    role: output_data
     type: integer
     description: 被修改的样本数
 

@@ -12,27 +12,39 @@ description: '显式 schema 校验工具。读取结构化数据与用户提供�
 name_zh: 显式 Schema 校验器
 input_params:
 - name: input
+  name_zh: 输入文件路径
+  role: input_data
   type: string
   required: true
   description: 输入文件路径（支持 CSV/TSV/Excel/JSON/JSONL）
 - name: output
+  name_zh: 验证报告输出路径
+  role: output_data
   type: string
   required: true
   description: 验证报告输出路径
 - name: schema
+  name_zh: schema 定义
+  role: data
   type: string
   required: true
   description: schema 定义（JSON 字符串或文件路径，必须包含 fields，可选 table_constraints）
 - name: output_invalid
+  name_zh: 无效数据输出路径
+  role: output_data
   type: string
   required: false
   default: ''
   description: 无效数据输出路径（可选）
 output_params:
 - name: output
+  name_zh: 验证报告文件
+  role: output_data
   type: json_file
   description: 验证报告文件
 - name: output_invalid
+  name_zh: 无效数据输出文件
+  role: output_data
   type: file
   description: 无效数据输出文件
 tag: 数据校验

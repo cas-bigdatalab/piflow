@@ -7,28 +7,40 @@ description: |
 name_zh: 乱码修复算子
 input_params:
   - name: input_path
+    name_zh: 输入文件路径
+    role: input_data
     type: string
     required: true
     description: 输入文件路径
   - name: output_path
+    name_zh: 输出文件路径
+    role: output_data
     type: string
     required: true
     description: 输出文件路径
   - name: text_columns
+    name_zh: 处理的文本列
+    role: data
     type: string
     required: false
     description: 处理的文本列，逗号分隔
   - name: min_score
+    name_zh: 最小修复评分阈值(0-1)
+    role: data
     type: string
     required: false
     default: "0.6"
     description: 最小修复评分阈值(0-1)
   - name: chain
+    name_zh: 手动指定编码修复链
+    role: data
     type: string
     required: false
     description: 手动指定编码修复链，如 gbk:utf-8
 output_params:
   - name: output_path
+    name_zh: 乱码修复后的结构化数据文件
+    role: output_data
     type: csv_file
     description: 乱码修复后的结构化数据文件
 tag: 数据清洗

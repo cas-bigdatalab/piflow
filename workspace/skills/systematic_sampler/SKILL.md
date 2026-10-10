@@ -12,41 +12,59 @@ description: '系统采样算子。按照固定间隔从数据中进行系统采
 name_zh: 系统采样算子
 input_params:
 - name: input
+  name_zh: 输入JSONL文件路径
+  role: input_data
   type: string
   required: true
   description: 输入JSONL文件路径
 - name: output
+  name_zh: 输出JSONL文件路径
+  role: output_data
   type: string
   required: true
   description: 输出JSONL文件路径
 - name: method
+  name_zh: 采样方式
+  role: data
   type: string
   required: true
   description: 采样方式：interval/count
 - name: interval
+  name_zh: 采样间隔
+  role: data
   type: string
   required: false
   default: "0"
   description: 采样间隔（method=interval时）
 - name: count
+  name_zh: 目标采样数量
+  role: data
   type: string
   required: false
   default: "0"
   description: 目标采样数量（method=count时）
 - name: start_offset
+  name_zh: 起始偏移量
+  role: data
   type: string
   required: false
   default: "0"
   description: 起始偏移量
 - name: log_file
+  name_zh: 日志文件路径
+  role: data
   type: string
   required: false
   description: 日志文件路径
 output_params:
 - name: output
+  name_zh: 系统采样后的数据
+  role: output_data
   type: list
   description: 系统采样后的数据
 - name: sample_count
+  name_zh: 采样数量
+  role: data
   type: integer
   description: 采样数量
 tag: 数据筛选

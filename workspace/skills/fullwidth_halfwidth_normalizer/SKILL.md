@@ -7,27 +7,39 @@ description: |
 name_zh: fullwidth_halfwidth_normalizer_全角半角规范化算子
 input_params:
   - name: input_path
+    name_zh: 输入文件路径
+    role: input_data
     type: string
     required: true
     description: 输入文件路径（支持CSV/TSV/Excel等）
   - name: output_path
+    name_zh: 输出文件路径
+    role: output_data
     type: string
     required: true
     description: 输出文件路径
   - name: text_columns
+    name_zh: 处理的文本列，逗号分隔
+    role: data
     type: string
     required: false
     description: 处理的文本列，逗号分隔；默认全部字符串列
   - name: norm_form
+    name_zh: Unicode正规化形式
+    role: data
     type: string
     required: false
     description: Unicode正规化形式：NFC/NFD/NFKC/NFKD；默认不执行
   - name: keep_newlines
+    name_zh: 保留换行符
+    role: data
     type: string
     required: false
     description: 保留换行符（默认折叠为空格）
 output_params:
   - name: output_path
+    name_zh: 全角转半角后的结构化数据文件
+    role: output_data
     type: csv_file
     description: 全角转半角后的结构化数据文件
 tag: 数据清洗

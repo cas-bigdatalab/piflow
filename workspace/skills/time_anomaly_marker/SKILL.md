@@ -6,27 +6,39 @@ description: |
 name_zh: time_anomaly_marker_时序异常标记算子
 input_params:
   - name: input_path
+    name_zh: 输入文件路径
+    role: input_data
     type: string
     required: true
     description: 输入文件路径（支持CSV/TSV/Excel等）
   - name: output_path
+    name_zh: 输出文件路径
+    role: output_data
     type: string
     required: true
     description: 输出文件路径（标记后的文件）
   - name: numeric_columns
+    name_zh: 需检测的数值列，逗号分隔
+    role: data
     type: string
     required: false
     description: 需检测的数值列，逗号分隔；不填默认所有数值列
   - name: z_threshold
+    name_zh: Z-Score 阈值
+    role: data
     type: string
     required: false
     description: Z-Score 阈值，默认 3.0
   - name: diff_threshold
+    name_zh: 差分突变阈值(倍数标准差)
+    role: data
     type: string
     required: false
     description: 差分突变阈值(倍数标准差)，默认 3.0
 output_params:
   - name: output_path
+    name_zh: 包含 anomaly_flag 与 anomaly_reasons 
+    role: output_data
     type: csv_file
     description: 包含 anomaly_flag 与 anomaly_reasons 的标记后文件
 tag: 数据清洗

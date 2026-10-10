@@ -4,19 +4,27 @@ description: Dataspace 文件输入源算子。用于根据 Dataspace 数据源�
 name_zh: Dataspace文件输入源算子
 input_params:
   - name: datasource_id
+    name_zh: 数据源实例 ID
+    role: data
     type: string
     required: true
     description: Dataspace 数据源实例 ID
   - name: input_file_path
+    name_zh: 空间内文件路径
+    role: data
     type: string
     required: true
     description: 需要下载的 Dataspace 空间内文件路径，允许以 / 开头
   - name: output
+    name_zh: 本地文件输出路径
+    role: output_data
     type: string
     required: true
     description: 下载后的本地文件输出路径
 output_params:
   - name: output
+    name_zh: 本地文件输出
+    role: output_data
     type: string
     description: 下载后的本地文件引用，提供给下游算子使用
 tag: 输入

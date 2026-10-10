@@ -12,40 +12,58 @@ description: '数值标准化工具。读取JSONL数据，按指定字段执行Z
 name_zh: 数据标准化算子
 input_params:
 - name: input
+  name_zh: 输入JSONL文件路径
+  role: input_data
   type: string
   required: true
   description: 输入JSONL文件路径
 - name: output
+  name_zh: 输出JSONL文件路径
+  role: output_data
   type: string
   required: true
   description: 输出JSONL文件路径
 - name: field
+  name_zh: 要标准化的字段名
+  role: data
   type: string
   required: true
   description: 要标准化的字段名
 - name: method
+  name_zh: 标准化方法
+  role: data
   type: string
   required: true
   description: 标准化方法：z_score/min_max
 - name: new_min
+  name_zh: min_max的目标最小值
+  role: data
   type: string
   required: false
   default: "0"
   description: min_max的目标最小值
 - name: new_max
+  name_zh: min_max的目标最大值
+  role: data
   type: string
   required: false
   default: "1"
   description: min_max的目标最大值
 - name: log_file
+  name_zh: 日志文件路径
+  role: output_data
   type: string
   required: false
   description: 日志文件路径
 output_params:
 - name: output
+  name_zh: 标准化后的JSONL文件
+  role: output_data
   type: jsonl_file
   description: 标准化后的JSONL文件
 - name: log_file
+  name_zh: 可选日志文件
+  role: output_data
   type: json_file
   description: 可选日志文件
 tag: 数据转换

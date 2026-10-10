@@ -9,36 +9,50 @@ description: |
 name_zh: 质控_数据时序完整性检查算子
 input_params:
   - name: input_path
+    name_zh: 输入文件路径
+    role: input_data
     type: string
     required: true
     description: 输入文件路径
 
   - name: origin_output_path
+    name_zh: 原始数据输出路径
+    role: output_data
     type: string
     required: true
     description: 原始数据输出路径
 
   - name: error_output_path
+    name_zh: 异常数据输出路径
+    role: output_data
     type: string
     required: true
     description: 异常数据输出路径（缺失/多余时间点）
 
   - name: data_frequency
+    name_zh: 数据记录频率
+    role: data
     type: int
     required: true
     description: 数据记录频率（分钟，如30表示每30分钟）
 
   - name: time_field
+    name_zh: 时间字段名
+    role: data
     type: string
     required: true
     description: 时间字段名
 
   - name: time_format
+    name_zh: 时间格式（如
+    role: data
     type: string
     required: true
     description: 时间格式（如：%Y-%m-%d %H:%M:%S）
 
   - name: mark_field_name
+    name_zh: 质控标识字段名
+    role: data
     type: string
     required: false
     default: QC0000
@@ -46,10 +60,14 @@ input_params:
 
 output_params:
   - name: origin_output_path
+    name_zh: 处理后原始数据文件
+    role: output_data
     type: csv_file
     description: 处理后原始数据文件，带质控标识
 
   - name: error_output_path
+    name_zh: 异常数据文件
+    role: output_data
     type: csv_file
     description: 异常数据文件，包含缺失/多余时间点记录
 tag: 数据校验

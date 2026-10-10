@@ -12,83 +12,117 @@ description: '长文本规则切分工具。将超长文本按照段落、句子
 name_zh: 长文本规则切分算子
 input_params:
 - name: input
+  name_zh: 输入文件路径
+  role: input_data
   type: string
   required: true
   description: 输入文件路径（支持txt/md/json/jsonl等文本文件）
 - name: output
+  name_zh: 输出文件路径
+  role: output_data
   type: string
   required: true
   description: 输出文件路径
 - name: split_mode
+  name_zh: 切分模式
+  role: data
   type: string
   required: false
   default: paragraph
   description: 切分模式（paragraph=按段落, sentence=按句子, length=按字符长度, line=按非空行, section=按科研论文章节标题）
 - name: max_length
+  name_zh: 切分模式为length时的最大字符数
+  role: data
   type: string
   required: false
   default: "1000"
   description: 切分模式为length时的最大字符数
 - name: overlap
+  name_zh: 切分片段之间的重叠字符数
+  role: data
   type: string
   required: false
   default: "0"
   description: 切分片段之间的重叠字符数（仅length模式有效）
 - name: min_length
+  name_zh: 最小片段长度
+  role: data
   type: string
   required: false
   default: "10"
   description: 最小片段长度，低于此长度的片段将被合并或丢弃
 - name: separator
+  name_zh: 自定义分隔符
+  role: data
   type: string
   required: false
   default: auto
   description: 自定义分隔符（auto=自动检测，或指定如"\n\n"、"。"等）
 - name: output_format
+  name_zh: 输出格式
+  role: data
   type: string
   required: false
   default: jsonl
   description: 输出格式（jsonl=每行一个JSON对象, txt=纯文本分隔, json=JSON数组）
 - name: keep_metadata
+  name_zh: 是否保留元信息
+  role: data
   type: string
   required: false
   default: "True"
   description: 是否保留元信息（片段序号、原始位置等）
 - name: text_field
+  name_zh: JSON/JSONL输入时的文本字段名
+  role: data
   type: string
   required: false
   default: text
   description: JSON/JSONL输入时的文本字段名
 - name: language
+  name_zh: 论文章节切分时的论文语言
+  role: data
   type: string
   required: false
   default: auto
   description: 论文章节切分时的论文语言（auto/zh/en/mixed）
 - name: custom_sections
+  name_zh: 论文章节切分时的自定义章节标题
+  role: data
   type: string
   required: false
   default: ''
   description: 论文章节切分时的自定义章节标题，逗号分隔
 - name: include_default
+  name_zh: 论文章节切分时是否包含默认章节关键词
+  role: data
   type: string
   required: false
   default: "True"
   description: 论文章节切分时是否包含默认章节关键词
 - name: keep_title
+  name_zh: 论文章节切分时是否在章节内容中保留标题
+  role: data
   type: string
   required: false
   default: "True"
   description: 论文章节切分时是否在章节内容中保留标题
 - name: min_section_length
+  name_zh: 论文章节切分时最小章节长度
+  role: data
   type: string
   required: false
   default: "50"
   description: 论文章节切分时最小章节长度，低于此长度的章节将被合并
 output_params:
 - name: output
+  name_zh: 切分后的文本文件
+  role: output_data
   type: file
   description: 切分后的文本文件
 - name: split_count
+  name_zh: 切分后的片段数量
+  role: output_data
   type: integer
   description: 切分后的片段数量
 tag: 数据筛选

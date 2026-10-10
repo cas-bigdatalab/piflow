@@ -7,28 +7,40 @@ description: |
 name_zh: spelling_variant_normalizer拼写变体标准化算子
 input_params:
   - name: input_path
+    name_zh: 输入文件路径
+    role: input_data
     type: string
     required: true
     description: 输入文件路径
   - name: output_path
+    name_zh: 输出文件路径
+    role: output_data
     type: string
     required: true
     description: 输出文件路径
   - name: text_columns
+    name_zh: 处理的文本列
+    role: data
     type: string
     required: false
     description: 处理的文本列，逗号分隔
   - name: direction
+    name_zh: 转换方向
+    role: data
     type: string
     required: false
     default: british_to_american
     description: 转换方向：british_to_american 或 american_to_british
   - name: custom_dict
+    name_zh: 自定义词典文件
+    role: data
     type: string
     required: false
     description: 自定义词典文件（JSON/CSV/TSV）
 output_params:
   - name: output_path
+    name_zh: 拼写规范化后的结构化数据文件
+    role: output_data
     type: csv_file
     description: 拼写规范化后的结构化数据文件
 tag: 数据清洗

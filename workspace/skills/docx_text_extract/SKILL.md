@@ -6,13 +6,19 @@ category: document_processing
 name_zh: 从DOCX文件中提取文本内容算子
 input_params:
   - name: input_path
+    name_zh: 输入DOCX文件路径
+    role: input_data
     type: docx_file
     description: 输入DOCX文件路径
   - name: output_path
+    name_zh: 输出DOCX文件路径
+    role: output_data
     type: docx_file
     description: 输出DOCX文件路径
 output_params:
   - name: output_path
+    name_zh: 提取的文本文件(.txt)
+    role: output_data
     type: text_file
     description: 提取的文本文件(.txt)
 tag: 数据解析

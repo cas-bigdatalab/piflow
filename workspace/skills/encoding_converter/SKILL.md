@@ -12,51 +12,73 @@ description: '多编码文本统一转换工具。读取文本文件或目录，
 name_zh: 多编码文本统一转换算子
 input_params:
 - name: input
+  name_zh: 输入文件或目录路径
+  role: input_data
   type: string
   required: true
   description: 输入文件或目录路径
 - name: output
+  name_zh: 输出文件或目录路径
+  role: output_data
   type: string
   required: true
   description: 输出文件或目录路径
 - name: target_encoding
+  name_zh: 目标编码
+  role: data
   type: string
   required: false
   default: utf-8
   description: 目标编码（utf-8/gbk/gb2312/gb18030/latin-1 等）
 - name: source_encoding
+  name_zh: 源编码
+  role: data
   type: string
   required: false
   default: auto
   description: 源编码（auto=自动检测，或指定具体编码）
 - name: recursive
+  name_zh: 是否递归处理子目录
+  role: data
   type: string
   required: false
   default: "False"
   description: 是否递归处理子目录
 - name: file_extensions
+  name_zh: 要处理的文件扩展名
+  role: data
   type: string
   required: false
   default: .txt,.md,.csv,.json,.jsonl
   description: 要处理的文件扩展名，逗号分隔
 - name: error_handling
+  name_zh: 编码错误处理方式
+  role: data
   type: string
   required: false
   default: replace
   description: 编码错误处理方式（strict=严格报错, replace=替换为?, ignore=忽略）
 - name: add_bom
+  name_zh: 是否添加 UTF-8 BOM 头
+  role: data
   type: string
   required: false
   default: "False"
   description: 是否添加 UTF-8 BOM 头
 output_params:
 - name: output
+  name_zh: 输出文件或目录路径
+  role: output_data
   type: string
   description: 输出文件或目录路径
 - name: converted_count
+  name_zh: 成功转换的文件数量
+  role: output_data
   type: integer
   description: 成功转换的文件数量
 - name: failed_count
+  name_zh: 转换失败的文件数量
+  role: output_data
   type: integer
   description: 转换失败的文件数量
 tag: 数据转换

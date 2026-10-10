@@ -6,27 +6,37 @@ license: Proprietary. LICENSE.txt has complete terms
 name_zh: 裁剪PDF页面边距算子
 input_params:
   - name: input_path
+    name_zh: 输入PDF文件路径
+    role: input_data
     type: string
     required: true
     description: 输入PDF文件路径
 
   - name: output_path
+    name_zh: 输出PDF文件路径
+    role: output_data
     type: string
     required: true
     description: 输出PDF文件路径
 
   - name: bbox
+    name_zh: '裁剪边界"left,bottom,right,top"'
+    role: data
     type: string
     required: true
     description: 裁剪边界"left,bottom,right,top"（PDF坐标单位）
 
   - name: pages
+    name_zh: '页码范围，如"1-3,5"'
+    role: data
     type: string
     required: false
     description: 页码范围，如"1-3,5"（可选，默认全部页面）
 
 output_params:
   - name: output_path
+    name_zh: 裁剪后的PDF文件
+    role: output_data
     type: pdf_file
     description: 裁剪后的PDF文件
 tag: 数据转换

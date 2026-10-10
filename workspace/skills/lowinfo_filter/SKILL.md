@@ -9,35 +9,51 @@ name_zh: 低信息量过滤算子
 tag: 数据清洗
 input_params:
   - name: input_path
+    name_zh: 输入文件路径
+    role: input_data
     type: string
     required: true
     description: 输入文件路径（支持CSV/TSV/Excel等）
   - name: output_path
+    name_zh: 输出文件路径
+    role: output_data
     type: string
     required: true
     description: 输出文件路径（过滤后的文件）
   - name: text_columns
+    name_zh: 需检测的文本列，逗号分隔
+    role: data
     type: string
     required: false
     description: 需检测的文本列，逗号分隔；不填默认全部字符串列
   - name: min_chars
+    name_zh: 最小字符数
+    role: data
     type: string
     required: false
     description: 最小字符数，默认 10
   - name: max_chars
+    name_zh: 最大字符数
+    role: data
     type: string
     required: false
     description: 最大字符数（0 表示不限），默认 2000
   - name: min_lines
+    name_zh: 最小行数
+    role: data
     type: string
     required: false
     description: 最小行数，默认 1
   - name: max_lines
+    name_zh: 最大行数
+    role: data
     type: string
     required: false
     description: 最大行数（0 表示不限），默认 200
 output_params:
   - name: output_path
+    name_zh: 过滤后的结构化数据文件
+    role: output_data
     type: csv_file
     description: 过滤后的结构化数据文件
 tag: 数据清洗

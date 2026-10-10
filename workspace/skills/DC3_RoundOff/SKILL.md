@@ -8,27 +8,37 @@ description: |
 name_zh: 质控_四舍五入数据处理算子
 input_params:
   - name: origin_path
+    name_zh: 原始数据文件路径
+    role: input_data
     type: string
     required: true
     description: 原始数据文件路径
 
   - name: standard_path
+    name_zh: 标准配置文件路径
+    role: data
     type: string
     required: true
     description: 标准配置文件路径，包含字段小数位配置
 
   - name: output_path
+    name_zh: 处理后数据输出路径
+    role: output_data
     type: string
     required: true
     description: 处理后数据输出路径
 
   - name: flow_name
+    name_zh: 流水线名称
+    role: data
     type: string
     required: false
     default: ""
     description: 流水线名称（可选，用于筛选配置）
 
   - name: file_name
+    name_zh: 流水线内要处理的文件名称
+    role: data
     type: string
     required: false
     default: ""
@@ -36,6 +46,8 @@ input_params:
 
 output_params:
   - name: output_path
+    name_zh: 四舍五入处理后的结构化数据文件
+    role: output_data
     type: csv_file
     description: 四舍五入处理后的结构化数据文件
 tag: 数据清洗

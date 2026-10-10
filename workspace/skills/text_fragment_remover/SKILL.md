@@ -9,27 +9,37 @@ description: |
 name_zh: 文本片段删除算子
 input_params:
   - name: input
+    name_zh: 输入文件路径
+    role: input_data
     type: string
     required: true
     description: 输入文件路径（支持CSV/TSV/JSON/JSONL）
 
   - name: output
+    name_zh: 输出文件路径
+    role: output_data
     type: string
     required: true
     description: 输出文件路径
 
   - name: text_field
+    name_zh: 文本字段名
+    role: data
     type: string
     required: true
     description: 文本字段名
 
   - name: remove_texts
+    name_zh: 要删除的文本片段
+    role: data
     type: string
     required: true
     description: 要删除的文本片段，支持用 || 或换行分隔多个片段
 
 output_params:
   - name: output
+    name_zh: 处理后的数据文件
+    role: output_data
     type: csv_file
     description: 处理后的数据文件
 tag: 数据清洗

@@ -8,52 +8,72 @@ description: |
 name_zh: 字段分布校验算子
 input_params:
   - name: input_path
+    name_zh: 输入文件路径
+    role: input_data
     type: string
     required: true
     description: 输入文件路径（支持CSV/TSV/Excel/SPSS等）
 
   - name: output_path
+    name_zh: 输出文件路径
+    role: output_data
     type: string
     required: true
     description: 输出文件路径（带质控标识的结果文件）
 
   - name: mode
+    name_zh: 校验模式
+    role: data
     type: string
     required: false
     default: numeric
     description: 校验模式：numeric（数值分布）或 categorical（分类频率）
 
   - name: value_field
+    name_zh: 数值模式下要统计的数值字段名
+    role: data
     type: string
     required: false
     description: 数值模式下要统计的数值字段名
 
   - name: stat_constraints
+    name_zh: 数值模式下的统计约束，格式
+    role: data
     type: string
     required: false
     description: 数值模式下的统计约束，格式：统计量,min,max；如 mean,0,100 或 std,0,50，支持 mean/median/std/min/max/p25/p75
 
   - name: category_field
+    name_zh: 分类模式下要检查的分类字段名
+    role: data
     type: string
     required: false
     description: 分类模式下要检查的分类字段名
 
   - name: max_categories
+    name_zh: 分类模式下允许的最大类别数
+    role: data
     type: string
     required: false
     description: 分类模式下允许的最大类别数（超过则标记）
 
   - name: max_single_ratio
+    name_zh: 分类模式下单类最大占比 0~1
+    role: data
     type: string
     required: false
     description: 分类模式下单类最大占比 0~1（超过则标记该类别所有行）
 
   - name: qc_mark
+    name_zh: 质控标识
+    role: data
     type: string
     required: true
     description: 质控标识（如QC0029）
 
   - name: mark_field_name
+    name_zh: 质控标识字段名
+    role: data
     type: string
     required: false
     default: QC0000
@@ -61,6 +81,8 @@ input_params:
 
 output_params:
   - name: output_path
+    name_zh: 带质控标识的输出文件
+    role: output_data
     type: csv_file
     description: 带质控标识的输出文件
 tag: 数据校验

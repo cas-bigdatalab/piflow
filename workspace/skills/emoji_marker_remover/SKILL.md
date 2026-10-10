@@ -10,25 +10,35 @@ tag: 数据清洗
 publisher: COMMUNITY
 input_params:
   - name: input_path
+    name_zh: 输入文本或数据文件路径
+    role: input_data
     type: string
     required: true
     description: 输入文本或数据文件路径，支持 txt、md、csv、tsv、json、jsonl
   - name: output_path
+    name_zh: 清理结果文件路径
+    role: output_data
     type: string
     required: true
     description: 清理结果文件路径
   - name: text_columns
+    name_zh: CSV 或 TSV 中待处理的文本列，逗号分隔
+    role: data
     type: string
     required: false
     default: ""
     description: CSV 或 TSV 中待处理的文本列，逗号分隔；不填时处理全部列
   - name: text_field
+    name_zh: JSON 或 JSONL 中待处理的文本字段名
+    role: data
     type: string
     required: false
     default: text
     description: JSON 或 JSONL 中待处理的文本字段名
 output_params:
   - name: output_path
+    name_zh: 移除表情标识后的结果文件
+    role: output_data
     type: file
     description: 移除表情标识后的结果文件
 ---

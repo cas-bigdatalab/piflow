@@ -8,27 +8,37 @@ description: |
 name_zh: 数据类型转换算子
 input_params:
   - name: input
+    name_zh: 输入文件路径
+    role: input_data
     type: string
     required: true
     description: 输入文件路径（支持CSV/TSV/Excel/JSON等）
 
   - name: output
+    name_zh: 输出文件路径
+    role: output_data
     type: string
     required: true
     description: 输出文件路径
 
   - name: conversions
+    name_zh: 转换规则，格式
+    role: data
     type: string
     required: true
     description: 转换规则，格式：字段名:目标类型，多个用逗号分隔
 
   - name: date_format
+    name_zh: 日期格式
+    role: data
     type: string
     required: false
     default: "%Y-%m-%d"
     description: 日期格式（用于日期类型转换）
 
   - name: errors
+    name_zh: 错误处理方式
+    role: data
     type: string
     required: false
     default: "coerce"
@@ -36,6 +46,8 @@ input_params:
 
 output_params:
   - name: output
+    name_zh: 转换后的数据文件
+    role: output_data
     type: csv_file
     description: 转换后的数据文件
 tag: 数据转换

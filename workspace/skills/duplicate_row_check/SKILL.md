@@ -8,28 +8,40 @@ description: '结构化表格重复行检测工具。仅检查CSV/TSV/Excel等�
 name_zh: 重复行检测算子
 input_params:
 - name: input_path
+  name_zh: 输入文件路径
+  role: input_data
   type: string
   required: true
   description: 输入文件路径
 - name: output_path
+  name_zh: 输出文件路径
+  role: output_data
   type: string
   required: true
   description: 输出文件路径
 - name: dup_columns
+  name_zh: 检测列，逗号分隔
+  role: data
   type: string
   required: false
   description: 检测列，逗号分隔；不指定则全列比较
 - name: qc_mark
+  name_zh: 质控标识
+  role: data
   type: string
   required: true
   description: 质控标识
 - name: mark_field_name
+  name_zh: 质控标识字段名
+  role: data
   type: string
   required: false
   default: QC0000
   description: 质控标识字段名
 output_params:
 - name: output_path
+  name_zh: 带质控标识的输出文件
+  role: output_data
   type: csv_file
   description: 带质控标识的输出文件
 tag: 数据校验

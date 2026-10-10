@@ -9,40 +9,54 @@ description: |
 name_zh: 敏感词过滤器算子
 input_params:
   - name: input
+    name_zh: 输入JSON文件路径
+    role: input_data
     type: string
     required: true
     description: 输入JSON文件路径
 
   - name: output
+    name_zh: 输出JSON文件路径
+    role: output_data
     type: string
     required: true
     description: 输出JSON文件路径
 
   - name: lang
+    name_zh: 语言
+    role: data
     type: string
     required: false
     default: en
     description: 语言（en/zh/all）
 
   - name: max_ratio
+    name_zh: 最大敏感词比例
+    role: data
     type: float
     required: false
     default: 0.045
     description: 最大敏感词比例
 
   - name: tokenization
+    name_zh: 是否使用模型分词
+    role: data
     type: bool
     required: false
     default: false
     description: 是否使用模型分词
 
   - name: use_words_aug
+    name_zh: 是否使用词语增强
+    role: data
     type: bool
     required: false
     default: false
     description: 是否使用词语增强
 
   - name: text_key
+    name_zh: 文本字段的键名
+    role: data
     type: string
     required: false
     default: text
@@ -50,6 +64,8 @@ input_params:
 
 output_params:
   - name: output
+    name_zh: 过滤敏感词后的JSON文件
+    role: output_data
     type: json_file
     description: 过滤敏感词后的JSON文件
 tag: 数据筛选

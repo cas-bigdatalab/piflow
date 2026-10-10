@@ -10,39 +10,53 @@ description: |
 name_zh: 最大行长度过滤器算子
 input_params:
   - name: input_path
+    name_zh: 输入数据文件路径
+    role: input_data
     type: string
     required: true
     description: 输入数据文件路径（JSON/JSONL格式）
 
   - name: output_path
+    name_zh: 输出数据文件路径
+    role: output_data
     type: string
     required: true
     description: 输出数据文件路径（JSONL格式）
 
   - name: min_len
+    name_zh: 最小行长度
+    role: data
     type: int
     required: false
     default: 10
     description: 最小行长度（字符数）
 
   - name: max_len
+    name_zh: 最大行长度
+    role: data
     type: int
     required: false
     default: 2147483647
     description: 最大行长度（字符数）
 
   - name: batch_size
+    name_zh: 批处理大小
+    role: data
     type: int
     required: false
     default: 1
     description: 批处理大小
 
   - name: num_proc
+    name_zh: 并行处理的进程数
+    role: data
     type: int
     required: false
     default: 1
     description: 并行处理的进程数
   - name: text_key
+    name_zh: 要操作的文本字段名
+    role: data
     type: string
     required: false
     default: text
@@ -51,6 +65,8 @@ input_params:
 
 output_params:
   - name: output_path
+    name_zh: 过滤后的JSONL文件
+    role: output_data
     type: jsonl_file
     description: 过滤后的JSONL文件，包含最大行长度在指定范围内的样本
 tag: 数据筛选

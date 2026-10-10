@@ -10,34 +10,46 @@ description: |
 name_zh: 图像NSFW内容检测过滤器算子
 input_params:
   - name: input_path
+    name_zh: 输入数据文件路径
+    role: input_data
     type: string
     required: true
     description: 输入数据文件路径（JSON/JSONL格式）
 
   - name: output_path
+    name_zh: 输出数据文件路径
+    role: output_data
     type: string
     required: true
     description: 输出数据文件路径（JSONL格式）
 
   - name: hf_nsfw_model
+    name_zh: HuggingFace上的NSFW检测模型
+    role: data
     type: string
     required: false
     default: Falconsai/nsfw_image_detection
     description: HuggingFace上的NSFW检测模型
 
   - name: max_score
+    name_zh: 最大NSFW分数阈值
+    role: data
     type: float
     required: false
     default: 0.5
     description: 最大NSFW分数阈值（0-1之间，低于此值保留）
 
   - name: any_or_all
+    name_zh: 过滤策略
+    role: data
     type: string
     required: false
     default: any
     description: 过滤策略（any/all）
 
   - name: num_proc
+    name_zh: 并行处理的进程数
+    role: data
     type: int
     required: false
     default: 1
@@ -45,6 +57,8 @@ input_params:
 
 output_params:
   - name: output_path
+    name_zh: 过滤后的JSONL文件
+    role: output_data
     type: jsonl_file
     description: 过滤后的JSONL文件，包含NSFW分数低于阈值的样本
 tag: 数据筛选

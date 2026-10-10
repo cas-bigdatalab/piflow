@@ -8,15 +8,21 @@ description: |
 name_zh: Corpus 数据集输入源算子
 input_params:
   - name: dataset_id
+    name_zh: 数据集唯一标识 ID
+    role: data
     type: string
     required: true
     description: 数据集唯一标识 ID
   - name: fileName
+    name_zh: 可选，指定要输出的文件名
+    role: data
     type: string
     required: false
     description: 可选，指定要输出的文件名；不传则默认取第一个文件
 output_params:
   - name: "output"
+    name_zh: 固定输出 key output
+    role: output_data
     type: file_artifact
     description: 固定输出 key output，对应下载后的本地文件 FileArtifact
 tag: 输入

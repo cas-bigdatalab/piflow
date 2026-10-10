@@ -10,34 +10,46 @@ description: |
 name_zh: 图像人脸数量过滤器算子
 input_params:
   - name: input_path
+    name_zh: 输入数据文件路径
+    role: input_data
     type: string
     required: true
     description: 输入数据文件路径（JSON/JSONL格式）
 
   - name: output_path
+    name_zh: 输出数据文件路径
+    role: output_data
     type: string
     required: true
     description: 输出数据文件路径（JSONL格式）
 
   - name: min_face_count
+    name_zh: 最少人脸数量
+    role: data
     type: int
     required: false
     default: 1
     description: 最少人脸数量
 
   - name: max_face_count
+    name_zh: 最多人脸数量
+    role: data
     type: int
     required: false
     default: 1
     description: 最多人脸数量
 
   - name: any_or_all
+    name_zh: 过滤策略
+    role: data
     type: string
     required: false
     default: any
     description: 过滤策略（any/all）
 
   - name: num_proc
+    name_zh: 并行处理的进程数
+    role: data
     type: int
     required: false
     default: 1
@@ -45,6 +57,8 @@ input_params:
 
 output_params:
   - name: output_path
+    name_zh: 过滤后的JSONL文件
+    role: output_data
     type: jsonl_file
     description: 过滤后的JSONL文件，包含人脸数量在指定范围内的样本
 tag: 数据筛选

@@ -9,37 +9,51 @@ description: |
 name_zh: 元标签聚合算子
 input_params:
   - name: input
+    name_zh: 输入JSON文件路径
+    role: input_data
     type: string
     required: true
     description: 输入JSON文件路径
 
   - name: output
+    name_zh: 输出JSON文件路径
+    role: output_data
     type: string
     required: true
     description: 输出JSON文件路径
 
   - name: api_model
+    name_zh: API模型名称
+    role: data
     type: string
     required: true
     description: API模型名称
 
   - name: meta_tag_key
+    name_zh: 元数据标签的键名
+    role: data
     type: string
     required: true
     description: 元数据标签的键名
 
   - name: target_tags
+    name_zh: 目标标签列表，逗号分隔
+    role: data
     type: string
     required: false
     description: 目标标签列表，逗号分隔（不指定则自动生成）
 
   - name: api_endpoint
+    name_zh: API端点URL
+    role: data
     type: string
     required: false
     description: API端点URL
 
 output_params:
   - name: output
+    name_zh: 标签聚合后的JSON文件
+    role: output_data
     type: json_file
     description: 标签聚合后的JSON文件，包含合并后的标签
 tag: 数据衍生

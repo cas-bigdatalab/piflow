@@ -9,33 +9,45 @@ allowed-tools:
 
 input_params:
   - name: spec_path
+    name_zh: 技能规格文件路径
+    role: input_data
     type: string
     required: false
     description: 技能规格 JSON 文件路径，必须使用 UTF-8 编码；与 flow_path 二选一
 
   - name: output_root
+    name_zh: 输出根目录
+    role: output_data
     type: string
     required: false
     default: skills/generated
     description: 输出根目录；deepagent 虚拟文件环境默认写入 skills/generated（相对于 workspace 根）
 
   - name: overwrite
+    name_zh: 是否覆盖
+    role: data
     type: bool
     required: false
     default: false
     description: 是否覆盖已存在的技能目录
 
   - name: flow_path
+    name_zh: 流程摘要文件路径
+    role: input_data
     type: string
     required: false
     description: 已验证成功的流程摘要 JSON 路径；与 spec_path 二选一
 
   - name: restored_spec_out
+    name_zh: 恢复规格输出路径
+    role: output_data
     type: string
     required: false
     description: 使用 flow_path 时恢复出的 spec 草稿输出路径
 
   - name: rewrite_followup_hint
+    name_zh: 改写提示语
+    role: data
     type: string
     required: false
     default: ""
@@ -43,14 +55,20 @@ input_params:
 
 output_params:
   - name: skill_dir
+    name_zh: 技能目录
+    role: output_data
     type: directory
     description: 生成后的技能目录
 
   - name: skill_md
+    name_zh: 技能文档
+    role: output_data
     type: markdown_file
     description: 生成后的 SKILL.md
 
   - name: rewrite_followup_suggestion
+    name_zh: 改写建议
+    role: output_data
     type: json_file
     description: 生成完成后的改写 follow-up 建议信息
 tag: AI处理

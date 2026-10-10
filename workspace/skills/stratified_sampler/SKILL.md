@@ -12,48 +12,70 @@ description: '结构化数据分层采样工具。读取 JSONL、JSON、CSV、TS
 name_zh: 分层采样算子
 input_params:
 - name: input
+  name_zh: 输入结构化数据文件路径
+  role: input_data
   type: string
   required: true
   description: 输入结构化数据文件路径
 - name: output
+  name_zh: 输出结构化数据文件路径
+  role: output_data
   type: string
   required: true
   description: 输出结构化数据文件路径
 - name: strata_field
+  name_zh: 分层字段
+  role: data
   type: string
   required: true
   description: 分层字段（如 category, label 等）
 - name: sample_size
+  name_zh: 总采样数量
+  role: data
   type: string
   required: false
   description: 总采样数量（与 sample_ratio、sample_num 三选一）
 - name: sample_ratio
+  name_zh: 每层采样比例
+  role: data
   type: string
   required: false
   description: 每层采样比例（与 sample_size、sample_num 三选一）
 - name: sample_num
+  name_zh: 每层固定采样数量
+  role: data
   type: string
   required: false
   description: 每层固定采样数量（与 sample_size、sample_ratio 三选一）
 - name: min_samples
+  name_zh: 每层最小采样数量
+  role: data
   type: string
   required: false
   default: "0"
   description: 每层最小采样数量，仅用于 sample_size 和 sample_ratio 模式
 - name: seed
+  name_zh: 随机种子
+  role: data
   type: string
   required: false
   default: "42"
   description: 随机种子
 - name: log_file
+  name_zh: 日志文件路径
+  role: data
   type: string
   required: false
   description: 日志文件路径
 output_params:
 - name: output
+  name_zh: 分层采样后的结果文件
+  role: output_data
   type: file
   description: 分层采样后的结果文件
 - name: strata_stats
+  name_zh: 各层采样统计
+  role: data
   type: object
   description: 各层采样统计
 tag: 数据筛选

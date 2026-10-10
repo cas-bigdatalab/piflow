@@ -5,12 +5,16 @@ description: 将用户输入的数字乘以10并返回结果。当用户提到�
 name_zh: 乘法流水线算子
 input_params:
   - name: input_number
+    name_zh: 用户输入的数字
+    role: data
     type: float
     required: true
     description: 用户输入的数字（由其他Skill传递或用户直接提供）
 
 output_params:
   - name: result
+    name_zh: 计算结果
+    role: output_data
     type: string
     description: 计算结果，格式为 "数字 * 10 = 结果"
 tag: 流程控制

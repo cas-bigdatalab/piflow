@@ -8,40 +8,54 @@ description: |
 name_zh: 文本类数据采集接入算子
 input_params:
   - name: input
+    name_zh: 输入文件或目录路径
+    role: input_data
     type: string
     required: true
     description: 输入文件或目录路径
 
   - name: output
+    name_zh: 输出文件路径
+    role: output_data
     type: string
     required: true
     description: 输出文件路径
 
   - name: encoding
+    name_zh: 文件编码
+    role: data
     type: string
     required: false
     default: auto
     description: 文件编码，默认auto自动检测
 
   - name: recursive
+    name_zh: 是否递归处理子目录
+    role: data
     type: string
     required: false
     default: "False"
     description: 是否递归处理子目录
 
   - name: add_metadata
+    name_zh: 是否添加文件元信息
+    role: data
     type: string
     required: false
     default: "True"
     description: 是否添加文件元信息
 
   - name: output_format
+    name_zh: 输出格式
+    role: data
     type: string
     required: false
     default: jsonl
     description: 输出格式，支持jsonl/json/csv/auto
 output_params:
   - name: output
+    name_zh: 采集后的结构化文本记录文件
+    role: output_data
     type: jsonl_file
     description: 采集后的结构化文本记录文件
 tag: 数据筛选

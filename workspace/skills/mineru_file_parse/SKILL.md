@@ -8,28 +8,38 @@ description: |
 name_zh: MinerU文件解析算子
 input_params:
   - name: file_path
+    name_zh: 本地文件路径
+    role: input_data
     type: string
     required: true
     description: 本地文件路径，支持PDF、DOC、PPT、Excel、图片等格式
 
   - name: output_zip
+    name_zh: 输出ZIP压缩包路径
+    role: output_data
     type: string
     required: true
     description: 输出ZIP压缩包路径
 
   - name: model_version
+    name_zh: 模型版本
+    role: data
     type: string
     required: false
     default: vlm
     description: 模型版本，默认vlm
 
   - name: poll_interval
+    name_zh: 轮询间隔
+    role: data
     type: int
     required: false
     default: 5
     description: 轮询间隔（秒），默认5秒
 
   - name: timeout
+    name_zh: 超时时间
+    role: data
     type: int
     required: false
     default: 1800
@@ -37,6 +47,8 @@ input_params:
 
 output_params:
   - name: output_zip
+    name_zh: 解析结果ZIP压缩包
+    role: output_data
     type: zip_file
     description: 解析结果ZIP压缩包
 

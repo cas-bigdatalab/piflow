@@ -7,32 +7,44 @@ allowed-tools:
 name_zh: 从CSV数据集中随机抽取样本算子
 input_params:
   - name: input_file
+    name_zh: 输入CSV文件路径
+    role: input_data
     type: string
     required: true
     description: 输入CSV文件路径
 
   - name: output_file
+    name_zh: 输出CSV文件路径
+    role: output_data
     type: string
     required: true
     description: 输出CSV文件路径
 
   - name: select_ratio
+    name_zh: 抽取比例
+    role: data
     type: float
     required: false
     description: 抽取比例（0-1），与select_num同时提供时取较小值
 
   - name: select_num
+    name_zh: 抽取数量
+    role: data
     type: int
     required: false
     description: 抽取数量，与select_ratio同时提供时取较小值
 
   - name: seed
+    name_zh: 随机种子
+    role: data
     type: int
     required: false
     description: 随机种子
 
 output_params:
   - name: output_file
+    name_zh: 随机采样后的CSV文件
+    role: output_data
     type: csv_file
     description: 随机采样后的CSV文件
 tag: 数据筛选

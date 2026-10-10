@@ -6,22 +6,30 @@ license: Proprietary. LICENSE.txt has complete terms
 name_zh: 从PDF文件中提取文本内容，保存为txt文件算子
 input_params:
   - name: input_path
+    name_zh: 输入PDF文件路径
+    role: input_data
     type: string
     required: true
     description: 输入PDF文件路径
 
   - name: output_path
+    name_zh: 输出txt文件路径
+    role: output_data
     type: string
     required: true
     description: 输出txt文件路径
 
   - name: pages
+    name_zh: '页码范围，如"1-3,5"'
+    role: data
     type: string
     required: false
     description: 页码范围，如"1-3,5"（可选，默认全部页面）
 
 output_params:
   - name: output_path
+    name_zh: 提取的文本文件(.txt)
+    role: output_data
     type: text_file
     description: 提取的文本文件(.txt)
 tag: 数据解析

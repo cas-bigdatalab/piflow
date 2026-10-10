@@ -8,24 +8,34 @@ description: '精确去重工具。使用pandas精确匹配检测并处理数据
 name_zh: 精确去重算子
 input_params:
 - name: input
+  name_zh: 输入文件路径
+  role: input_data
   type: string
   required: true
   description: 输入文件路径（支持CSV/TSV/Excel/JSON等）
 - name: output
+  name_zh: 输出文件路径
+  role: output_data
   type: string
   required: true
   description: 输出文件路径
 - name: subset
+  name_zh: 用于判断重复的字段列表
+  role: data
   type: string
   required: false
   description: 用于判断重复的字段列表，逗号分隔，默认全部字段
 - name: keep
+  name_zh: 保留策略
+  role: data
   type: string
   required: false
   default: first
   description: 保留策略（first/last/none/mark）
 output_params:
 - name: output
+  name_zh: 去重后的数据文件
+  role: output_data
   type: csv_file
   description: 去重后的数据文件
 tag: 数据清洗

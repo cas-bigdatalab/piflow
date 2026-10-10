@@ -8,17 +8,23 @@ compatibility:
 name_zh: 用于检索化学物质详细信息的技能算子
 input_params:
   - name: text
+    name_zh: 化学分子式
+    role: data
     type: string
     required: true
     description: 化学分子式（如 C6H6、C12H12）
 
   - name: page
+    name_zh: 分页页码
+    role: data
     type: int
     required: false
     default: 1
     description: 分页页码（从1开始）
 
   - name: page_size
+    name_zh: 每页返回的化学物质数量
+    role: data
     type: int
     required: false
     default: 10
@@ -26,6 +32,8 @@ input_params:
 
 output_params:
   - name: search_result
+    name_zh: 化学物质详细信息JSON，包含化学物质列表、分子结构
+    role: output_data
     type: json_file
     description: 化学物质详细信息JSON，包含化学物质列表、分子结构（SVG）等
 tag: 科学计算

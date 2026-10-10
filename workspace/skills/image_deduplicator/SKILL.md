@@ -9,34 +9,46 @@ description: |
 name_zh: 图像去重算子
 input_params:
   - name: input
+    name_zh: 输入JSON文件路径
+    role: input_data
     type: string
     required: true
     description: 输入JSON文件路径
 
   - name: output
+    name_zh: 输出JSON文件路径
+    role: output_data
     type: string
     required: true
     description: 输出JSON文件路径
 
   - name: method
+    name_zh: 图像哈希方法
+    role: data
     type: string
     required: false
     default: phash
     description: 图像哈希方法（phash/dhash/whash/ahash）
 
   - name: consider_text
+    name_zh: 是否同时考虑文本哈希进行去重
+    role: data
     type: bool
     required: false
     default: false
     description: 是否同时考虑文本哈希进行去重
 
   - name: image_key
+    name_zh: 图像字段的键名
+    role: data
     type: string
     required: false
     default: images
     description: 图像字段的键名
 
   - name: text_key
+    name_zh: 文本字段的键名
+    role: data
     type: string
     required: false
     default: text
@@ -44,6 +56,8 @@ input_params:
 
 output_params:
   - name: output
+    name_zh: 去重后的JSON文件
+    role: output_data
     type: json_file
     description: 去重后的JSON文件，包含去重后的图像样本
 tag: 数据清洗

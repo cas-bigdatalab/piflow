@@ -6,26 +6,38 @@ version: "1.0.0"
 tag: "科学计算"
 input_params:
   - name: input_path
+    name_zh: 输入 chk 文件路径
+    role: input_data
     type: string
     required: true
     description: "输入 chk 文件路径"
   - name: other_param
+    name_zh: 额外参数
+    role: data
     type: string
     required: false
     description: "额外参数"
   - name: fchk_output_path
+    name_zh: fchk 文件输出路径
+    role: output_data
     type: string
     required: true
     description: "转换后的 fchk 文件路径"
   - name: compressed_output_path
+    name_zh: 压缩包输出路径
+    role: output_data
     type: string
     required: true
     description: "输出文件压缩包路径"
 output_params:
   - name: fchk_output_path
+    name_zh: fchk 文件输出路径
+    role: output_data
     type: string
     description: "转换后的 fchk 文件路径"
   - name: compressed_output_path
+    name_zh: 压缩包输出路径
+    role: output_data
     type: string
     description: "输出文件压缩包路径"
 disciplinary_field: 化工

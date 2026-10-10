@@ -5,17 +5,23 @@ description: Minus all numbers in a text file by 5 and save to a new file. Use w
 name_zh: 文档数据减法算子
 input_params:
   - name: input_file
+    name_zh: 输入文件路径
+    role: input_data
     type: string
     required: true
     description: 输入文件路径（包含数字的文本文件）
 
   - name: output_file
+    name_zh: 输出文件路径
+    role: output_data
     type: string
     required: true
     description: 输出文件路径
 
 output_params:
   - name: output_file
+    name_zh: 处理后的文本文件
+    role: output_data
     type: csv_file
     description: 处理后的文本文件
 tag: 流程控制

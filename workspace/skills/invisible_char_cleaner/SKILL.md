@@ -6,23 +6,33 @@ description: |
 name_zh: 不可见字符清洗算子
 input_params:
   - name: input_path
+    name_zh: 输入文件路径
+    role: input_data
     type: string
     required: true
     description: 输入文件路径
   - name: output_path
+    name_zh: 输出文件路径
+    role: output_data
     type: string
     required: true
     description: 输出文件路径
   - name: text_columns
+    name_zh: 处理的文本列
+    role: data
     type: string
     required: false
     description: 处理的文本列，逗号分隔
   - name: keep_format
+    name_zh: 保留零宽连接符/非连接符
+    role: data
     type: string
     required: false
     description: 保留零宽连接符/非连接符（ZWJ/ZWNJ），用于阿拉伯文/梵文排版
 output_params:
   - name: output_path
+    name_zh: 清洗后的结构化数据文件
+    role: output_data
     type: csv_file
     description: 清洗后的结构化数据文件
 tag: 数据清洗

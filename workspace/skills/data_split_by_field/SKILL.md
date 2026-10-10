@@ -12,39 +12,55 @@ description: '按字段拆分数据工具。根据指定字段的值将结构化
 name_zh: 按字段拆分数据算子
 input_params:
 - name: input
+  name_zh: 输入CSV、TSV、Excel或SPSS文件路径
+  role: input_data
   type: string
   required: true
   description: 输入CSV、TSV、Excel或SPSS文件路径
 - name: output_dir
+  name_zh: 输出目录路径
+  role: output_data
   type: string
   required: true
   description: 输出目录路径
 - name: split_field
+  name_zh: 用于拆分的字段名
+  role: data
   type: string
   required: true
   description: 用于拆分的字段名
 - name: output_prefix
+  name_zh: 输出文件名前缀
+  role: data
   type: string
   required: false
   default: split
   description: 输出文件名前缀
 - name: output_format
+  name_zh: 输出文件格式
+  role: data
   type: string
   required: false
   default: csv
   description: 输出文件格式（csv/tsv/xlsx/parquet）
 - name: use_dask
+  name_zh: 是否使用Dask处理大数据
+  role: data
   type: string
   required: false
   default: "False"
   description: 是否使用Dask处理大数据
 - name: blocksize
+  name_zh: Dask分块大小
+  role: data
   type: string
   required: false
   default: 64MB
   description: Dask分块大小
 output_params:
 - name: output_dir
+  name_zh: 包含拆分后文件的目录
+  role: output_data
   type: directory
   description: 包含拆分后文件的目录
 tag: 数据筛选

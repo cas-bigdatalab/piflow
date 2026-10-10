@@ -9,16 +9,22 @@ description: |
 name_zh: 质控_单调递增ID添加算子
 input_params:
   - name: input_path
+    name_zh: 输入文件路径
+    role: input_data
     type: string
     required: true
     description: 输入文件路径（支持CSV/TSV/Excel等）
 
   - name: output_path
+    name_zh: 输出文件路径
+    role: output_data
     type: string
     required: true
     description: 输出文件路径（处理后的文件）
 
   - name: id_field_name
+    name_zh: ID字段名
+    role: data
     type: string
     required: false
     default: ID0000
@@ -26,6 +32,8 @@ input_params:
 
 output_params:
   - name: output_path
+    name_zh: 添加了单调递增ID的结构化数据文件
+    role: output_data
     type: csv_file
     description: 添加了单调递增ID的结构化数据文件
 tag: 数据衍生

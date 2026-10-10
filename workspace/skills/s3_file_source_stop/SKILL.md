@@ -4,19 +4,27 @@ description: S3 文件输入源算子。用于根据 S3 数据源实例 ID 和�
 name_zh: S3文件输入源算子
 input_params:
   - name: source_id
+    name_zh: S3 数据源实例 ID
+    role: data
     type: string
     required: true
     description: S3 数据源实例 ID
   - name: input_file_path
+    name_zh: 需要下载的 S3 对象相对路径
+    role: data
     type: string
     required: true
     description: 需要下载的 S3 对象相对路径，允许以 / 开头
   - name: output
+    name_zh: 下载后的本地文件输出路径
+    role: output_data
     type: string
     required: true
     description: 下载后的本地文件输出路径
 output_params:
   - name: output
+    name_zh: 下载后的本地文件引用
+    role: output_data
     type: string
     description: 下载后的本地文件引用，提供给下游算子使用
 tag: 输入

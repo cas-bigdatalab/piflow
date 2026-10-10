@@ -6,13 +6,19 @@ category: spreadsheet_processing
 name_zh: 将XLSX文件解压为XML目录算子
 input_params:
   - name: input_path
+    name_zh: 输入XLSX文件路径
+    role: input_data
     type: xlsx_file
     description: 输入XLSX文件路径
   - name: output_dir
+    name_zh: 输出目录路径
+    role: output_data
     type: directory
     description: 输出目录路径
 output_params:
   - name: output_dir
+    name_zh: 解压后的XML目录
+    role: output_data
     type: directory
     description: 解压后的XML目录
 tag: 数据转换

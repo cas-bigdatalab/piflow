@@ -13,34 +13,48 @@ name_zh: tab_space_normalizer_空白规范化算子
 tag: 数据清洗
 input_params:
 - name: input_path
+  name_zh: 输入文件路径
+  role: input_data
   type: string
   required: true
   description: 输入文件路径
 - name: output_path
+  name_zh: 输出文件路径
+  role: output_data
   type: string
   required: true
   description: 输出文件路径
 - name: text_columns
+  name_zh: 处理的文本列
+  role: data
   type: string
   required: false
   description: 处理的文本列，逗号分隔
 - name: tab_width
+  name_zh: Tab替换为空格的数量
+  role: data
   type: string
   required: false
   default: "4"
   description: Tab替换为空格的数量
 - name: strip_trailing
+  name_zh: 去除行尾多余空格
+  role: data
   type: string
   required: false
   default: "True"
   description: 去除行尾多余空格（默认开启）
 - name: dedent
+  name_zh: 去除公共前导空格
+  role: data
   type: string
   required: false
   default: "False"
   description: 去除公共前导空格
 output_params:
 - name: output_path
+  name_zh: 规范化后的结构化数据文件
+  role: output_data
   type: csv_file
   description: 规范化后的结构化数据文件
 publisher: COMMUNITY

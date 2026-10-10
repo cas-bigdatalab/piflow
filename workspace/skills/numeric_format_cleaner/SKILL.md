@@ -13,47 +13,67 @@ name_zh: 数值格式清洗算子
 tag: 数据清洗
 input_params:
 - name: input
+  name_zh: 输入JSONL文件路径
+  role: input_data
   type: string
   required: true
   description: 输入JSONL文件路径
 - name: output
+  name_zh: 输出JSONL文件路径
+  role: output_data
   type: string
   required: true
   description: 输出JSONL文件路径
 - name: field_rules
+  name_zh: 字段清洗规则
+  role: data
   type: string
   required: true
   description: 字段清洗规则（JSON格式，见示例）
 - name: conversion_rules
+  name_zh: 单位转换规则
+  role: data
   type: string
   required: false
   default: ''
   description: '单位转换规则（JSON格式，如 {"kg::g": 1000}）'
 - name: decimal_places
+  name_zh: 默认小数位数
+  role: data
   type: string
   required: false
   default: "2"
   description: 默认小数位数
 - name: fill_null
+  name_zh: 空值填充值
+  role: data
   type: string
   required: false
   default: ''
   description: 空值填充值（如"N/A"或"0"）
 - name: mark_cleaned
+  name_zh: 是否标记已清洗样本
+  role: data
   type: string
   required: false
   default: "True"
   description: 是否标记已清洗样本
 - name: stats_output
+  name_zh: 统计输出文件路径
+  role: output_data
   type: string
   required: false
   default: numeric_format_cleaner_stats.json
   description: 统计输出文件路径
 output_params:
 - name: output
+  name_zh: 清洗后的JSONL文件
+  role: output_data
   type: jsonl_file
   description: 清洗后的JSONL文件
 - name: stats_output
+  name_zh: 清洗统计文件
+  role: output_data
   type: json_file
   description: 清洗统计文件
 publisher: COMMUNITY

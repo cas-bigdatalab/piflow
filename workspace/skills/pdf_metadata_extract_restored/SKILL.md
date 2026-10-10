@@ -14,12 +14,14 @@ metadata:
     output_path: workspace/outputs/pdf_metadata_extract_output.json
 input_params:
   - name: input_path
+    name_zh: 输入 PDF 文件路径
     type: string
     role: input_data
     description: "输入 PDF 文件路径"
     required: true
 output_params:
   - name: output_path
+    name_zh: 输出 JSON 文件路径
     type: json_file
     role: output_data
     description: "输出 JSON 文件路径"

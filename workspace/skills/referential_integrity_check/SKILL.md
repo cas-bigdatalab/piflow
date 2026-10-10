@@ -12,36 +12,52 @@ description: '引用完整性校验工具。读取子表及参考表，检查外
 name_zh: 引用完整性校验算子
 input_params:
 - name: input_path
+  name_zh: 子表文件路径
+  role: input_data
   type: string
   required: true
   description: 子表文件路径
 - name: output_path
+  name_zh: 输出文件路径
+  role: output_data
   type: string
   required: true
   description: 输出文件路径
 - name: check_field
+  name_zh: 子表检查字段
+  role: data
   type: string
   required: true
   description: 子表检查字段
 - name: reference_path
+  name_zh: 外部参考表路径
+  role: data
   type: string
   required: false
   description: 外部参考表路径；不指定则使用同表中的 reference_column
 - name: reference_column
+  name_zh: 参考列名
+  role: data
   type: string
   required: true
   description: 参考列名
 - name: qc_mark
+  name_zh: 质控标识
+  role: data
   type: string
   required: true
   description: 质控标识
 - name: mark_field_name
+  name_zh: 质控标识字段名
+  role: data
   type: string
   required: false
   default: QC0000
   description: 质控标识字段名
 output_params:
 - name: output_path
+  name_zh: 带质控标识的输出文件
+  role: output_data
   type: csv_file
   description: 带质控标识的输出文件
 tag: 数据校验

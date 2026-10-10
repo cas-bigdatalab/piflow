@@ -9,27 +9,37 @@ description: |
 name_zh: 平均行长度过滤器算子
 input_params:
   - name: input
+    name_zh: 输入JSON文件路径
+    role: input_data
     type: string
     required: true
     description: 输入JSON文件路径
 
   - name: output
+    name_zh: 输出JSON文件路径
+    role: output_data
     type: string
     required: true
     description: 输出JSON文件路径
 
   - name: min_len
+    name_zh: 最小平均行长度
+    role: data
     type: float
     required: false
     default: 10
     description: 最小平均行长度
 
   - name: max_len
+    name_zh: 最大平均行长度
+    role: data
     type: float
     required: false
     description: 最大平均行长度（默认无限制）
 
   - name: text_key
+    name_zh: 文本字段的键名
+    role: data
     type: string
     required: false
     default: text
@@ -37,6 +47,8 @@ input_params:
 
 output_params:
   - name: output
+    name_zh: 过滤后的JSON文件
+    role: output_data
     type: json_file
     description: 过滤后的JSON文件，包含平均行长度在指定范围内的样本
 tag: 数据筛选

@@ -11,62 +11,90 @@ name_zh: 英文文本清洗优化算子
 tag: 数据清洗
 input_params:
 - name: input
+  name_zh: 输入JSONL文件路径
+  role: input_data
   type: string
   required: true
   description: 输入JSONL文件路径
 - name: output
+  name_zh: 输出JSONL文件路径
+  role: output_data
   type: string
   required: true
   description: 输出JSONL文件路径
 - name: text_field
+  name_zh: 文本字段名
+  role: data
   type: string
   required: false
   default: text
   description: 文本字段名
 - name: expand_abbreviations
+  name_zh: 是否展开缩写
+  role: data
   type: string
   required: false
   default: "True"
   description: 是否展开缩写
 - name: fix_spelling
+  name_zh: 是否纠正拼写
+  role: data
   type: string
   required: false
   default: "True"
   description: 是否纠正拼写
 - name: normalize_case
+  name_zh: 是否规范化大小写
+  role: data
   type: string
   required: false
   default: "False"
   description: 是否规范化大小写
 - name: mark_cleaned
+  name_zh: 是否标记已清洗样本
+  role: data
   type: string
   required: false
   default: "True"
   description: 是否标记已清洗样本
 - name: custom_abbreviations
+  name_zh: 自定义缩写词典JSON文件路径
+  role: data
   type: string
   required: false
   default: ''
   description: 自定义缩写词典JSON文件路径
 - name: custom_spellings
+  name_zh: 自定义拼写词典JSON文件路径
+  role: data
   type: string
   required: false
   default: ''
   description: 自定义拼写词典JSON文件路径
 output_params:
 - name: output
+  name_zh: 清洗后的JSONL文件
+  role: output_data
   type: jsonl_file
   description: 清洗后的JSONL文件
 - name: total_samples
+  name_zh: 总样本数
+  role: data
   type: integer
   description: 总样本数
 - name: processed_samples
+  name_zh: 处理样本数
+  role: data
   type: integer
   description: 处理样本数
 - name: abbreviations_expanded
+  name_zh: 缩写展开次数
+  role: data
   type: integer
   description: 缩写展开次数
 - name: spelling_fixed
+  name_zh: 拼写纠正次数
+  role: data
   type: integer
   description: 拼写纠正次数
 publisher: COMMUNITY

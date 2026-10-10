@@ -8,22 +8,30 @@ description: |
 name_zh: table_schema_structure_check
 input_params:
   - name: original_path
+    name_zh: 被检验表文件路径
+    role: input_data
     type: string
     required: true
     description: 被检验表文件路径（需要校验的文件）
 
   - name: standard_path
+    name_zh: 标准化数据模式表路径
+    role: data
     type: string
     required: true
     description: 标准化数据模式表路径（包含正确字段结构）
 
   - name: output_path
+    name_zh: 校验通过后输出文件路径
+    role: output_data
     type: string
     required: true
     description: 校验通过后输出文件路径
 
 output_params:
   - name: output_path
+    name_zh: 格式一致性校验通过后的结构化数据文件
+    role: output_data
     type: csv_file
     description: 格式一致性校验通过后的结构化数据文件
 tag: 数据校验

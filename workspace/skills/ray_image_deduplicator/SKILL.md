@@ -9,40 +9,54 @@ description: |
 name_zh: Ray分布式图像去重算子
 input_params:
   - name: input
+    name_zh: 输入JSON文件路径
+    role: input_data
     type: string
     required: true
     description: 输入JSON文件路径
 
   - name: output
+    name_zh: 输出JSON文件路径
+    role: output_data
     type: string
     required: true
     description: 输出JSON文件路径
 
   - name: method
+    name_zh: 图像哈希方法
+    role: data
     type: string
     required: false
     default: phash
     description: 图像哈希方法（phash/dhash/whash/ahash）
 
   - name: backend
+    name_zh: 分布式后端类型
+    role: data
     type: string
     required: false
     default: ray_actor
     description: 分布式后端类型（ray_actor/redis）
 
   - name: redis_address
+    name_zh: Redis服务器地址
+    role: data
     type: string
     required: false
     default: "redis://localhost:6379"
     description: Redis服务器地址
 
   - name: image_key
+    name_zh: 图像字段的键名
+    role: data
     type: string
     required: false
     default: images
     description: 图像字段的键名
 
   - name: text_key
+    name_zh: 文本字段的键名
+    role: data
     type: string
     required: false
     default: text
@@ -50,6 +64,8 @@ input_params:
 
 output_params:
   - name: output
+    name_zh: 去重后的JSON文件
+    role: output_data
     type: jsonl_file
     description: 去重后的JSON文件
 tag: 数据清洗

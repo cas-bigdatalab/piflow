@@ -9,34 +9,46 @@ description: |
 name_zh: 字符重复比例过滤器算子
 input_params:
   - name: input
+    name_zh: 输入JSON文件路径
+    role: input_data
     type: string
     required: true
     description: 输入JSON文件路径
 
   - name: output
+    name_zh: 输出JSON文件路径
+    role: output_data
     type: string
     required: true
     description: 输出JSON文件路径
 
   - name: rep_len
+    name_zh: 字符级n-gram重复长度
+    role: data
     type: int
     required: false
     default: 10
     description: 字符级n-gram重复长度
 
   - name: min_ratio
+    name_zh: 最小重复比例
+    role: data
     type: float
     required: false
     default: 0.0
     description: 最小重复比例
 
   - name: max_ratio
+    name_zh: 最大重复比例
+    role: data
     type: float
     required: false
     default: 0.5
     description: 最大重复比例
 
   - name: text_key
+    name_zh: 文本字段的键名
+    role: data
     type: string
     required: false
     default: text
@@ -44,6 +56,8 @@ input_params:
 
 output_params:
   - name: output
+    name_zh: 过滤后的JSON文件
+    role: output_data
     type: json_file
     description: 过滤后的JSON文件，包含字符重复比例在指定范围内的样本
 tag: 数据筛选

@@ -7,22 +7,30 @@ description: |
 name_zh: 将批处理的样本拆分为独立样本算子
 input_params:
   - name: input_path
+    name_zh: 输入JSON文件路径
+    role: input_data
     type: string
     required: true
     description: 输入JSON文件路径
 
   - name: output_path
+    name_zh: 输出JSON文件路径
+    role: output_data
     type: string
     required: true
     description: 输出JSON文件路径
 
   - name: export_path
+    name_zh: 可选，导出批次元数据到JSONL文件
+    role: data
     type: string
     required: false
     description: 可选，导出批次元数据到JSONL文件
 
 output_params:
   - name: output_path
+    name_zh: 拆分后的JSON文件
+    role: output_data
     type: json_file
     description: 拆分后的JSON文件，每个数组元素展开为独立样本
 tag: 数据衍生

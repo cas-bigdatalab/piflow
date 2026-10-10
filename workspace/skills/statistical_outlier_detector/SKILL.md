@@ -12,45 +12,63 @@ description: '统计与机器学习异常值检测工具。读取结构化表格
 name_zh: 统计与机器学习异常值检测工具
 input_params:
 - name: input
+  name_zh: 输入文件路径
+  role: input_data
   type: string
   required: true
   description: 输入文件路径（支持CSV/TSV/Excel/JSON/JSONL）
 - name: output
+  name_zh: 输出文件路径
+  role: output_data
   type: string
   required: true
   description: 输出文件路径
 - name: columns
+  name_zh: 要检测的数值字段，逗号分隔
+  role: data
   type: string
   required: false
   default: ''
   description: 要检测的数值字段，逗号分隔；留空时使用所有数值字段
 - name: method
+  name_zh: 检测方法
+  role: data
   type: string
   required: false
   default: iqr
   description: 检测方法（iqr/zscore/isolation_forest/group_zscore）
 - name: threshold
+  name_zh: 阈值
+  role: data
   type: string
   required: false
   default: "1.5"
   description: 阈值（IQR倍数或Z-score标准差倍数）
 - name: contamination
+  name_zh: IsolationForest异常比例
+  role: data
   type: string
   required: false
   default: "0.05"
   description: IsolationForest异常比例
 - name: group_columns
+  name_zh: 分组字段
+  role: data
   type: string
   required: false
   default: ''
   description: 分组字段，group_zscore方法必填，多个字段用逗号分隔
 - name: action
+  name_zh: 处理方式
+  role: data
   type: string
   required: false
   default: mark
   description: 处理方式（mark/remove/clip）
 output_params:
 - name: output
+  name_zh: 处理后的数据文件
+  role: output_data
   type: csv_file
   description: 处理后的数据文件
 tag: 数据校验

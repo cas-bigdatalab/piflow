@@ -4,11 +4,15 @@ description: DAG 输入源算子。用于声明工作流的输入文件，并为
 name_zh: 输入源算子
 input_params:
   - name: file_path
+    name_zh: 输入文件路径
+    role: input_data
     type: string
     required: true
     description: 输入文件路径
 output_params:
   - name: output
+    name_zh: 数据源输出
+    role: output_data
     type: string
     description: 提供给下游算子引用的数据源输出占位
 tag: 输入

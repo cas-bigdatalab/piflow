@@ -9,42 +9,58 @@ description: |
 name_zh: 质控_公共基础项枚举校验算子
 input_params:
   - name: origin_file_path
+    name_zh: 被检验数据文件路径
+    role: input_data
     type: string
     required: true
     description: 被检验数据文件路径
 
   - name: standard_file_path
+    name_zh: 标准词典文件路径
+    role: data
     type: string
     required: true
     description: 标准词典文件路径
 
   - name: error_output_path
+    name_zh: 异常数据输出路径
+    role: output_data
     type: string
     required: true
     description: 异常数据输出路径
 
   - name: origin_output_path
+    name_zh: 处理后原始数据输出路径
+    role: output_data
     type: string
     required: true
     description: 处理后原始数据输出路径
 
   - name: comparison_field
+    name_zh: 对比字段，格式
+    role: data
     type: string
     required: true
     description: 对比字段，格式：原字段1,原字段2:标准字段1,标准字段2
 
   - name: qc_mark
+    name_zh: 质控标识
+    role: data
     type: string
     required: true
     description: 质控标识（如QC2_ERROR）
 
   - name: mark_field_name
+    name_zh: 质控标识字段名
+    role: data
     type: string
     required: false
     default: QC0000
     description: 质控标识字段名
 
   - name: id_field_name
+    name_zh: 唯一ID字段名
+    role: data
     type: string
     required: false
     default: ID0000
@@ -52,10 +68,14 @@ input_params:
 
 output_params:
   - name: error_output_path
+    name_zh: 异常数据文件
+    role: output_data
     type: csv_file
     description: 异常数据文件，包含不在标准词典范围内的记录
 
   - name: origin_output_path
+    name_zh: 处理后原始数据文件
+    role: output_data
     type: csv_file
     description: 处理后原始数据文件，带质控标识
 tag: 数据校验

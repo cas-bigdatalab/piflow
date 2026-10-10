@@ -13,27 +13,39 @@ description: '时间/货币归一工具。读取结构化文本数据，将常�
 tag: 数据清洗
 input_params:
 - name: input_path
+  name_zh: 输入结构化文件路径
+  role: input_data
   type: string
   required: true
   description: 输入结构化文件路径
 - name: output_path
+  name_zh: 输出结构化文件路径
+  role: output_data
   type: string
   required: true
   description: 输出结构化文件路径
 - name: text_columns
+  name_zh: 处理的文本列，逗号分隔
+  role: data
   type: string
   required: false
   description: 处理的文本列，逗号分隔；默认全部字符串列
 - name: disable_date
+  name_zh: 关闭日期归一
+  role: data
   type: string
   required: false
   description: 关闭日期归一，仅保留货币归一
 - name: disable_currency
+  name_zh: 关闭货币归一
+  role: data
   type: string
   required: false
   description: 关闭货币归一，仅保留日期归一
 output_params:
 - name: output_path
+  name_zh: 日期/货币归一后的结构化文件
+  role: output_data
   type: string
   description: 日期/货币归一后的结构化文件
 publisher: COMMUNITY

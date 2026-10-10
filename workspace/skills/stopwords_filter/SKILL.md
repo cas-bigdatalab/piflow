@@ -10,45 +10,61 @@ description: |
 name_zh: 停用词过滤器算子
 input_params:
   - name: input_path
+    name_zh: 输入数据文件路径 (JSON/JSONL格式)
+    role: input_data
     type: string
     required: true
     description: 输入数据文件路径 (JSON/JSONL格式)
 
   - name: output_path
+    name_zh: 输出数据文件路径 (JSONL格式)
+    role: output_data
     type: string
     required: true
     description: 输出数据文件路径 (JSONL格式)
 
   - name: lang
+    name_zh: 语言代码
+    role: data
     type: string
     required: false
     default: en
     description: 语言代码（支持 en, zh, all 等）
 
   - name: tokenization
+    name_zh: 是否使用模型进行分词
+    role: data
     type: bool
     required: false
     default: false
     description: 是否使用模型进行分词（中文建议开启）
 
   - name: min_ratio
+    name_zh: 最小停用词比例
+    role: data
     type: float
     required: false
     default: 0.3
     description: 最小停用词比例
 
   - name: use_words_aug
+    name_zh: 是否使用词语增强
+    role: data
     type: bool
     required: false
     default: false
     description: 是否使用词语增强（中文建议开启）
 
   - name: num_proc
+    name_zh: 并行处理的进程数
+    role: data
     type: int
     required: false
     default: 1
     description: 并行处理的进程数
   - name: text_key
+    name_zh: 要操作的文本字段名
+    role: data
     type: string
     required: false
     default: text
@@ -57,6 +73,8 @@ input_params:
 
 output_params:
   - name: output_path
+    name_zh: 过滤后的JSONL格式数据文件
+    role: output_data
     type: jsonl_file
     description: 过滤后的JSONL格式数据文件
 tag: 数据筛选

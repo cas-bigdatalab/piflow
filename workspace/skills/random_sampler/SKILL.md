@@ -12,41 +12,59 @@ description: 'JSONL 随机采样工具。读取 JSONL 数据集，按抽样数�
 name_zh: 随机采样算子
 input_params:
 - name: input
+  name_zh: 输入 JSONL 文件路径
+  role: input_data
   type: string
   required: true
   description: 输入 JSONL 文件路径
 - name: output
+  name_zh: 输出 JSONL 文件路径
+  role: output_data
   type: string
   required: true
   description: 输出 JSONL 文件路径
 - name: method
+  name_zh: 采样方式
+  role: data
   type: string
   required: true
   description: 采样方式：count/ratio
 - name: count
+  name_zh: 采样数量
+  role: data
   type: string
   required: false
   default: "0"
   description: 采样数量（method=count时使用）
 - name: ratio
+  name_zh: 采样比例0-1
+  role: data
   type: string
   required: false
   default: "0"
   description: 采样比例0-1（method=ratio时使用）
 - name: seed
+  name_zh: 随机种子
+  role: data
   type: string
   required: false
   default: "42"
   description: 随机种子
 - name: log_file
+  name_zh: 日志文件路径
+  role: data
   type: string
   required: false
   description: 日志文件路径
 output_params:
 - name: output
+  name_zh: 采样后的数据列表
+  role: output_data
   type: list
   description: 采样后的数据列表
 - name: sample_count
+  name_zh: 采样数量
+  role: data
   type: integer
   description: 采样数量
 tag: 数据筛选

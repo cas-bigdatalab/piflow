@@ -8,40 +8,54 @@ description: |
 name_zh: 接入内容解析预处理算子
 input_params:
   - name: input
+    name_zh: 输入文件路径
+    role: input_data
     type: string
     required: true
     description: 输入文件路径，支持 jsonl/json/txt
 
   - name: output
+    name_zh: 输出文件路径
+    role: output_data
     type: string
     required: true
     description: 输出文件路径
 
   - name: parse_mode
+    name_zh: 解析模式
+    role: data
     type: string
     required: false
     default: auto
     description: 解析模式，支持 auto/plain/markdown/html
 
   - name: extract_title
+    name_zh: 是否提取标题
+    role: data
     type: string
     required: false
     default: "True"
     description: 是否提取标题
 
   - name: extract_paragraphs
+    name_zh: 是否提取段落列表
+    role: data
     type: string
     required: false
     default: "True"
     description: 是否提取段落列表
 
   - name: output_format
+    name_zh: 输出格式
+    role: data
     type: string
     required: false
     default: jsonl
     description: 输出格式，支持 jsonl/json/auto
 output_params:
   - name: output
+    name_zh: 解析后的结构化内容记录文件
+    role: output_data
     type: jsonl_file
     description: 解析后的结构化内容记录文件
 tag: 数据筛选

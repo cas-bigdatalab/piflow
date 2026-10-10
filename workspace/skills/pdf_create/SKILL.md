@@ -8,33 +8,45 @@ license: Proprietary. LICENSE.txt has complete terms
 name_zh: 从零创建PDF文件算子
 input_params:
   - name: output_path
+    name_zh: 输出PDF文件路径
+    role: output_data
     type: string
     required: true
     description: 输出PDF文件路径
 
   - name: title
+    name_zh: 文档标题
+    role: data
     type: string
     required: false
     description: 文档标题
 
   - name: pagesize
+    name_zh: 页面大小
+    role: data
     type: string
     required: false
     default: letter
     description: 页面大小（letter/a4）
 
   - name: author
+    name_zh: 作者名称
+    role: data
     type: string
     required: false
     description: 作者名称
 
   - name: content
+    name_zh: 内容JSON字符串
+    role: data
     type: string
     required: false
     description: 内容JSON字符串，定义文档结构
 
 output_params:
   - name: output_path
+    name_zh: 生成的PDF文件
+    role: output_data
     type: csv_file
     description: 生成的PDF文件
 tag: 数据转换

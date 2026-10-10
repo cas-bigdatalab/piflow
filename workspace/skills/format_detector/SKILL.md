@@ -8,28 +8,38 @@ description: |
 name_zh: 采集基础格式识别算子
 input_params:
   - name: input
+    name_zh: 输入文件或目录路径
+    role: input_data
     type: string
     required: true
     description: 输入文件或目录路径
 
   - name: output
+    name_zh: 输出文件路径
+    role: output_data
     type: string
     required: true
     description: 输出文件路径（格式识别结果）
 
   - name: recursive
+    name_zh: 是否递归扫描子目录
+    role: data
     type: string
     required: false
     default: "False"
     description: 是否递归扫描子目录
 
   - name: output_format
+    name_zh: 输出格式
+    role: data
     type: string
     required: false
     default: jsonl
     description: 输出格式，支持 jsonl/json/csv/auto
 output_params:
   - name: output
+    name_zh: 格式识别结果文件
+    role: output_data
     type: jsonl_file
     description: 格式识别结果文件
 tag: 数据筛选

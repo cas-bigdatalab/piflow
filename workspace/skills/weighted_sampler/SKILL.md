@@ -4,37 +4,53 @@ description: 加权采样算子。读取JSONL记录，按数值型权重字段�
 name_zh: 加权采样算子
 input_params:
 - name: input
+  name_zh: 输入JSONL文件路径
+  role: input_data
   type: string
   required: true
   description: 输入JSONL文件路径
 - name: output
+  name_zh: 输出JSONL文件路径
+  role: output_data
   type: string
   required: true
   description: 输出JSONL文件路径
 - name: weight_field
+  name_zh: 权重字段名
+  role: data
   type: string
   required: true
   description: 权重字段名
 - name: sample_size
+  name_zh: 采样数量
+  role: data
   type: string
   required: true
   description: 采样数量
 - name: with_replacement
+  name_zh: 有放回采样
+  role: data
   type: string
   required: false
   default: "False"
   description: 有放回采样
 - name: seed
+  name_zh: 随机种子
+  role: data
   type: string
   required: false
   default: "42"
   description: 随机种子
 - name: log_file
+  name_zh: 日志文件路径
+  role: data
   type: string
   required: false
   description: 日志文件路径
 output_params:
 - name: output
+  name_zh: 加权采样结果JSONL文件
+  role: output_data
   type: jsonl_file
   description: 加权采样结果JSONL文件
 tag: 数据筛选

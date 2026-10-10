@@ -12,25 +12,35 @@ description: 'RAR 压缩包内容预览工具。递归扫描目录内 .rar 文�
 name_zh: RAR 压缩包预览
 input_params:
 - name: input_dir
+  name_zh: 待扫描目录
+  role: input_data
   type: string
   required: true
   description: 待扫描目录（递归）
 - name: output
+  name_zh: 预览报告输出路径
+  role: output_data
   type: string
   required: true
   description: 预览报告输出路径（JSON）
 - name: max_entries
+  name_zh: 每个压缩包最多列出的文件数
+  role: data
   type: string
   required: false
   default: "20"
   description: 每个压缩包最多列出的文件数
 - name: preview_bytes
+  name_zh: 文本文件预览字节数
+  role: data
   type: string
   required: false
   default: "200"
   description: 文本文件预览字节数
 output_params:
 - name: output
+  name_zh: RAR 压缩包预览报告
+  role: output_data
   type: json_file
   description: RAR 压缩包预览报告
 tag: 数据筛选

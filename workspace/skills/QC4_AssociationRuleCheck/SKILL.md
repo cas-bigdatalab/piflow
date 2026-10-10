@@ -9,42 +9,58 @@ description: |
 name_zh: 质控_数值关联规则校验算子
 input_params:
   - name: input_path
+    name_zh: 输入文件路径
+    role: input_data
     type: string
     required: true
     description: 输入文件路径
 
   - name: origin_output_path
+    name_zh: 处理后原始数据输出路径
+    role: output_data
     type: string
     required: true
     description: 处理后原始数据输出路径
 
   - name: expression
+    name_zh: 条件表达式
+    role: data
     type: string
     required: true
     description: 条件表达式（pandas eval语法）
 
   - name: filter_type
+    name_zh: yes=满足表达式为正确数据
+    role: data
     type: string
     required: true
     description: yes=满足表达式为正确数据，not=满足表达式为异常数据
 
   - name: qc_mark
+    name_zh: 质控标识
+    role: data
     type: string
     required: true
     description: 质控标识
 
   - name: error_output_path
+    name_zh: 异常数据输出路径
+    role: output_data
     type: string
     required: false
     description: 异常数据输出路径（可选）
 
   - name: mark_field_name
+    name_zh: 质控标识字段名
+    role: data
     type: string
     required: false
     default: QC0000
     description: 质控标识字段名
 
   - name: id_field_name
+    name_zh: 唯一ID字段名
+    role: data
     type: string
     required: false
     default: ID0000
@@ -52,10 +68,14 @@ input_params:
 
 output_params:
   - name: origin_output_path
+    name_zh: 处理后原始数据文件
+    role: output_data
     type: csv_file
     description: 处理后原始数据文件，带质控标识
 
   - name: error_output_path
+    name_zh: 异常数据文件
+    role: output_data
     type: csv_file
     description: 异常数据文件（可选），包含不满足约束条件的记录
 tag: 数据校验

@@ -8,16 +8,22 @@ description: |
 name_zh: 质控_标识符字段检查算子
 input_params:
   - name: input_path
+    name_zh: 输入文件路径
+    role: input_data
     type: string
     required: true
     description: 输入文件路径
 
   - name: output_path
+    name_zh: 输出文件路径
+    role: output_data
     type: string
     required: true
     description: 输出文件路径
 
   - name: mark_field_name
+    name_zh: 质量标识符字段名
+    role: data
     type: string
     required: false
     default: QC0000
@@ -25,6 +31,8 @@ input_params:
 
 output_params:
   - name: output_path
+    name_zh: 处理后结构化数据文件
+    role: output_data
     type: csv_file
     description: 处理后结构化数据文件，包含质量标识符字段
 tag: 数据校验

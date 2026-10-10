@@ -7,27 +7,39 @@ description: '7z 压缩包解压工具。递归扫描目录内 .7z 文件及分�
   '
 input_params:
 - name: input_dir
+  name_zh: 待解压目录
+  role: input_data
   type: string
   required: true
   description: 待解压目录（递归）
 - name: output_dir
+  name_zh: 解压输出根目录
+  role: output_data
   type: string
   required: true
   description: 解压输出根目录
 - name: report
+  name_zh: 解压报告输出路径
+  role: output_data
   type: string
   required: true
   description: 解压报告输出路径（JSON）
 - name: max_entries
+  name_zh: 单包最大解压文件数
+  role: data
   type: string
   required: false
   default: "0"
   description: 单包最大解压文件数（0 不限）
 output_params:
 - name: output_dir
+  name_zh: 解压输出根目录
+  role: output_data
   type: directory
   description: 解压输出根目录
 - name: report
+  name_zh: 解压报告
+  role: output_data
   type: json_file
   description: 解压报告
 tag: 数据筛选

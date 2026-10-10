@@ -8,27 +8,39 @@ description: |
 name_zh: Markdown标记清除算子
 input_params:
   - name: input_path
+    name_zh: 输入文件路径
+    role: input_data
     type: string
     required: true
     description: 输入文件路径（支持.md、.txt等文本文件）
   - name: output_path
+    name_zh: 输出文件路径
+    role: output_data
     type: string
     required: true
     description: 输出文件路径（纯文本）
   - name: no_code_blocks
+    name_zh: 是否删除代码块内容
+    role: data
     type: string
     required: false
     description: 是否删除代码块内容（默认保留）
   - name: no_images
+    name_zh: 是否删除图片alt文本
+    role: data
     type: string
     required: false
     description: 是否删除图片alt文本（默认保留）
   - name: no_tables
+    name_zh: 是否删除表格
+    role: data
     type: string
     required: false
     description: 是否删除表格（默认转为纯文本）
 output_params:
   - name: output_path
+    name_zh: 去除Markdown标记后的纯文本文件
+    role: output_data
     type: file
     description: 去除Markdown标记后的纯文本文件
 tag: 数据清洗

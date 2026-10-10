@@ -7,21 +7,29 @@ description: |
 name_zh: 清理文本样本中的电子邮件算子
 input_params:
   - name: input_path
+    name_zh: 输入JSON文件路径
+    role: input_data
     type: string
     required: true
     description: 输入JSON文件路径
 
   - name: output_path
+    name_zh: 输出JSON文件路径
+    role: output_data
     type: string
     required: true
     description: 输出JSON文件路径
 
   - name: pattern
+    name_zh: 正则表达式模式
+    role: data
     type: string
     required: false
     description: 正则表达式模式（默认使用邮箱正则）
 
   - name: repl
+    name_zh: 替换字符串
+    role: data
     type: string
     required: false
     default: ""
@@ -29,6 +37,8 @@ input_params:
 
 output_params:
   - name: output_path
+    name_zh: 清理邮件后的JSON文件
+    role: output_data
     type: json_file
     description: 清理邮件后的JSON文件
 tag: 数据转换

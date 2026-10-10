@@ -10,17 +10,23 @@ description: |
 name_zh: 空数据格式化器算子
 input_params:
   - name: output_path
+    name_zh: 输出JSONL文件路径
+    role: output_data
     type: string
     required: true
     description: 输出JSONL文件路径
 
   - name: length
+    name_zh: 空数据集长度
+    role: data
     type: int
     required: false
     default: 0
     description: 空数据集长度
 
   - name: feature_keys
+    name_zh: 字段名列表
+    role: data
     type: list
     required: false
     default: "[]"
@@ -28,6 +34,8 @@ input_params:
 
 output_params:
   - name: output_path
+    name_zh: 空数据集JSONL文件
+    role: output_data
     type: jsonl_file
     description: 空数据集JSONL文件
 tag: 数据转换

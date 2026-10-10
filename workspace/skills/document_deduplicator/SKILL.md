@@ -10,28 +10,38 @@ description: |
 name_zh: 文档去重算子
 input_params:
   - name: input
+    name_zh: 输入文件路径
+    role: input_data
     type: string
     required: true
     description: 输入文件路径（支持json, txt）
 
   - name: output
+    name_zh: 输出文件路径
+    role: output_data
     type: string
     required: true
     description: 输出文件路径（支持json, txt）
 
   - name: text_key
+    name_zh: 文本字段的键名
+    role: data
     type: string
     required: false
     default: text
     description: 文本字段的键名
 
   - name: lowercase
+    name_zh: 是否将文本转为小写进行比对
+    role: data
     type: bool
     required: false
     default: false
     description: 是否将文本转为小写进行比对
 
   - name: ignore_non_character
+    name_zh: 是否忽略非字母字符
+    role: data
     type: bool
     required: false
     default: false
@@ -39,6 +49,8 @@ input_params:
 
 output_params:
   - name: output
+    name_zh: 去重后的文件
+    role: output_data
     type: json_file
     description: 去重后的文件（json或txt格式）
 tag: 数据清洗

@@ -10,26 +10,36 @@ description: |
 name_zh: 指定字段过滤器算子
 input_params:
   - name: input_path
+    name_zh: 输入数据文件路径 (JSON/JSONL格式)
+    role: input_data
     type: string
     required: true
     description: 输入数据文件路径 (JSON/JSONL格式)
 
   - name: output_path
+    name_zh: 输出数据文件路径 (JSONL格式)
+    role: output_data
     type: string
     required: true
     description: 输出数据文件路径 (JSONL格式)
 
   - name: field_key
+    name_zh: 字段路径
+    role: data
     type: string
     required: true
     description: 字段路径，用点号分隔，如 'meta.suffix'
 
   - name: target_value
+    name_zh: 目标值列表
+    role: data
     type: list
     required: true
     description: 目标值列表，如 ['.pdf', '.txt']
 
   - name: num_proc
+    name_zh: 并行处理的进程数
+    role: data
     type: int
     required: false
     default: 1
@@ -37,6 +47,8 @@ input_params:
 
 output_params:
   - name: output_path
+    name_zh: 过滤后的JSONL格式数据文件
+    role: output_data
     type: jsonl_file
     description: 过滤后的JSONL格式数据文件，保持原始字段结构
 tag: 数据筛选

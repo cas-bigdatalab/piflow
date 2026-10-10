@@ -10,38 +10,52 @@ description: |
 name_zh: Token数量过滤器算子
 input_params:
   - name: input_path
+    name_zh: 输入数据文件路径 (JSON/JSONL格式)
+    role: input_data
     type: string
     required: true
     description: 输入数据文件路径 (JSON/JSONL格式)
 
   - name: output_path
+    name_zh: 输出数据文件路径 (JSONL格式)
+    role: output_data
     type: string
     required: true
     description: 输出数据文件路径 (JSONL格式)
 
   - name: hf_tokenizer
+    name_zh: HuggingFace tokenizer 模型
+    role: data
     type: string
     required: false
     default: EleutherAI/pythia-6.9b-deduped
     description: HuggingFace tokenizer 模型
 
   - name: min_num
+    name_zh: 最小 token 数量
+    role: data
     type: int
     required: false
     default: 10
     description: 最小 token 数量
 
   - name: max_num
+    name_zh: 最大 token 数量
+    role: data
     type: int
     required: false
     description: 最大 token 数量（默认不限制）
 
   - name: num_proc
+    name_zh: 并行处理的进程数
+    role: data
     type: int
     required: false
     default: 1
     description: 并行处理的进程数
   - name: text_key
+    name_zh: 要操作的文本字段名
+    role: data
     type: string
     required: false
     default: text
@@ -50,6 +64,8 @@ input_params:
 
 output_params:
   - name: output_path
+    name_zh: 过滤后的JSONL格式数据文件
+    role: output_data
     type: jsonl_file
     description: 过滤后的JSONL格式数据文件
 tag: 数据筛选

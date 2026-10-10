@@ -13,54 +13,76 @@ name_zh: 无用数字字符清理算子
 tag: 数据清洗
 input_params:
 - name: input_path
+  name_zh: 输入文件路径
+  role: input_data
   type: string
   required: true
   description: 输入文件路径（支持CSV/TSV/Excel等data_io支持的格式）
 - name: output_path
+  name_zh: 输出文件路径
+  role: output_data
   type: string
   required: true
   description: 输出文件路径（清理后的文件）
 - name: text_columns
+  name_zh: 需清洗的文本列，逗号分隔
+  role: data
   type: string
   required: false
   description: 需清洗的文本列，逗号分隔；不填则默认所有字符串列
 - name: preserve_years
+  name_zh: 是否保留年份
+  role: data
   type: string
   required: false
   default: "True"
   description: 是否保留年份
 - name: year_min
+  name_zh: 年份保留下限
+  role: data
   type: string
   required: false
   default: "1900"
   description: 年份保留下限
 - name: year_max
+  name_zh: 年份保留上限
+  role: data
   type: string
   required: false
   default: "2099"
   description: 年份保留上限
 - name: preserve_identifiers
+  name_zh: 是否保留编号/版本号等标识
+  role: data
   type: string
   required: false
   default: "True"
   description: 是否保留编号/版本号等标识
 - name: identifier_markers
+  name_zh: 编号上下文标记
+  role: data
   type: string
   required: false
   default: ID,No.,No,编号,样本,批次,版本,实验,试验
   description: 编号上下文标记，逗号分隔
 - name: preserve_measurements
+  name_zh: 是否保留实验数值/单位数值
+  role: data
   type: string
   required: false
   default: "True"
   description: 是否保留实验数值/单位数值
 - name: measurement_units
+  name_zh: 实验数值单位
+  role: data
   type: string
   required: false
   default: '%,mg,g,kg,ug,μg,mL,ml,L,℃,°C,mol,mm,cm,m,h,s,min'
   description: 实验数值单位，逗号分隔
 output_params:
 - name: output_path
+  name_zh: 无用数字字符清理后的结构化数据文件
+  role: output_data
   type: csv_file
   description: 无用数字字符清理后的结构化数据文件
 publisher: COMMUNITY

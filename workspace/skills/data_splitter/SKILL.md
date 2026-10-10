@@ -12,37 +12,53 @@ description: 'JSONL比例切分工具。读取JSONL数据集，按给定比例�
 name_zh: 数据分割算子
 input_params:
 - name: input
+  name_zh: 输入JSONL文件路径
+  role: input_data
   type: string
   required: true
   description: 输入JSONL文件路径
 - name: outputs
+  name_zh: 输出文件路径
+  role: output_data
   type: string
   required: true
   description: 输出文件路径，逗号分隔
 - name: ratios
+  name_zh: 分割比例，逗号分隔
+  role: data
   type: string
   required: true
   description: 分割比例，逗号分隔（如0.7,0.2,0.1）
 - name: stratify_field
+  name_zh: 分层字段
+  role: data
   type: string
   required: false
   default: ''
   description: 分层字段（用于分层分割）
 - name: seed
+  name_zh: 随机种子
+  role: data
   type: string
   required: false
   default: "42"
   description: 随机种子
 - name: log_file
+  name_zh: 日志文件路径
+  role: data
   type: string
   required: false
   default: ''
   description: 日志文件路径
 output_params:
 - name: outputs
+  name_zh: 分割后的数据子集
+  role: output_data
   type: list
   description: 分割后的数据子集
 - name: split_stats
+  name_zh: 分割统计信息
+  role: data
   type: object
   description: 分割统计信息
 tag: 数据筛选

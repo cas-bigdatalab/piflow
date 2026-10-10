@@ -8,26 +8,36 @@ compatibility:
 name_zh: 单细胞测序数据预处理算子
 input_params:
   - name: input_file
+    name_zh: 输入单细胞测序数据文件路径
+    role: input_data
     type: string
     required: true
     description: 输入单细胞测序数据文件路径（支持h5ad、csv等格式）
 
   - name: species
+    name_zh: 物种类型
+    role: data
     type: string
     required: true
     description: 物种类型，如 mouse、human 等
 
   - name: output_dir
+    name_zh: 输出目录
+    role: output_data
     type: string
     required: false
     description: 输出目录，默认在上传文件所在目录
 
 output_params:
   - name: output_dir
+    name_zh: 标准化后的单细胞数据集文件
+    role: output_data
     type: h5ad_file
     description: 标准化后的单细胞数据集文件（h5ad格式）
 
   - name: auxiliary_files
+    name_zh: 辅助文件
+    role: output_data
     type: json_file
     description: 辅助文件，包含state.json、dataset_info.json等
 tag: 科学计算

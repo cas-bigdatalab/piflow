@@ -7,30 +7,42 @@ description: |
 name_zh: 轻量中英文混杂去重算子
 input_params:
   - name: input
+    name_zh: 中英文混杂文档路径
+    role: input_data
     type: string
     required: true
     description: 中英文混杂文档路径，支持 TXT、JSON 和 JSONL
   - name: output
+    name_zh: 去重后文档的输出路径
+    role: output_data
     type: string
     required: true
     description: 去重后文档的输出路径，扩展名应与输入格式一致
   - name: text_key
+    name_zh: JSON 或 JSONL 每条记录中用于保存待去重正文的字段名称
+    role: data
     type: string
     required: false
     default: text
     description: 'JSON 或 JSONL 每条记录中用于保存待去重正文的字段名称；例如输入记录为 {"content": "..."} 时填写 content。TXT 输入不使用此参数'
   - name: similarity_threshold
+    name_zh: 中文段落与英文段落判为语义重复的余弦相似度阈值
+    role: data
     type: number
     required: false
     default: 0.75
     description: 中文段落与英文段落判为语义重复的余弦相似度阈值，范围为 0 到 1
   - name: keep
+    name_zh: 对语义重复的中英文段落保留中文或英文内容
+    role: data
     type: string
     required: false
     default: zh
     description: 对语义重复的中英文段落保留中文或英文内容，可选 zh 或 en
 output_params:
   - name: output
+    name_zh: 删除中英文语义重复段落后
+    role: output_data
     type: file
     description: 删除中英文语义重复段落后的 TXT、JSON 或 JSONL 文档
 tag: 数据清洗
