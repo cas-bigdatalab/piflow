@@ -335,6 +335,7 @@ def _parse_dag_skill_frontmatter(skill_dir: Path) -> Optional[dict]:
             role = p.get("role", "data")
             entry = {
                 "name": p.get("name", ""),
+                "name_zh": p.get("name_zh", ""),
                 "type": p.get("type", "String"),
                 "role": role,
                 "description": p.get("description", ""),
@@ -349,6 +350,7 @@ def _parse_dag_skill_frontmatter(skill_dir: Path) -> Optional[dict]:
         for p in raw_outputs:
             entry = {
                 "name": p.get("name", ""),
+                "name_zh": p.get("name_zh", ""),
                 "type": p.get("type", "String"),
                 "role": p.get("role", "output_data"),
                 "description": p.get("description", ""),

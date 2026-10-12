@@ -1,0 +1,29 @@
+{
+  "name": "fork_stop",
+  "version": "1.0.0",
+  "description": "DAG 分流算子。用于将一个输出参数分流，为多个下游算子提供数据源引用。只有在同一个参数需要被多个节点引用时才使用。本算子不作为大模型生成流水线使用，仅供后端与执行引擎使用。",
+  "language": "",
+  "script_path": "",
+  "entrypoint": "",
+  "input_params": [
+    {
+      "name": "file_path",
+      "role": "input_data",
+      "type": "string",
+      "required": true,
+      "description": "输入文件路径"
+    }
+  ],
+  "output_params": [],
+  "command_template": [],
+  "dynamic_ports": {
+    "enabled": true,
+    "output": {
+      "name_prefix": "output_",
+      "role": "output_data",
+      "type": "inherit",
+      "min_count": 2,
+      "max_count": null
+    }
+  }
+}
