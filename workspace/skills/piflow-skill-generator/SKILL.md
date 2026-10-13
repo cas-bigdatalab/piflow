@@ -9,45 +9,33 @@ allowed-tools:
 
 input_params:
   - name: spec_path
-    name_zh: 技能规格文件路径
-    role: input_data
     type: string
     required: false
     description: 技能规格 JSON 文件路径，必须使用 UTF-8 编码；与 flow_path 二选一
 
   - name: output_root
-    name_zh: 输出根目录
-    role: output_data
     type: string
     required: false
     default: skills/generated
     description: 输出根目录；deepagent 虚拟文件环境默认写入 skills/generated（相对于 workspace 根）
 
   - name: overwrite
-    name_zh: 是否覆盖
-    role: data
     type: bool
     required: false
     default: false
     description: 是否覆盖已存在的技能目录
 
   - name: flow_path
-    name_zh: 流程摘要文件路径
-    role: input_data
     type: string
     required: false
     description: 已验证成功的流程摘要 JSON 路径；与 spec_path 二选一
 
   - name: restored_spec_out
-    name_zh: 恢复规格输出路径
-    role: output_data
     type: string
     required: false
     description: 使用 flow_path 时恢复出的 spec 草稿输出路径
 
   - name: rewrite_followup_hint
-    name_zh: 改写提示语
-    role: data
     type: string
     required: false
     default: ""
@@ -55,20 +43,14 @@ input_params:
 
 output_params:
   - name: skill_dir
-    name_zh: 技能目录
-    role: output_data
     type: directory
     description: 生成后的技能目录
 
   - name: skill_md
-    name_zh: 技能文档
-    role: output_data
     type: markdown_file
     description: 生成后的 SKILL.md
 
   - name: rewrite_followup_suggestion
-    name_zh: 改写建议
-    role: output_data
     type: json_file
     description: 生成完成后的改写 follow-up 建议信息
 tag: AI处理
@@ -144,6 +126,7 @@ skill-name/
 
 - `name`：必须与目录名完全一致。
 - `description`：主要触发入口。必须同时说明技能做什么、用户在什么表达或场景下应触发。触发信息写在这里，不要只写在正文。
+- `name_zh`：技能中文名，紧跟 `description` 之后、`version` 之前。
 - `version`：技能版本，默认 `1.0.0`。
 - `input_params`：PiFlow DAG 面板读取的输入参数列表，必须保留。
 - `output_params`：PiFlow DAG 面板读取的输出参数列表，必须保留。
@@ -154,13 +137,15 @@ skill-name/
 
 ```yaml
 - name: input_path
+  name_zh: 输入文件路径
+  role: input_data
   type: string
   required: true
   default: optional-default
   description: 输入文件路径
 ```
 
-`SKILL.md` frontmatter 的参数项禁止包含 `role`。`role` 是 DAG 专用元数据，只应写入 `skill.json`；生成器会依据参数的 `type`、`name` 和 `description` 在 JSON 中推断 `input_data`、`output_data` 或 `data`。
+`SKILL.md` frontmatter 的参数项包含 `name`、`name_zh`、`role`、`type`、`required`、`default` 和 `description`。`name_zh` 是参数中文名；`role` 是参数分类（`input_data`、`output_data` 或 `data`），与 `skill.json` 中同名参数的 `role` 保持一致。生成器会依据参数的 `type`、`name` 和 `description` 在 `skill.json` 中推断并填充 `role`。
 
 ### skill.json
 
@@ -368,16 +353,17 @@ python scripts/validate_piflow_skill.py skills/<skill-name> --mode files-only
   "name": "clean_example_transformer",
   "title": "Clean Example Transformer",
   "description": "清理文本中的示例片段。",
+  "name_zh": "示例清理器",
   "version": "1.0.0",
   "triggers": ["清理示例", "删除示例片段"],
   "tag": "数据清洗",
   "language": "python",
   "input_params": [
-    {"name": "input_path", "role": "input_data", "type": "string", "required": true, "description": "输入 JSON 文件路径"},
-    {"name": "output_path", "role": "output_data", "type": "string", "required": true, "description": "输出 JSON 文件路径"}
+    {"name": "input_path", "name_zh": "输入文件路径", "role": "input_data", "type": "string", "required": true, "description": "输入 JSON 文件路径"},
+    {"name": "output_path", "name_zh": "输出文件路径", "role": "output_data", "type": "string", "required": true, "description": "输出 JSON 文件路径"}
   ],
   "output_params": [
-    {"name": "output_path", "role": "output_data", "type": "json_file", "description": "清理后的 JSON 文件"}
+    {"name": "output_path", "name_zh": "输出文件路径", "role": "output_data", "type": "json_file", "description": "清理后的 JSON 文件"}
   ],
   "script": {
     "path": "scripts/run_clean_example_transformer.py",

@@ -1,4 +1,4 @@
-﻿import asyncio
+import asyncio
 import json
 import logging
 import time
@@ -21,6 +21,7 @@ from runtime.dag_manager import init_dag_db
 from runtime.piflow_adapter import init_piflow_run_tracking_db
 from runtime.schedule.repository import init_schedule_tables
 from runtime.skill_manage import init_dag_skills_to_database
+from runtime.dataset_manager import init_dataset_table, init_dataset_from_csv
 from runtime.workflow_template_manager import init_workflow_template_db
 from runtime.workspace_manager import WorkspaceManager
 from runtime.events import (
@@ -509,6 +510,8 @@ class AgentEngine:
         init_default_user()
         init_workflow_template_db()
         init_schedule_tables()
+        init_dataset_table()
+        init_dataset_from_csv()
         log.info("initializing database complete")
 
         self.agent = AgentFactory.create_agent()
