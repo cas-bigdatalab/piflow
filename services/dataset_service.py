@@ -21,6 +21,60 @@ from runtime.dataset_manager import (
 log = logging.getLogger("flow.dataset_service")
 
 
+def list_dataset_files(dir_path: str = "") -> dict:
+    """列出 workspace/dataset 目录下的文件和子目录（顶层，不递归）。
+
+    Args:
+        dir_path: 子目录路径，如 "" 列顶层、"/outputs" 列 outputs 子目录。
+                  前后斜杠会被规范化，路径穿越（..）会被拒绝。
+
+    返回结构与 workspace_router 的列目录接口对齐：
+        {"dir_path": "", "items": [{"name", "path", "type", "size", "last_modified"}, ...]}
+    """
+    dataset_dir = Path(PROJECT_ROOT) / DATASET_FILE_REL_DIR
+
+    # 规范化 dir_path：去掉前后多余斜杠，禁止 .. 穿越
+    normalized_dir_path = (dir_path or "").strip().replace("\\", "/").strip("/")
+    # 安全检查：拼接后必须仍在 dataset_dir 之内
+    target_dir = (dataset_dir / normalized_dir_path).resolve() if normalized_dir_path else dataset_dir.resolve()
+    try:
+        target_dir.relative_to(dataset_dir.resolve())
+    except ValueError:
+        raise ValueError(f"dir_path is outside dataset directory: {dir_path}")
+
+    if not target_dir.is_dir():
+        return {"dir_path": f"/{normalized_dir_path}" if normalized_dir_path else "", "items": []}
+
+    items: list[dict] = []
+    prefix = f"/{normalized_dir_path}" if normalized_dir_path else ""
+
+    for entry in sorted(target_dir.iterdir(), key=lambda e: (not e.is_dir(), e.name.lower())):
+        stat = entry.stat()
+        last_modified = datetime.fromtimestamp(stat.st_mtime).isoformat()
+        if entry.is_dir():
+            items.append(
+                {
+                    "name": entry.name,
+                    "path": f"{prefix}/{entry.name}",
+                    "type": "directory",
+                    "size": None,
+                    "last_modified": last_modified,
+                }
+            )
+        else:
+            items.append(
+                {
+                    "name": entry.name,
+                    "path": f"{prefix}/{entry.name}",
+                    "type": "file",
+                    "size": stat.st_size,
+                    "last_modified": last_modified,
+                }
+            )
+
+    return {"dir_path": prefix, "items": items}
+
+
 def list_datasets(
     page: int = 1,
     page_size: int = 20,

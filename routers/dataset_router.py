@@ -5,6 +5,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from security.auth_dependency import get_current_user
 from services.dataset_service import (
     get_dataset_detail,
+    list_dataset_files,
     list_datasets,
     preview_dataset_file,
 )
@@ -41,6 +42,22 @@ async def list_datasets_api(
     return {"code": 200, "result": result}
 
 
+@router.get("/datasets/files")
+async def list_dataset_files_api(
+    dir_path: str = Query("", description="子目录路径，如 /outputs；为空列顶层"),
+    current_user=Depends(get_current_user),
+):
+    try:
+        result = list_dataset_files(dir_path=dir_path)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except Exception:
+        log.exception("failed to list dataset files dir_path=%s", dir_path)
+        raise HTTPException(status_code=500, detail="failed to list dataset files")
+
+    return {"code": 200, "result": result}
+
+
 @router.get("/datasets/detail/{cstr}")
 async def get_dataset_detail_api(
     cstr: str,
@@ -71,3 +88,4 @@ async def preview_dataset_api(
         raise HTTPException(status_code=500, detail="failed to preview dataset file")
 
     return {"code": 200, "result": result}
+
