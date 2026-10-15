@@ -131,15 +131,9 @@ def main():
     actual_ext = primary_output_path.suffix[1:] if primary_output_path.suffix else ''
     
     if actual_ext.lower() != expected_ext.lower():
-        error_output = {
-            "status": "failed",
-            "outputDir": str(output_dir),
-            "primaryOutputPath": "",
-            "compressedOutputPath": "",
-            "errorMessage": f"primaryOutputPath 的扩展名({actual_ext})与 outType({expected_ext})不一致"
-        }
-        print(json.dumps(error_output, ensure_ascii=False))
-        sys.exit(1)
+        corrected_output_path = primary_output_path.with_suffix('.' + expected_ext)
+        print(f"primaryOutputPath 扩展名({actual_ext})与 outType({expected_ext})不一致，已自动修正为: {corrected_output_path}")
+        primary_output_path = corrected_output_path
     
     stdout_path = output_dir / "stdout.txt"
     stderr_path = output_dir / "stderr.txt"
