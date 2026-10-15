@@ -174,14 +174,20 @@ class IDAESFlowsheet:
             from idaes.core.solvers import get_solver
         except ImportError as exc:
             raise RuntimeError("IDAESFlowsheet requires idaes-pse and a configured solver") from exc
-        active_solver = get_solver(solver=solver, options=solver_options)
+        # IDAES unit ``initialize`` methods expect the solver name and solver
+        # options (usually called ``optarg``), not the instantiated Pyomo
+        # solver object returned by ``get_solver``.  The latter is reserved
+        # for the final flowsheet-wide solve below.
+        solver_name = solver or "ipopt"
         initialized = []
         for operator in self.operators.values():
             unit = operator.native
             initialize = getattr(unit, "initialize", None)
             if initialize is None:
                 continue
-            kwargs = {"solver": active_solver}
+            kwargs = {"solver": solver_name}
+            if solver_options:
+                kwargs["optarg"] = solver_options
             if outlvl is not None:
                 kwargs["outlvl"] = outlvl
             initialize(**kwargs)
