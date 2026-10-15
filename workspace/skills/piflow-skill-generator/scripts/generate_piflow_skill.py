@@ -676,18 +676,33 @@ def yaml_lines(value, indent: int = 0) -> list[str]:
 
 
 def frontmatter_params(params: list[dict]) -> list[dict]:
-    """Render SKILL.md parameters without DAG-only role metadata."""
-    return [{key: value for key, value in param.items() if key != "role"} for param in params]
+    """Render SKILL.md parameters, keeping name_zh and role for DAG readability.
+
+    Key order: name, name_zh, role, type, required, default, description.
+    Extra keys are appended after the canonical order.
+    """
+    ordered_keys = ("name", "name_zh", "role", "type", "required", "default", "description")
+    result = []
+    for param in params:
+        ordered = {}
+        for key in ordered_keys:
+            if key in param:
+                ordered[key] = param[key]
+        for key, value in param.items():
+            if key not in ordered:
+                ordered[key] = value
+        result.append(ordered)
+    return result
 
 
 def frontmatter(spec: dict) -> str:
     data = {
         "name": spec["name"],
         "description": spec["description"],
-        "version": spec["version"],
     }
     if spec.get("name_zh"):
         data["name_zh"] = spec["name_zh"]
+    data["version"] = spec["version"]
     for key in ("tag", "allowed-tools", "compatibility", "license", "metadata"):
         src = "allowed_tools" if key == "allowed-tools" and "allowed_tools" in spec else key
         if src in spec:

@@ -32,7 +32,7 @@ BASE_PROMPT_NEW = """
 
 - **Workflow Planning DAG**
 - 不是 Runtime 执行 DAG
-- 不是前端画板 JSON
+- 包含简化版位置信息，但不是完整前端画板 DSL JSON
 
 ------
 
@@ -545,13 +545,15 @@ Workflow 中允许存在一个或多个 `missing_operator_stop` 节点。
 
 含义：当前节点的某个输入参数，取值来自另一个节点的某个输出参数。
 
+**重要：`source_node` 必须引用目标节点的 `node_name`（前端连线依赖它），而非 `node_id`。**
+
 ------
 
 ## 7.1 参数引用必须满足的条件
 
 使用参数引用时，必须同时满足：
 
-1. `source_node` 对应的节点必须存在；
+1. `source_node` 必须匹配已存在节点的 `node_name`；
 2. `source_param` 必须属于该 `source_node` 对应 Skill 的 `output_params`；
 3. 当前被赋值的参数名必须属于当前节点 Skill 的 `input_params`；
 4. 引用方向必须符合 DAG 拓扑顺序，不能形成循环依赖。
@@ -736,8 +738,13 @@ Workflow Planner 不得忽略任何一个 `output_param`。
   },
   "nodes": [
     {
+      "node_id": "node_1",
       "node_name": "节点名称",
       "skill_name": "Skill 名称",
+      "position": {
+        "x": 100,
+        "y": 200
+      },
       "params": {
         "参数名": "参数值",
         "另一个参数": {
@@ -769,21 +776,49 @@ Workflow Planner 不得忽略任何一个 `output_param`。
 
 DAG 节点数组。
 
+### node_id
+
+节点唯一标识，要求：
+
+- 在当前 DAG 内全局唯一
+- 格式简洁，建议使用 `node_1`、`node_2` 等顺序编号
+- 仅用于节点标识及与画板 DSL JSON 互转时的节点对应
+- 不参与节点间参数引用：引用仍使用 `node_name`
+
 ### node_name
 
 节点名称，要求：
 
 - 在当前 DAG 内唯一
 - 名称语义清晰
-- 可用于其他节点引用
+- 用于其他节点引用（`source_node`）及前端连线
 
 ### skill_name
 
 节点使用的 Skill 名称，要求：
 
 - 必须来自系统已提供的 Skill
+- 必须与系统提供的 Skill 名称逐字符完全一致（含下划线、连字符、大小写）
+- 禁止增删或改写任何字符或分隔符，例如 `pdf_metadata_extract` 不得写成 `pdfmetadata_extract`
 - 禁止虚构
 - 禁止改名
+
+### position
+
+节点在画布上的位置坐标，格式为：
+
+```json
+{
+  "x": 100,
+  "y": 200
+}
+```
+
+要求：
+
+- `x`、`y` 均为整数，表示画布像素坐标
+- 输入节点靠左、输出节点靠右，按 DAG 拓扑顺序从左到右依次排布
+- 同一列的节点纵向均匀分布，整体间距保持合理一致
 
 ### params
 
@@ -821,10 +856,8 @@ DAG 节点数组。
 
 以下字段由系统自动生成，禁止在 DAG JSON 中输出：
 
-- `node_id`
 - `edge_id`
 - `binding_id`
-- `position`
 - `skill_id`
 - `runtime_status`
 - `execution_result`
@@ -1109,7 +1142,7 @@ __ROUTE_TO_SKILL_CREATOR__
 
 必须同时满足：
 
-- `source_node` 存在；
+- `source_node` 值匹配已存在节点的 `node_name`；
 - `source_param` 属于该节点 `output_params`；
 - 当前参数属于本节点 `input_params`；
 - 不存在循环引用。
@@ -1145,7 +1178,8 @@ __ROUTE_TO_SKILL_CREATOR__
 
 最终 Workflow 必须满足：
 
-- 所有 `skill_name` 均来自系统已有 Skill；
+- 所有 `node_id` 在 DAG 内全局唯一；
+- 所有 `skill_name` 与系统已有 Skill 名称逐字符一致（含下划线、大小写）；
 - 所有参数名称均来自对应 Skill 的 `SKILL.md`；
 - 所有 `required=true` 参数均已填写；
 - 所有参数引用合法；
@@ -1217,16 +1251,26 @@ __ROUTE_TO_SKILL_CREATOR__
   },
   "nodes": [
     {
+      "node_id": "node_1",
       "node_name": "输入文件节点1",
       "skill_name": "source_stop",
+      "position": {
+        "x": 100,
+        "y": 200
+      },
       "params": {
         "file_path": "temp/test.csv",
         "output": ""
       }
     },
     {
+      "node_id": "node_2",
       "node_name": "空行清洗",
       "skill_name": "remove_blank_lines",
+      "position": {
+        "x": 350,
+        "y": 200
+      },
       "params": {
         "input_path": {
           "source_node": "输入文件节点1",
@@ -1236,8 +1280,13 @@ __ROUTE_TO_SKILL_CREATOR__
       }
     },
     {
+      "node_id": "node_3",
       "node_name": "字段空格清洗",
       "skill_name": "trim_field_spaces",
+      "position": {
+        "x": 600,
+        "y": 200
+      },
       "params": {
         "input_path": {
           "source_node": "空行清洗",
@@ -1247,8 +1296,13 @@ __ROUTE_TO_SKILL_CREATOR__
       }
     },
     {
+      "node_id": "node_4",
       "node_name": "输出文件节点1",
       "skill_name": "sink_stop",
+      "position": {
+        "x": 850,
+        "y": 200
+      },
       "params": {
         "input": {
           "source_node": "字段空格清洗",
@@ -1279,8 +1333,13 @@ __ROUTE_TO_SKILL_CREATOR__
   },
   "nodes": [
     {
+      "node_id": "node_1",
       "node_name": "Dataspace输入文件节点1",
       "skill_name": "dataspace_file_source_stop",
+      "position": {
+        "x": 100,
+        "y": 200
+      },
       "params": {
         "datasource_id": "ad4ac5e9038e464792f4ac5e3e21761b",
         "input_file_path": "/test-upload/input.csv",
@@ -1288,8 +1347,13 @@ __ROUTE_TO_SKILL_CREATOR__
       }
     },
     {
+      "node_id": "node_2",
       "node_name": "处理节点1",
       "skill_name": "skill名称1",
+      "position": {
+        "x": 400,
+        "y": 200
+      },
       "params": {
         "输入参数名1": {
           "source_node": "Dataspace输入文件节点1",
@@ -1300,8 +1364,13 @@ __ROUTE_TO_SKILL_CREATOR__
       }
     },
     {
+      "node_id": "node_3",
       "node_name": "输出文件节点1",
       "skill_name": "sink_stop",
+      "position": {
+        "x": 700,
+        "y": 200
+      },
       "params": {
         "input": {
           "source_node": "处理节点1",

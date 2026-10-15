@@ -134,8 +134,10 @@ def validate_params(params, field_name: str) -> tuple[bool, str]:
                 return fail(f"{field_name}[{index}] missing required")
             if not isinstance(item["required"], bool):
                 return fail(f"{field_name}[{index}].required must be boolean")
-        if "role" in item:
-            return fail(f"{field_name}[{index}] must not include role; role belongs in skill.json only")
+        if "role" in item and item["role"] not in {"input_data", "output_data", "data"}:
+            return fail(f"{field_name}[{index}].role is invalid: {item['role']}")
+        if "name_zh" in item and (not isinstance(item["name_zh"], str) or not item["name_zh"].strip()):
+            return fail(f"{field_name}[{index}].name_zh must be a non-empty string when present")
     return True, "ok"
 
 

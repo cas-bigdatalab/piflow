@@ -3,6 +3,7 @@ import logging
 import os
 import shutil
 import time
+import uuid
 import zipfile
 from contextlib import closing
 from pathlib import Path
@@ -13,7 +14,7 @@ from database.postgres import get_connection
 from infra.config_loader import resolve_workspace_root
 from runtime.dag_manager import list_dag_tasks, create_or_update_task, get_next_revision, disable_current_definition, \
     insert_dag_definition, get_dag_definition_json, get_dag_skill, list_dag_skills, delete_dag_task, list_dag_skills_by_type, \
-    get_dag_task_id_by_message_id
+    get_dag_task_id_by_message_id, get_dag_skills_by_names
 from runtime.skill_manage import (
     init_skill_to_database,
 )
@@ -566,4 +567,294 @@ def upload_skill_package(file_bytes: bytes, filename: str) -> dict:
         "skill_name": skill_name,
         "version": version,
         "skill_id": result["skill_id"],
+    }
+
+
+# ---------------------------------------------------------------------------
+# 简易版 DAG JSON <-> 画板 DSL JSON 互转
+# ---------------------------------------------------------------------------
+
+def _normalize_node_id(raw) -> str:
+    """把 node-1 / node_1 / node1 统一成 node_N 格式。"""
+    if raw is None:
+        return ""
+    text = str(raw)
+    digits = "".join(ch for ch in text if ch.isdigit())
+    return f"node_{digits}" if digits else text
+
+
+def _stringify_param_value(value) -> str:
+    """把参数值统一转成字符串（布尔按 true/false，其他 str 化）。"""
+    if value is None:
+        return ""
+    if isinstance(value, bool):
+        return "true" if value else "false"
+    if isinstance(value, str):
+        return value
+    return str(value)
+
+
+def _restore_param_value(param_type, raw_value):
+    """按 param_type 把 DSL 中的字符串参数值还原成简易版的原生类型。"""
+    if raw_value is None:
+        return ""
+    if isinstance(raw_value, (dict, list)):
+        return raw_value
+    text = raw_value if isinstance(raw_value, str) else str(raw_value)
+    if text == "":
+        return ""
+    ptype = (param_type or "").lower()
+    if ptype in ("bool", "boolean"):
+        return text.strip().lower() in ("true", "1", "yes")
+    if ptype in ("int", "integer"):
+        try:
+            return int(text)
+        except ValueError:
+            return text
+    if ptype in ("float", "double", "number"):
+        try:
+            return float(text)
+        except ValueError:
+            return text
+    return text
+
+
+def _skill_param_meta(skill: DagSkill, which: str) -> dict:
+    """取 skill 的 input/output 参数元数据，返回 {param_name: meta}。"""
+    container = getattr(skill, which, None) or {}
+    params = container.get("params") if isinstance(container, dict) else None
+    meta = {}
+    for p in params or []:
+        name = p.get("name")
+        if name:
+            meta[name] = p
+    return meta
+
+
+def _build_name_id_maps(nodes: list):
+    """构建 node_name / node_id 双向映射（node_id 统一成 node_N）。"""
+    name_to_id, id_to_name = {}, {}
+    for n in nodes:
+        nid = _normalize_node_id(n.get("node_id"))
+        name = n.get("node_name")
+        if name:
+            name_to_id[name] = nid
+        if nid:
+            id_to_name[nid] = name
+    return name_to_id, id_to_name
+
+
+def _resolve_node_id(ref, name_to_id: dict, id_to_name: dict):
+    """把引用值（可能是 node_name 或 node_id）解析成规范 node_id。"""
+    if ref in name_to_id:
+        return name_to_id[ref]
+    if ref in id_to_name:
+        return ref
+    normalized = _normalize_node_id(ref)
+    return normalized if normalized in id_to_name else None
+
+
+def dag_json_to_dsl(dag_json: dict, message_id: str = None, dag_task_id: str = None) -> dict:
+    """简易版 DAG JSON -> 画板 DSL JSON。
+
+    - 节点坐标、参数值（含输出参数值）均原样保留
+    - 参数按数据库 skill 元数据拆分为 input_params / output_params，缺失的可选参数置空补全
+    - 引用关系同时写入 binding，edges 由 binding 去重重建
+    """
+    task = dag_json.get("task") or {}
+    nodes = dag_json.get("nodes") or []
+
+    skill_names = []
+    for n in nodes:
+        sn = n.get("skill_name")
+        if sn and sn not in skill_names:
+            skill_names.append(sn)
+    skill_map = get_dag_skills_by_names(skill_names)
+
+    name_to_id, id_to_name = _build_name_id_maps(nodes)
+
+    dsl_nodes, bindings = [], []
+    for n in nodes:
+        nid = _normalize_node_id(n.get("node_id"))
+        skill_name = n.get("skill_name")
+        skill = skill_map.get(skill_name)
+
+        input_meta = _skill_param_meta(skill, "input_params") if skill else {}
+        output_meta = _skill_param_meta(skill, "output_params") if skill else {}
+        skill_type = (skill.skill_type if skill else "") or ""
+        value_source = "local_file" if skill_type in ("input", "output") else "user_input"
+
+        input_list, output_list = [], []
+        provided_inputs, provided_outputs = set(), set()
+        for key, val in (n.get("params") or {}).items():
+            if key in output_meta:
+                output_list.append({
+                    "name": key,
+                    "param_type": output_meta[key].get("type", "String"),
+                    "param_value": _stringify_param_value(val),
+                })
+                provided_outputs.add(key)
+                continue
+
+            meta = input_meta.get(key, {})
+            base = {
+                "name": key,
+                "required": bool(meta.get("required", False)),
+                "param_name": key,
+                "param_type": meta.get("type", "String"),
+            }
+            if isinstance(val, dict) and "source_node" in val:
+                src_id = _resolve_node_id(val.get("source_node"), name_to_id, id_to_name)
+                base["value_mode"] = "reference"
+                base["param_value"] = {
+                    "source_node": id_to_name.get(src_id),
+                    "source_param": val.get("source_param"),
+                }
+                base["value_source"] = value_source
+                input_list.append(base)
+                bindings.append({
+                    "binding_id": uuid.uuid4().hex[:16],
+                    "to_node_id": nid,
+                    "from_node_id": src_id,
+                    "to_param_name": key,
+                    "from_param_name": val.get("source_param"),
+                })
+            else:
+                base["value_mode"] = "manual"
+                base["param_value"] = _stringify_param_value(val)
+                base["value_source"] = value_source
+                input_list.append(base)
+            provided_inputs.add(key)
+
+        # 数据库中存在但 DAG JSON 未给出的可选参数，置空补全
+        for pname, meta in input_meta.items():
+            if pname in provided_inputs:
+                continue
+            input_list.append({
+                "name": pname,
+                "required": bool(meta.get("required", False)),
+                "param_name": pname,
+                "param_type": meta.get("type", "String"),
+                "value_mode": "manual",
+                "param_value": "",
+                "value_source": value_source,
+            })
+        for pname, meta in output_meta.items():
+            if pname in provided_outputs:
+                continue
+            output_list.append({
+                "name": pname,
+                "param_type": meta.get("type", "String"),
+                "param_value": "",
+            })
+
+        dsl_nodes.append({
+            "skill": {
+                "name_zh": (skill.name_zh if skill else "") or "",
+                "skill_id": (skill.skill_id if skill else skill_name) or skill_name,
+                "icon_path": (skill.icon_path if skill else "") or "",
+                "skill_name": skill_name,
+                "skill_type": skill_type,
+                "description": (skill.description if skill else "") or "",
+            },
+            "node_id": nid,
+            "position": n.get("position") or {"x": 0, "y": 0},
+            "node_name": n.get("node_name"),
+            "node_type": "operator",
+            "input_params": input_list,
+            "output_params": output_list,
+        })
+
+    edges, seen = [], set()
+    for b in bindings:
+        pair = (b["from_node_id"], b["to_node_id"])
+        if pair in seen or None in pair:
+            continue
+        seen.add(pair)
+        edges.append({
+            "edge_id": f"edge-{b['from_node_id']}-{b['to_node_id']}",
+            "to_node_id": b["to_node_id"],
+            "from_node_id": b["from_node_id"],
+        })
+
+    return {
+        "task": {
+            "message_id": message_id or "",
+            "dag_task_id": dag_task_id or uuid.uuid4().hex,
+            "description": task.get("description", ""),
+            "dag_task_name": task.get("name", ""),
+        },
+        "edges": edges,
+        "nodes": dsl_nodes,
+        "bindings": bindings,
+        "dsl_version": "1.0",
+    }
+
+
+def dsl_json_to_dag(dsl_json: dict) -> dict:
+    """画板 DSL JSON -> 简易版 DAG JSON。
+
+    - 引用关系以 bindings（node_id）为准，回填为源节点的 node_name
+    - input_params / output_params 合回扁平 params，空的可选输入参数省略
+    """
+    task = dsl_json.get("task") or {}
+    nodes = dsl_json.get("nodes") or []
+    bindings = dsl_json.get("bindings") or []
+
+    name_to_id, id_to_name = _build_name_id_maps(nodes)
+
+    binding_index = {}
+    for b in bindings:
+        key = (_normalize_node_id(b.get("to_node_id")), b.get("to_param_name"))
+        binding_index[key] = b
+
+    out_nodes = []
+    for n in nodes:
+        nid = _normalize_node_id(n.get("node_id"))
+        skill = n.get("skill") or {}
+        params = {}
+
+        for p in (n.get("input_params") or []):
+            pname = p.get("param_name") or p.get("name")
+            if not pname:
+                continue
+            if p.get("value_mode") == "reference":
+                b = binding_index.get((nid, pname))
+                if b:
+                    from_id = _normalize_node_id(b.get("from_node_id"))
+                    params[pname] = {
+                        "source_node": id_to_name.get(from_id),
+                        "source_param": b.get("from_param_name"),
+                    }
+                else:
+                    pv = p.get("param_value") or {}
+                    params[pname] = {
+                        "source_node": pv.get("source_node"),
+                        "source_param": pv.get("source_param"),
+                    }
+            else:
+                raw = p.get("param_value", "")
+                if not p.get("required", False) and (raw is None or raw == ""):
+                    continue
+                params[pname] = _restore_param_value(p.get("param_type"), raw)
+
+        for p in (n.get("output_params") or []):
+            pname = p.get("name") or p.get("param_name")
+            if pname:
+                params[pname] = _stringify_param_value(p.get("param_value"))
+
+        out_nodes.append({
+            "node_id": nid,
+            "node_name": n.get("node_name"),
+            "skill_name": skill.get("skill_name"),
+            "position": n.get("position") or {"x": 0, "y": 0},
+            "params": params,
+        })
+
+    return {
+        "task": {
+            "name": task.get("dag_task_name", ""),
+            "description": task.get("description", ""),
+        },
+        "nodes": out_nodes,
     }

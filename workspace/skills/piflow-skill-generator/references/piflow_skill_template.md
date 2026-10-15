@@ -9,19 +9,23 @@
 ```yaml
 ---
 name: <skill_name>
-name_zh: <技能中文名>
 description: <说明技能能力，并包含收敛后的触发语义；仅写用户明确指定或任务完成后需要沉淀的触发场景>
+name_zh: <技能中文名>
 version: 1.0.0
+tag: <DAG 面板技能类型>
 input_params:
   - name: input_path
+    name_zh: 输入文件路径
+    role: input_data
     type: string
     required: true
     description: 输入文件路径
 output_params:
   - name: output_path
+    name_zh: 输出文件路径
+    role: output_data
     type: json_file
     description: 输出文件路径
-tag: <DAG 面板技能类型>
 ---
 ```
 
@@ -32,13 +36,13 @@ tag: <DAG 面板技能类型>
 - `description` 必须包含“做什么”和“何时使用”，且“何时使用”应收敛到手动指定或任务完成后的沉淀场景。
 - `version` 默认 `1.0.0`。
 - `tag` 表示 DAG 面板中的技能类型，当前入库逻辑会读取为 `skill_type`。
-- `SKILL.md` frontmatter 的参数只包含 `name`、`type`、`required`、`default` 和 `description` 等文档契约字段，禁止包含 `role`。
-- `role` 是 `skill.json` 的 DAG 元数据，必须保留并使用 `input_data`、`output_data` 或 `data`。
+- `SKILL.md` frontmatter 的参数项包含 `name`、`name_zh`、`role`、`type`、`required`、`default` 和 `description` 等文档契约字段；`name_zh` 是参数中文名，`role` 是参数分类，与 `skill.json` 中同名参数的 `role` 保持一致。
+- `role` 取值为 `input_data`、`output_data` 或 `data`：
+  - `input_path`、`source_dir` 这类输入数据文件或目录通常使用 `input_data`。
+  - `output_path`、`report_path` 这类输出落盘路径通常使用 `output_data`，即使它们出现在 `input_params` 中作为脚本入参传入也一样。
+  - `output_format`、`threshold`、`max_rows` 这类配置项通常使用 `data`，不要因为名字中带 `output` 就误判。
+  - 若某个输出参数只是标量结果、统计值、状态位或普通文本摘要，而不是文件/目录/报告工件，通常使用 `data`。
 - 生成 `skill.json` 时，根据参数的 `type`、`name` 和 `description` 推断 `role`；不要仅根据参数所在数组的位置机械填写。
-- `input_path`、`source_dir` 这类输入数据文件或目录通常使用 `input_data`。
-- `output_path`、`report_path` 这类输出落盘路径通常使用 `output_data`，即使它们出现在 `input_params` 中作为脚本入参传入也一样。
-- `output_format`、`threshold`、`max_rows` 这类配置项通常使用 `data`，不要因为名字中带 `output` 就误判。
-- 若某个输出参数只是标量结果、统计值、状态位或普通文本摘要，而不是文件/目录/报告工件，通常使用 `data`。
 
 ## SKILL.md Body
 

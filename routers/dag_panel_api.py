@@ -7,7 +7,8 @@ from security.auth_dependency import (
 )
 from services.dag_panel_service import get_user_dag_tasks, save_dag_panel, get_panel_dag_json, \
     get_skill_info_by_id, get_skill_info_detail, get_skill_file_content, save_skill_file_content, get_dag_skills_by_condition, create_dag_task, update_dag_task, remove_dag_task, \
-    get_dag_json_by_message_id, remove_local_skill, enable_local_skill, download_skill_package, upload_skill_package
+    get_dag_json_by_message_id, remove_local_skill, enable_local_skill, download_skill_package, upload_skill_package, \
+    dag_json_to_dsl, dsl_json_to_dag
 from runtime.dag_manager import get_skill_type_counts
 
 router = APIRouter()
@@ -417,6 +418,48 @@ async def upload_skill_package_api(
                 "result": None,
                 "code": 500,
             }
+        return {
+            "message": "success",
+            "result": result,
+            "code": 200,
+        }
+    except Exception as e:
+        return {
+            "message": str(e),
+            "result": None,
+            "code": 500,
+        }
+
+
+@router.post("/dag/panel/toDSLJson")
+async def to_dsl_json_api(
+    dag_json: dict = Body(..., description="简易版 DAG JSON"),
+    message_id: str = Body(None, description="消息id，可为空"),
+    dag_task_id: str = Body(None, description="任务id，为空时后端自动生成"),
+    current_user=Depends(get_current_user),
+):
+    try:
+        result = dag_json_to_dsl(dag_json, message_id=message_id, dag_task_id=dag_task_id)
+        return {
+            "message": "success",
+            "result": result,
+            "code": 200,
+        }
+    except Exception as e:
+        return {
+            "message": str(e),
+            "result": None,
+            "code": 500,
+        }
+
+
+@router.post("/dag/panel/toDagJson")
+async def to_dag_json_api(
+    dsl_json: dict = Body(..., description="画板 DSL JSON"),
+    current_user=Depends(get_current_user),
+):
+    try:
+        result = dsl_json_to_dag(dsl_json)
         return {
             "message": "success",
             "result": result,
