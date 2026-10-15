@@ -120,7 +120,7 @@ class GenericIDAESPropertyAdapter:
                 return None
 
             @staticmethod
-            def return_expression(b, cobj, T):
+            def return_expression(b, cobj, T, dT=None):
                 T = T / b.params.get_metadata().derived_units.TEMPERATURE
                 x = coefficients["C"] / T
                 y = coefficients["E"] / T
@@ -147,7 +147,7 @@ class GenericIDAESPropertyAdapter:
                 return None
 
             @staticmethod
-            def return_expression(b, cobj, T):
+            def return_expression(b, cobj, T, dT=None):
                 T = T / b.params.get_metadata().derived_units.TEMPERATURE
                 tr = t_ref
                 # The library has no entropy reference column; zero is an
@@ -170,7 +170,7 @@ class GenericIDAESPropertyAdapter:
                 return None
 
             @staticmethod
-            def return_expression(b, cobj, T):
+            def return_expression(b, cobj, T, dT=None):
                 tk = T / b.params.get_metadata().derived_units.TEMPERATURE
                 t = tk
                 return exp(coeff["A"] + coeff["B"] / (tk + coeff["C"]) + coeff["D"] * tk + coeff["E"] * log(t) + coeff["F"] * t ** coeff["G"]) * b.params.pressure_ref
