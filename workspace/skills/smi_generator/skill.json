@@ -32,7 +32,7 @@
     {
       "name": "output_path",
       "role": "output_data",
-      "type": "text_file",
+      "type": "smi_file",
       "description": "生成的 .smi 文件路径，内容为 <SMILES> <IUPAC_Name> 逐行记录"
     }
   ],
