@@ -574,6 +574,13 @@ def upload_skill_package(file_bytes: bytes, filename: str) -> dict:
 # 简易版 DAG JSON <-> 画板 DSL JSON 互转
 # ---------------------------------------------------------------------------
 
+# 内置系统节点的 skill_id 在前端/执行引擎侧为写死的全限定类名，转 DSL 时必须使用该固定值
+_BUILTIN_STOP_SKILLS = {
+    "source_stop": ("piflow_engine.cn.piflow.engine.local.SourceFileStop", "input"),
+    "sink_stop": ("piflow_engine.cn.piflow.engine.local.FileSaveStop", "output"),
+}
+
+
 def _normalize_node_id(raw) -> str:
     """把 node-1 / node_1 / node1 统一成 node_N 格式。"""
     if raw is None:
@@ -681,7 +688,8 @@ def dag_json_to_dsl(dag_json: dict, message_id: str = None, dag_task_id: str = N
 
         input_meta = _skill_param_meta(skill, "input_params") if skill else {}
         output_meta = _skill_param_meta(skill, "output_params") if skill else {}
-        skill_type = (skill.skill_type if skill else "") or ""
+        builtin_id, builtin_type = _BUILTIN_STOP_SKILLS.get(skill_name, (None, None))
+        skill_type = (skill.skill_type if skill else "") or builtin_type or ""
         value_source = "local_file" if skill_type in ("input", "output") else "user_input"
 
         input_list, output_list = [], []
@@ -751,7 +759,7 @@ def dag_json_to_dsl(dag_json: dict, message_id: str = None, dag_task_id: str = N
         dsl_nodes.append({
             "skill": {
                 "name_zh": (skill.name_zh if skill else "") or "",
-                "skill_id": (skill.skill_id if skill else skill_name) or skill_name,
+                "skill_id": builtin_id or (skill.skill_id if skill else skill_name) or skill_name,
                 "icon_path": (skill.icon_path if skill else "") or "",
                 "skill_name": skill_name,
                 "skill_type": skill_type,
