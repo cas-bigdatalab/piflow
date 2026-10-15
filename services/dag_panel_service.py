@@ -665,7 +665,7 @@ def dag_json_to_dsl(dag_json: dict, message_id: str = None, dag_task_id: str = N
     """简易版 DAG JSON -> 画板 DSL JSON。
 
     - 节点坐标、参数值（含输出参数值）均原样保留
-    - 参数按数据库 skill 元数据拆分为 input_params / output_params，缺失的可选参数置空补全
+    - 参数按数据库 skill 元数据拆分为 input_params / output_params；DAG 中未给出的参数不补齐（避免空值破坏类型），仅输出槽位缺失时按元数据补声明
     - 引用关系同时写入 binding，edges 由 binding 去重重建
     """
     task = dag_json.get("task") or {}
@@ -693,7 +693,7 @@ def dag_json_to_dsl(dag_json: dict, message_id: str = None, dag_task_id: str = N
         value_source = "local_file" if skill_type in ("input", "output") else "user_input"
 
         input_list, output_list = [], []
-        provided_inputs, provided_outputs = set(), set()
+        provided_outputs = set()
         for key, val in (n.get("params") or {}).items():
             if key in output_meta:
                 output_list.append({
@@ -732,21 +732,8 @@ def dag_json_to_dsl(dag_json: dict, message_id: str = None, dag_task_id: str = N
                 base["param_value"] = _stringify_param_value(val)
                 base["value_source"] = value_source
                 input_list.append(base)
-            provided_inputs.add(key)
 
-        # 数据库中存在但 DAG JSON 未给出的可选参数，置空补全
-        for pname, meta in input_meta.items():
-            if pname in provided_inputs:
-                continue
-            input_list.append({
-                "name": pname,
-                "required": bool(meta.get("required", False)),
-                "param_name": pname,
-                "param_type": meta.get("type", "String"),
-                "value_mode": "manual",
-                "param_value": "",
-                "value_source": value_source,
-            })
+        # DAG 中未给出的输入参数不补齐；输出槽位缺失时按元数据补声明（作为 binding 引用目标与端口渲染）
         for pname, meta in output_meta.items():
             if pname in provided_outputs:
                 continue
