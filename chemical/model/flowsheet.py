@@ -238,11 +238,20 @@ class IDAESFlowsheet:
         solve_result = self.solve(
             solver=solver, solver_options=solver_options, tee=tee
         )
+        solver_status = self._solver_status(solve_result)
+        converged = (
+            solver_status["status"].lower() in {"ok", "optimal"}
+            and solver_status["termination_condition"].lower()
+            in {"optimal", "locallyoptimal"}
+        )
         return {
-            "status": "solved",
+            # Do not label an IPOPT max-iterations/infeasible result as a
+            # solved process.  Results are retained for diagnostics, but the
+            # status makes convergence explicit to callers.
+            "status": "solved" if converged else "not_converged",
             "checks": checks,
             "initialization": initialization,
-            "solver": self._solver_status(solve_result),
+            "solver": solver_status,
             "results": self.results(),
         }
 

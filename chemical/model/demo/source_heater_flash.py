@@ -82,7 +82,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         return 1
 
     print(json.dumps(result, ensure_ascii=False, indent=2, default=str))
-    return 0
+    return 0 if result.get("status") == "solved" else 2
 
 
 if __name__ == "__main__":

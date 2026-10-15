@@ -28,7 +28,7 @@
       },
       "specifications": {
         "flow_mol": {"value": 100, "unit": "mol/s", "fixed": true},
-        "temperature": {"value": 110, "unit": "K", "fixed": true},
+        "temperature": {"value": 130, "unit": "K", "fixed": true},
         "pressure": {"value": 101325, "unit": "Pa", "fixed": true},
         "composition": {
           "value": {
@@ -53,7 +53,7 @@
         "has_pressure_change": false
       },
       "specifications": {
-        "temperature": {"value": 115, "unit": "K", "fixed": true}
+        "temperature": {"value": 140, "unit": "K", "fixed": true}
       }
     },
     {
@@ -62,7 +62,7 @@
       "model_options": {
         "dynamic": false,
         "has_holdup": false,
-        "ideal_separation": true,
+        "ideal_separation": false,
         "has_heat_transfer": true,
         "has_pressure_change": true
       },
@@ -79,6 +79,11 @@
   "stream_specifications": [],
   "execution": {
     "solver": "ipopt",
+    "solver_options": {
+      "max_iter": 2000,
+      "tol": 1e-7,
+      "acceptable_tol": 1e-6
+    },
     "initialize": true,
     "tee": false
   }
