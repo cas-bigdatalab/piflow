@@ -1,6 +1,6 @@
 """IDAES Feed-backed source operator."""
 from ..core import PortDirection, StreamPort
-from ..operator_base import IDAESOperator, idaes_classes
+from ..operator_base import IDAESOperator
 from ..registry import register_operator
 
 @register_operator
@@ -28,7 +28,3 @@ class Source(IDAESOperator):
                 for t in self.native.flowsheet().time
             ]
         return super().resolve_specification_target(target)
-
-    def add_custom_constraints(self):
-        _, _, _, Constraint, _ = idaes_classes()
-        self.native.composition_normalization = Constraint(self.native.flowsheet().time, rule=lambda b, t: sum(self.native.outlet.mole_frac_comp[t, c] for c in self.native.config.property_package.component_list) == 1)
