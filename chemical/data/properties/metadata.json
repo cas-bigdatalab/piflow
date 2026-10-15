@@ -1,0 +1,88 @@
+{
+  "schema_version": 2,
+  "version": "20260924",
+  "name": "Piflow 演示物性数据表",
+  "source": {
+    "application": "Aspen Properties V15",
+    "databank": "APV150 PURE41",
+    "extracted_at": "2026-09-23",
+    "scope": "选定 100 种常见石化物质的演示数据；纯物性采用一组数值，PR/SRK 仅区分二元参数。",
+    "pure_default_properties": [
+      "VCRKT"
+    ],
+    "archive": "原始提取记录由维护方在 Windows 保存，旧 JSON 可从 Git 历史追溯。"
+  },
+  "properties": {
+    "MW": {
+      "label": "摩尔质量"
+    },
+    "TC": {
+      "label": "临界温度"
+    },
+    "PC": {
+      "label": "临界压力"
+    },
+    "OMEGA": {
+      "label": "偏心因子"
+    },
+    "TB": {
+      "label": "正常沸点"
+    },
+    "VC": {
+      "label": "临界摩尔体积"
+    },
+    "DHFORM": {
+      "label": "标准生成焓"
+    },
+    "DGFORM": {
+      "label": "标准生成吉布斯能"
+    },
+    "RKTZRA": {
+      "label": "Rackett 参数"
+    },
+    "VCRKT": {
+      "label": "Rackett 临界摩尔体积"
+    },
+    "ZC": {
+      "label": "临界压缩因子"
+    }
+  },
+  "methods": {
+    "PR": {
+      "name": "Peng–Robinson"
+    },
+    "SRK": {
+      "name": "Soave–Redlich–Kwong"
+    }
+  },
+  "correlations": {
+    "DIPPR_107": {
+      "label": "理想气体热容",
+      "formula": "Cp = A + B*((C/T)/sinh(C/T))**2 + D*((E/T)/cosh(E/T))**2",
+      "temperature": "T 为绝对温度 K；上下限记录系数适用区间。"
+    },
+    "Extended_Antoine": {
+      "label": "饱和蒸气压",
+      "formula": "ln(P/P_ref) = A + B/(T+C) + D*T + E*ln(t) + F*t**G; t = T/T_ref",
+      "temperature_reference": {
+        "value": 1,
+        "unit": "K"
+      },
+      "pressure_reference": {
+        "value": 1,
+        "unit": "Pa"
+      },
+      "coefficient_note": "F 随无量纲温度 t 的幂定义，统一无量纲。适配使用 F*T**G 的执行器时，F 数值保持，单位恢复为 K**(-G)；G=0 时单位为 1。"
+    }
+  },
+  "notes": [
+    "properties 每列 value 按 components 行顺序排列；相关式按各自 cas 列排列；二元系数按 pairs 列排列。",
+    "纯物性不随 PR/SRK 切换，每个字段只保存一组值。",
+    "缺失单元格为 null；缺失相关式或二元对不列入表，均不得补零。",
+    "二元 pairs 为有序 CAS 对；不自动交换方向，不推定未取得的反向参数。",
+    "二元 source=DEFAULT 为原导出的默认值；source=EOS-LIT 为参数库来源。",
+    "VCRKT 为原导出的 DEFAULT 值，其余本批纯物性常数来自 PURE41。",
+    "氩和氦缺少已映射的 DIPPR_107 热容数据。",
+    "数据用于展示和接口测试；参数覆盖不代表所有物质、混合物和状态都完成热力学验证。"
+  ]
+}

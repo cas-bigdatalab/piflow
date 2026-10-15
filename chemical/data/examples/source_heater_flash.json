@@ -1,0 +1,85 @@
+{
+  "schema_version": 1,
+  "kind": "chemical_flowsheet",
+  "id": "lng_source_heater_flash",
+  "property_package": {
+    "id": "lng",
+    "database": "bundled_property_catalog",
+    "database_version": "20260924",
+    "method": "PR",
+    "components": [
+      {"id": "74-82-8", "name": "METHANE"},
+      {"id": "74-84-0", "name": "ETHANE"},
+      {"id": "74-98-6", "name": "PROPANE"},
+      {"id": "106-97-8", "name": "N-BUTANE"},
+      {"id": "7727-37-9", "name": "NITROGEN"}
+    ],
+    "advanced": {
+      "enabled": false
+    }
+  },
+  "operators": [
+    {
+      "id": "source",
+      "type": "Source",
+      "model_options": {
+        "dynamic": false,
+        "has_holdup": false
+      },
+      "specifications": {
+        "flow_mol": {"value": 100, "unit": "mol/s", "fixed": true},
+        "temperature": {"value": 110, "unit": "K", "fixed": true},
+        "pressure": {"value": 101325, "unit": "Pa", "fixed": true},
+        "composition": {
+          "value": {
+            "74-82-8": 0.90,
+            "74-84-0": 0.06,
+            "74-98-6": 0.02,
+            "106-97-8": 0.01,
+            "7727-37-9": 0.01
+          },
+          "unit": "1",
+          "fixed": true
+        }
+      }
+    },
+    {
+      "id": "heater",
+      "type": "Heater",
+      "model_options": {
+        "dynamic": false,
+        "has_holdup": false,
+        "has_phase_equilibrium": true,
+        "has_pressure_change": false
+      },
+      "specifications": {
+        "temperature": {"value": 115, "unit": "K", "fixed": true}
+      }
+    },
+    {
+      "id": "flash",
+      "type": "Flash",
+      "model_options": {
+        "dynamic": false,
+        "has_holdup": false,
+        "ideal_separation": true,
+        "has_heat_transfer": true,
+        "has_pressure_change": true
+      },
+      "specifications": {
+        "heat_duty": {"value": 0, "unit": "W", "fixed": true},
+        "delta_pressure": {"value": 0, "unit": "Pa", "fixed": true}
+      }
+    }
+  ],
+  "connections": {
+    "source_to_heater": ["source.outlet", "heater.inlet"],
+    "heater_to_flash": ["heater.outlet", "flash.inlet"]
+  },
+  "stream_specifications": [],
+  "execution": {
+    "solver": "ipopt",
+    "initialize": true,
+    "tee": false
+  }
+}
