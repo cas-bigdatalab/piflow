@@ -437,6 +437,67 @@ def get_dag_skill(skill_id: str) -> Optional[DagSkill]:
     except Exception as e:
         raise RuntimeError("get_dag_skill failed") from e
 
+
+def get_dag_skills_by_names(skill_names: List[str]) -> Dict[str, DagSkill]:
+    """按 skill_name 批量查询 dag_skills，返回 {skill_name: DagSkill}。
+
+    同名多版本时取版本号最大者；内置系统节点（source_stop/sink_stop 等）与普通算子
+    统一按 skill_name 匹配，避免依赖 skill_id 的 <skill_name>_<version> 拼接规则。
+    """
+    names = [n for n in dict.fromkeys(skill_names or []) if n]
+    if not names:
+        return {}
+
+    try:
+        with closing(get_connection()) as conn:
+            with conn.cursor(cursor_factory=RealDictCursor) as cursor:
+                cursor.execute(
+                    """
+                    SELECT id, skill_id, skill_name, name_zh, description, skill_path, file_path,
+                           input_params, output_params, dynamic_ports, skill_type,
+                           language, command, icon_path, version,
+                           disciplinary_field, publisher,
+                           create_time, update_time, is_deleted
+                    FROM dag_skills
+                    WHERE skill_name = ANY(%s) AND (publisher = 'COMMUNITY' OR is_deleted = 0)
+                    ORDER BY version DESC
+                    """,
+                    (names,),
+                )
+                rows = cursor.fetchall()
+
+        result: Dict[str, DagSkill] = {}
+        for row in rows:
+            name = row["skill_name"]
+            if name in result:
+                continue
+            result[name] = DagSkill(
+                skill_id=row["skill_id"],
+                skill_name=name,
+                name_zh=row.get("name_zh"),
+                version=row.get("version", "1.0.0"),
+                description=row.get("description"),
+                skill_path=row.get("skill_path"),
+                file_path=row.get("file_path"),
+                input_params=row.get("input_params"),
+                output_params=row.get("output_params"),
+                dynamic_ports=row.get("dynamic_ports"),
+                skill_type=row.get("skill_type"),
+                language=row.get("language"),
+                command=row.get("command"),
+                icon_path=row.get("icon_path"),
+                disciplinary_field=row.get("disciplinary_field"),
+                publisher=row.get("publisher"),
+                db_id=row["id"],
+                create_time=row.get("create_time"),
+                update_time=row.get("update_time"),
+                is_deleted=row["is_deleted"],
+            )
+        return result
+    except Exception as e:
+        raise RuntimeError("get_dag_skills_by_names failed") from e
+
+
 def list_dag_skills(
     page: int = 1,
     page_size: int = 20,

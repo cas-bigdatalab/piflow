@@ -798,6 +798,8 @@ DAG 节点数组。
 节点使用的 Skill 名称，要求：
 
 - 必须来自系统已提供的 Skill
+- 必须与系统提供的 Skill 名称逐字符完全一致（含下划线、连字符、大小写）
+- 禁止增删或改写任何字符或分隔符，例如 `pdf_metadata_extract` 不得写成 `pdfmetadata_extract`
 - 禁止虚构
 - 禁止改名
 
@@ -1177,7 +1179,7 @@ __ROUTE_TO_SKILL_CREATOR__
 最终 Workflow 必须满足：
 
 - 所有 `node_id` 在 DAG 内全局唯一；
-- 所有 `skill_name` 均来自系统已有 Skill；
+- 所有 `skill_name` 与系统已有 Skill 名称逐字符一致（含下划线、大小写）；
 - 所有参数名称均来自对应 Skill 的 `SKILL.md`；
 - 所有 `required=true` 参数均已填写；
 - 所有参数引用合法；
