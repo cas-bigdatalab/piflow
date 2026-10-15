@@ -3,6 +3,24 @@ from __future__ import annotations
 from cn.piflow.core.frontend_dag_converter import convert_frontend_dag_to_piflow
 
 
+def test_output_params_precedes_legacy_out_params() -> None:
+    dag = {
+        "nodes": [{
+            "node_id": "n1",
+            "node_name": "operator",
+            "skill": {"skill_id": "skill"},
+            "input_params": [],
+            "output_params": [{"param_name": "new_output", "param_value": "new.txt"}],
+            "out_params": [{"param_name": "old_output", "param_value": "old.txt"}],
+        }],
+        "bindings": [],
+    }
+
+    result = convert_frontend_dag_to_piflow(dag)
+
+    assert result["flow"]["stops"][0]["outputProperties"] == {"new_output": "new.txt"}
+
+
 def test_convert_frontend_dag_to_piflow_uses_ids_for_paths() -> None:
     dag = {
         "task": {

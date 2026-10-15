@@ -23,6 +23,7 @@ def convert_frontend_dag_to_piflow(dag: dict[str, Any]) -> dict[str, Any]:
 
 def _convert_node_to_stop(node: dict[str, Any]) -> dict[str, Any]:
     skill = dict(node.get("skill", {}))
+    output_params = _get_output_params(node)
 
     return {
         "uuid": str(node.get("node_id", "")),
@@ -30,12 +31,19 @@ def _convert_node_to_stop(node: dict[str, Any]) -> dict[str, Any]:
         "bundle": str(skill.get("skill_id", "")),
         "properties": _convert_input_params_to_properties(
             node.get("input_params", []),
-            node.get("out_params", []),
+            output_params,
         ),
         "outputProperties": _convert_out_params_to_properties(
-            node.get("out_params", []),
+            output_params,
         ),
     }
+
+
+def _get_output_params(node: dict[str, Any]) -> list[dict[str, Any]]:
+    """Read the canonical output_params field, with legacy out_params fallback."""
+    if "output_params" in node:
+        return node.get("output_params") or []
+    return node.get("out_params") or []
 
 
 def _convert_input_params_to_properties(
