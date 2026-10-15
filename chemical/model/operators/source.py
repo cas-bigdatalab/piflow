@@ -6,6 +6,7 @@ from ..registry import register_operator
 @register_operator
 class Source(IDAESOperator):
     operator_type, native_class_name = "Source", "Feed"
+    initialize_with_idaes = False
     _port_schema = {"outlet": StreamPort("outlet", PortDirection.OUTPUT)}
     _option_defaults = {"dynamic": False, "has_holdup": False, "property_package_args": {}}
     _spec_targets = {"flow_mol": ("outlet.flow_mol", "mol/s"), "temperature": ("outlet.temperature", "K"), "pressure": ("outlet.pressure", "Pa"), "composition": ("outlet.mole_frac", "1")}

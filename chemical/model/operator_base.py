@@ -32,6 +32,10 @@ class IDAESOperator:
     _port_schema: dict[str, StreamPort] = {}
     _option_defaults: dict[str, Any] = {}
     _spec_targets: dict[str, tuple[str, str]] = {}
+    # Boundary units such as Feed already have all state variables specified
+    # by the JSON.  Calling their full IDAES initializer can unnecessarily
+    # solve a phase-equilibrium subproblem before the global flowsheet solve.
+    initialize_with_idaes = True
     def __init__(self, *, operator_id: str, model_options=None, specifications=None):
         if not operator_id or not operator_id.isidentifier(): raise OperatorError(f"invalid operator id: {operator_id!r}")
         self.operator_id, self.model_options = operator_id, dict(self._option_defaults)
@@ -95,4 +99,4 @@ class IDAESOperator:
                 if fixed: variable.fix()
                 else: variable.unfix()
     def describe(self):
-        return {"type": self.operator_type, "id": self.operator_id, "native_idaes_class": self.native_class_name, "ports": {n: {"direction": p.direction.value, "variables": dict(p.variables)} for n, p in self._port_schema.items()}, "model_options": dict(self._option_defaults), "specifications": self.specification_schema()}
+        return {"type": self.operator_type, "id": self.operator_id, "native_idaes_class": self.native_class_name, "ports": {n: {"direction": p.direction.value, "variables": dict(p.variables)} for n, p in self._port_schema.items()}, "model_options": dict(self._option_defaults), "specifications": self.specification_schema(), "initialize_with_idaes": self.initialize_with_idaes}

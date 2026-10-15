@@ -181,6 +181,8 @@ class IDAESFlowsheet:
         solver_name = solver or "ipopt"
         initialized = []
         for operator in self.operators.values():
+            if not operator.initialize_with_idaes:
+                continue
             unit = operator.native
             initialize = getattr(unit, "initialize", None)
             if initialize is None:
