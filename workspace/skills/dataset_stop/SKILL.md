@@ -5,7 +5,7 @@ name_zh: 数据集输入算子
 input_params:
   - name: dataset_path
     name_zh: 数据集文件路径
-    role: input_data
+    role: data
     type: string
     required: true
     description: 数据集文件相对路径（相对 workspace/dataset 目录），如 CHEM-CORPUS-F068.xlsx
