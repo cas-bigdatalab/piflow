@@ -770,6 +770,8 @@ def dag_json_to_dsl(dag_json: dict, message_id: str = None, dag_task_id: str = N
             "edge_id": f"edge-{b['from_node_id']}-{b['to_node_id']}",
             "to_node_id": b["to_node_id"],
             "from_node_id": b["from_node_id"],
+            "to_port": b["to_param_name"],
+            "from_port": b["from_param_name"],
         })
 
     return {

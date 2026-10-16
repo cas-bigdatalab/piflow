@@ -243,7 +243,9 @@ Workflow Planner 必须始终认为：
 - `node_category = system`
 - `tag = 输入`
 
-则该 Skill 属于**输入节点**。
+则该 Skill 属于**系统级输入节点**。
+
+`dataset_stop` 是 `tag = 输入` 的普通算子，专门用于从数据集加载输入数据；它虽非系统级节点，同样属于输入节点，可作为 DAG 起始节点。
 
 输入节点特点：
 
@@ -258,6 +260,7 @@ Workflow Planner 必须始终认为：
 - 文件夹输入
 - 数据库输入
 - API 输入
+- 数据集输入
 - 其他未来扩展的输入节点
 
 生成 DAG 时，必须根据**用户描述的数据来源类型**，优先选择**最匹配的输入节点**。
@@ -304,6 +307,12 @@ Workflow Planner 必须始终认为：
 - 把 `dataspace://<source_id>/<relative_path>` 直接原样填入 `source_stop.file_path`
 
 如果系统未提供来源类型信息，但用户明确说明输入文件来自 Dataspace，则仍应优先使用 `dataspace_file_source_stop`。
+
+如果用户明确说明输入数据来自数据集（dataset），或要求加载数据集，则必须使用 `dataset_stop`（数据集输入算子）：
+
+- 该算子为 `tag = 输入` 的普通算子，虽非系统级节点，但无上游依赖，必须作为 DAG 起始节点
+- 数据集文件相对路径写入 `dataset_path`，`output` 槽位供下游节点引用
+- 禁止改用 `source_stop`
 
 ------
 
