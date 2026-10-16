@@ -12,6 +12,7 @@ from typing import Any, Optional
 from openpyxl import load_workbook
 
 from runtime.dataset_manager import (
+    DATASET_FILE_ABS_DIR,
     DATASET_FILE_REL_DIR,
     PROJECT_ROOT,
     get_dataset_by_cstr,
@@ -133,17 +134,17 @@ def preview_dataset_file(cstr: str) -> dict:
 
 
 def _resolve_dataset_file_path(download_path: str) -> Path:
-    """把入库的相对路径解析为真实文件路径。
+    """把入库的文件名解析为真实文件路径（默认位于 workspace/dataset 目录下）。
 
     download_path 中的文件名大小写可能与磁盘实际不一致（CSV 中 cstr 为大写、
     磁盘文件可能为小写），先按原路径找，找不到再按主名不区分大小写兜底匹配。
     """
-    path = Path(PROJECT_ROOT) / download_path
+    dataset_dir = Path(DATASET_FILE_ABS_DIR)
+    path = dataset_dir / download_path
     if path.is_file():
         return path
 
-    dataset_dir = Path(PROJECT_ROOT) / DATASET_FILE_REL_DIR
-    stem = path.stem.lower()
+    stem = Path(download_path).stem.lower()
     if dataset_dir.is_dir():
         for candidate in dataset_dir.iterdir():
             if candidate.is_file() and candidate.stem.lower() == stem:
