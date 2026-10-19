@@ -56,6 +56,7 @@ class ThermoLibPropertyAdapter:
             from idaes.models.properties.modular_properties.eos.eos_base import EoSBase
             from idaes.models.properties.modular_properties.phase_equil import SmoothVLE
             from idaes.models.properties.modular_properties.phase_equil.bubble_dew import LogBubbleDew
+            from idaes.models.properties.modular_properties.phase_equil.forms import log_fugacity
         except ImportError as exc:
             raise RuntimeError("ThermoLib IDAES integration requires idaes-pse and pyomo") from exc
         names = [self._backend_name(item, item["cas"]) for item in snapshot["components"]]
@@ -127,7 +128,9 @@ class ThermoLibPropertyAdapter:
 
         component_config = {}
         for item, name, tc, pc, omega in zip(snapshot["components"], names, native["tc"], native["pc"], native["omega"]):
-            component_config[name] = {"type": Component, "pressure_sat_comp": PurePsat, "parameter_data": {
+            component_config[name] = {"type": Component, "pressure_sat_comp": PurePsat,
+                                      "phase_equilibrium_form": {("Vap", "Liq"): log_fugacity},
+                                      "parameter_data": {
                 "mw": (float(item["properties"]["MW"]["value"]), u.kg / u.mol),
                 "temperature_crit": (tc, u.K), "pressure_crit": (pc * 1000.0, u.Pa), "omega": omega}}
         return {"components": component_config,
