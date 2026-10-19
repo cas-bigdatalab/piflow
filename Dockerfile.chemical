@@ -26,7 +26,13 @@ ENV PATH="$VIRTUAL_ENV/bin:/opt/flow-deepagents/chemical/thermolib_runtime/asset
 COPY requirements.txt pyproject.toml ./
 
 RUN python -m pip install --upgrade pip \
-    && python -m pip install -r requirements.txt
+    && python -m pip install -r requirements.txt \
+    && python -m pip install \
+        "idaes-pse==2.12.0" \
+        "pyomo==6.10.1" \
+        "pint>=0.24,<1" \
+        "networkx>=3.4,<4" \
+        "scipy>=1.10"
 
 COPY . .
 
