@@ -46,7 +46,7 @@ class ChemicalFlowsheetExecutor:
         records = {item["id"]: self.catalog.get_component(item["id"])
                    for item in property_data["components"]}
         component_names = {
-            cas: self.property_adapter._component_name(records[cas], cas)
+            cas: self.property_adapter._backend_name(records[cas], cas)
             for cas in component_ids
         }
         for item in definition["operators"]:
