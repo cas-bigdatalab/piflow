@@ -76,6 +76,12 @@ class ThermoLibPropertyAdapter:
 
         class ThermoLibEOS(EoSBase):
             @staticmethod
+            def _is_liquid(state, phase):
+                if isinstance(phase, str):
+                    phase = state.params.get_phase(phase)
+                return phase.is_liquid_phase()
+
+            @staticmethod
             def build_parameters(parameters):
                 return None
 
@@ -85,28 +91,28 @@ class ThermoLibPropertyAdapter:
 
             @staticmethod
             def phi(state, phase, component, temperature, composition):
-                kind = "liquid" if phase.is_liquid_phase() else "vapor"
+                kind = "liquid" if ThermoLibEOS._is_liquid(state, phase) else "vapor"
                 return ThermoLibFunctions(manifest, library, names, ["liquid", "vapor"]).call(
                     state, "fugacity_coefficient", kind, temperature, pressure=state.pressure,
                     composition=composition, component=component)
 
             @staticmethod
             def enth_mol_phase(state, phase):
-                kind = "liquid" if phase.is_liquid_phase() else "vapor"
+                kind = "liquid" if ThermoLibEOS._is_liquid(state, phase) else "vapor"
                 return ThermoLibFunctions(manifest, library, names, ["liquid", "vapor"]).call(
                     state, "enthalpy_molar", kind, state.temperature, pressure=state.pressure,
                     composition=[state.mole_frac_phase_comp[phase, j] for j in names])
 
             @staticmethod
             def entr_mol_phase(state, phase):
-                kind = "liquid" if phase.is_liquid_phase() else "vapor"
+                kind = "liquid" if ThermoLibEOS._is_liquid(state, phase) else "vapor"
                 return ThermoLibFunctions(manifest, library, names, ["liquid", "vapor"]).call(
                     state, "entropy_molar", kind, state.temperature, pressure=state.pressure,
                     composition=[state.mole_frac_phase_comp[phase, j] for j in names])
 
             @staticmethod
             def dens_mol_phase(state, phase):
-                kind = "liquid" if phase.is_liquid_phase() else "vapor"
+                kind = "liquid" if ThermoLibEOS._is_liquid(state, phase) else "vapor"
                 return ThermoLibFunctions(manifest, library, names, ["liquid", "vapor"]).call(
                     state, "density_molar", kind, state.temperature, pressure=state.pressure,
                     composition=[state.mole_frac_phase_comp[phase, j] for j in names])
