@@ -8,7 +8,7 @@ from typing import Any
 
 from .core import OperatorError
 from .flowsheet import IDAESFlowsheet
-from .idaes_property_adapter import GenericIDAESPropertyAdapter
+from .idaes_property_adapter import ThermoLibPropertyAdapter
 from .property_assembler import PropertyAssembler
 from .property_catalog import PropertyCatalog
 from .property_selection import PropertySelection
@@ -19,9 +19,9 @@ class ChemicalFlowsheetExecutor:
     """Load a v1 flow definition and execute its one global IDAES model."""
 
     def __init__(self, *, catalog: PropertyCatalog | None = None,
-                 property_adapter: GenericIDAESPropertyAdapter | None = None):
+                 property_adapter: ThermoLibPropertyAdapter | None = None):
         self.catalog = catalog or PropertyCatalog.bundled()
-        self.property_adapter = property_adapter or GenericIDAESPropertyAdapter()
+        self.property_adapter = property_adapter or ThermoLibPropertyAdapter()
 
     def load(self, definition: dict[str, Any]) -> IDAESFlowsheet:
         """Convert JSON data into an assembled (not yet built) flowsheet."""

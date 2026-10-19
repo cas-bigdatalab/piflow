@@ -1,215 +1,155 @@
-"""Convert a property snapshot into an IDAES GenericParameterBlock config."""
+"""ThermoLib-backed IDAES property-package construction."""
 from __future__ import annotations
 
 from typing import Any
 
 from .core import OperatorError
 from .property_package import IDAESPropertyPackage
+from .thermolib_converter import ThermoLibConverter
+from .thermolib_functions import ThermoLibFunctions
+from .thermolib_manifest import ThermoLibManifest
+from .thermolib_runtime import ThermoLibRuntime
 
 
-class GenericIDAESPropertyAdapter:
-    """Backend adapter for the standard modular IDAES generic property package.
+class ThermoLibPropertyAdapter:
+    """Build an IDAES package whose property expressions call ThermoLib."""
 
-    The catalog snapshot remains backend-neutral.  This adapter translates its
-    CAS-keyed records into IDAES component names and cubic-EOS configuration.
-    The current compact demo correlations are metadata for the platform; an
-    application may pass an ``idaes_configuration`` override when using a
-    custom IDAES correlation implementation.
-    """
+    EOS_METHODS = {"PR", "SRK"}
 
-    EOS_METHODS = {"PR": "PR", "SRK": "SRK"}
+    def __init__(self, runtime: ThermoLibRuntime | None = None,
+                 manifest: ThermoLibManifest | None = None):
+        self.runtime = runtime or ThermoLibRuntime()
+        self.manifest = manifest or ThermoLibManifest(self.runtime.function_catalog_path())
 
-    def to_configuration(self, snapshot: dict[str, Any], *, phases=("Liq", "Vap"),
-                         correlation_methods: dict[str, Any] | None = None) -> dict[str, Any]:
+    def to_native(self, snapshot: dict[str, Any]) -> dict[str, Any]:
+        return ThermoLibConverter(self.manifest).to_native(snapshot)
+
+    def to_property_package(self, snapshot: dict[str, Any], *, package_id: str = "properties") -> IDAESPropertyPackage:
         self._validate_snapshot(snapshot)
-        try:
-            from pyomo.environ import units as pyunits
-            from idaes.core import Component, LiquidPhase, VaporPhase
-            from idaes.models.properties.modular_properties.eos.ceos import Cubic, CubicType
-            from idaes.models.properties.modular_properties.phase_equil import CubicComplementarityVLE
-            from idaes.models.properties.modular_properties.phase_equil.bubble_dew import LogBubbleDew
-            from idaes.models.properties.modular_properties.phase_equil.forms import log_fugacity
-        except ImportError as exc:
-            raise RuntimeError("Generic IDAES property conversion requires idaes-pse and pyomo") from exc
-        if tuple(phases) != ("Liq", "Vap") and tuple(phases) != ("Vap", "Liq"):
-            raise OperatorError("the cubic VLE adapter currently requires Liq and Vap phases")
-
-        selected = set(snapshot["component_order"])
-        records = {item["cas"]: item for item in snapshot["components"]}
-        missing = selected - records.keys()
-        if missing:
-            raise OperatorError(f"snapshot is missing component records: {sorted(missing)}")
-        components: dict[str, Any] = {}
-        component_names = {cas: self._component_name(records[cas], cas)
-                           for cas in snapshot["component_order"]}
-        for cas in snapshot["component_order"]:
-            item = records[cas]
-            props = item["properties"]
-            mw, tc, pc, omega = (self._value(props[name], name) for name in ("MW", "TC", "PC", "OMEGA"))
-            corr = item.get("correlations", {}).get("DIPPR_107")
-            if corr is None:
-                raise OperatorError(f"component {cas} has no DIPPR_107 heat-capacity correlation")
-            method = (correlation_methods or {}).get("enth_mol_ig_comp")
-            entropy_method = (correlation_methods or {}).get("entr_mol_ig_comp")
-            if method is None:
-                method = self._dippr107_method(corr)
-            if entropy_method is None:
-                entropy_method = self._dippr107_entropy_method(corr)
-            pressure_method = self._antoine_method(item.get("correlations", {}).get("Extended_Antoine"))
-            components[component_names[cas]] = {
-                "type": Component,
-                "enth_mol_ig_comp": method,
-                "entr_mol_ig_comp": entropy_method,
-                "pressure_sat_comp": pressure_method,
-                "phase_equilibrium_form": {("Vap", "Liq"): log_fugacity},
-                "parameter_data": {
-                    "mw": (mw, pyunits.kg / pyunits.mol),
-                    "temperature_crit": (tc, pyunits.K),
-                    "pressure_crit": (pc, pyunits.Pa),
-                    "omega": omega,
-                },
-            }
-        eos_type = CubicType[self.EOS_METHODS[snapshot["method"]]]
-        kappa = {(component_names[cas], component_names[cas]): 0.0
-                 for cas in snapshot["component_order"]}
-        for pair in snapshot["binary_interactions"]["pairs"]:
-            i, j = pair["components"]
-            kappa[(component_names[i], component_names[j])] = self._value(pair["coefficients"]["a"], "binary.a")
-            kappa[(component_names[j], component_names[i])] = kappa[(component_names[i], component_names[j])]
-        phases_config = {
-            "Liq": {"type": LiquidPhase, "equation_of_state": Cubic,
-                     "equation_of_state_options": {"type": eos_type}},
-            "Vap": {"type": VaporPhase, "equation_of_state": Cubic,
-                     "equation_of_state_options": {"type": eos_type}},
-        }
-        return {
-            "components": components,
-            "phases": {phase: phases_config[phase] for phase in phases},
-            "base_units": {"time": pyunits.s, "length": pyunits.m,
-                            "mass": pyunits.kg, "amount": pyunits.mol,
-                            "temperature": pyunits.K},
-            "parameter_data": {f"{snapshot['method']}_kappa": kappa},
-            "state_definition": self._state_definition(),
-            "state_bounds": {
-                "flow_mol": (0, 100, 1000, pyunits.mol / pyunits.s),
-                "temperature": (100, 300, 1000, pyunits.K),
-                "pressure": (1e3, 1e5, 1e8, pyunits.Pa),
-            },
-            "pressure_ref": (101325, pyunits.Pa),
-            "temperature_ref": (298.15, pyunits.K),
-            "phases_in_equilibrium": [("Vap", "Liq")],
-            "phase_equilibrium_state": {("Vap", "Liq"): CubicComplementarityVLE},
-            "bubble_dew_method": LogBubbleDew,
-        }
-
-    @staticmethod
-    def _state_definition():
-        from idaes.models.properties.modular_properties.state_definitions import FTPx
-        return FTPx
-
-    @staticmethod
-    def _dippr107_method(corr):
-        """Create an IDAES pure-property method for DIPPR-107 Cp and enthalpy."""
-        from pyomo.environ import exp, log
-        coefficients = {key: float(value["value"]) for key, value in corr["coefficients"].items()}
-        t_ref = 298.15
-
-        class DIPPR107:
-            @staticmethod
-            def build_parameters(cobj):
-                return None
-
-            @staticmethod
-            def return_expression(b, cobj, T, dT=None):
-                T = T / b.params.get_metadata().derived_units.TEMPERATURE
-                x = coefficients["C"] / T
-                y = coefficients["E"] / T
-                return coefficients["A"] + coefficients["B"] * (x / __import__("pyomo.environ").environ.sinh(x)) ** 2 + coefficients["D"] * (y / __import__("pyomo.environ").environ.cosh(y)) ** 2
-
-            @staticmethod
-            def dT_expression(b, cobj, T):
-                # IDAES uses this for some initialization paths; a finite-safe
-                # analytic derivative is supplied for the DIPPR expression.
-                return 0.0
-
-        return DIPPR107
-
-    @staticmethod
-    def _dippr107_entropy_method(corr):
-        from pyomo.environ import log
-        cp = GenericIDAESPropertyAdapter._dippr107_method(corr)
-        coefficients = {key: float(value["value"]) for key, value in corr["coefficients"].items()}
-        t_ref = 298.15
-
-        class DIPPR107Entropy:
-            @staticmethod
-            def build_parameters(cobj):
-                return None
-
-            @staticmethod
-            def return_expression(b, cobj, T, dT=None):
-                T = T / b.params.get_metadata().derived_units.TEMPERATURE
-                tr = t_ref
-                # The library has no entropy reference column; zero is an
-                # explicit reference datum, while the temperature integral is exact.
-                a, bb, c, d, e = (coefficients[k] for k in "ABCDE")
-                return a * log(T / tr) + bb * (T - tr) + c * c * (1 / tr - 1 / T) / 2 + d * (T**2 - tr**2) / 2 + e * (T**2 - tr**2) / 2
-
-        return DIPPR107Entropy
-
-    @staticmethod
-    def _antoine_method(corr):
-        if corr is None:
-            raise OperatorError("component has no Extended_Antoine vapor-pressure correlation")
-        from pyomo.environ import log, exp
-        coeff = {key: float(value["value"]) for key, value in corr["coefficients"].items()}
-
-        class ExtendedAntoine:
-            @staticmethod
-            def build_parameters(cobj):
-                return None
-
-            @staticmethod
-            def return_expression(b, cobj, T, dT=None):
-                tk = T / b.params.get_metadata().derived_units.TEMPERATURE
-                t = tk
-                return exp(coeff["A"] + coeff["B"] / (tk + coeff["C"]) + coeff["D"] * tk + coeff["E"] * log(t) + coeff["F"] * t ** coeff["G"]) * b.params.pressure_ref
-
-            @staticmethod
-            def dT_expression(b, cobj, T):
-                return 0.0
-
-        return ExtendedAntoine
-
-    def to_property_package(self, snapshot: dict[str, Any], *, package_id: str = "properties",
-                            phases=("Liq", "Vap"), correlation_methods: dict[str, Any] | None = None) -> IDAESPropertyPackage:
-        config = self.to_configuration(snapshot, phases=phases,
-                                       correlation_methods=correlation_methods)
-        from idaes.models.properties.modular_properties.base.generic_property import GenericParameterBlock
+        native = self.to_native(snapshot)
+        self.runtime.configure_solver()
+        property_file = ThermoLibConverter(self.manifest).write(native, self.runtime.root)
+        self.runtime.bind_property_file(property_file)
         return IDAESPropertyPackage(
             package_id=package_id,
-            factory=GenericParameterBlock,
-            configuration=config,
-            description=f"{snapshot['method']} property package ({snapshot['database_version']})",
+            factory=self._generic_parameter_block(),
+            configuration=self._to_idaes_configuration(snapshot, native),
+            description=f"ThermoLib {snapshot['method']} property package ({snapshot['database_version']})",
+            backend="thermolib",
+            runtime_metadata={"method": snapshot["method"], "property_file": str(property_file),
+                              "function_catalog": str(self.manifest.path)},
         )
 
     @staticmethod
-    def _value(quantity: dict[str, Any] | None, name: str) -> float:
-        if quantity is None or "value" not in quantity:
-            raise OperatorError(f"missing required pure-component parameter: {name}")
-        return float(quantity["value"])
+    def _generic_parameter_block():
+        try:
+            from idaes.models.properties.modular_properties.base.generic_property import GenericParameterBlock
+        except ImportError as exc:
+            raise RuntimeError("ThermoLib IDAES integration requires idaes-pse and pyomo") from exc
+        return GenericParameterBlock
+
+    def _to_idaes_configuration(self, snapshot, native):
+        try:
+            from pyomo.environ import units as u, log
+            from idaes.core import Component, LiquidPhase, VaporPhase
+            from idaes.models.properties.modular_properties.state_definitions import FTPx
+            from idaes.models.properties.modular_properties.eos.eos_base import EoSBase
+            from idaes.models.properties.modular_properties.phase_equil import SmoothVLE
+            from idaes.models.properties.modular_properties.phase_equil.bubble_dew import LogBubbleDew
+        except ImportError as exc:
+            raise RuntimeError("ThermoLib IDAES integration requires idaes-pse and pyomo") from exc
+        names = [self._backend_name(item, item["cas"]) for item in snapshot["components"]]
+        manifest = self.manifest.data["methods"][snapshot["method"]]
+        library = str(self.runtime.library_path())
+
+        class PurePsat:
+            @staticmethod
+            def build_parameters(component):
+                return None
+
+            @staticmethod
+            def return_expression(state, component, temperature, dT=False):
+                role = "pressure_sat_dT" if dT else "pressure_sat"
+                return ThermoLibFunctions(manifest, library, names, ["liquid", "vapor"]).call(
+                    state, role, "pure", temperature, component=component.local_name)
+
+        class ThermoLibEOS(EoSBase):
+            @staticmethod
+            def build_parameters(parameters):
+                return None
+
+            @staticmethod
+            def common(state, phase):
+                ThermoLibFunctions(manifest, library, names, ["liquid", "vapor"])._function(state, "fugacity_coefficient")
+
+            @staticmethod
+            def phi(state, phase, component, temperature, composition):
+                kind = "liquid" if phase.is_liquid_phase() else "vapor"
+                return ThermoLibFunctions(manifest, library, names, ["liquid", "vapor"]).call(
+                    state, "fugacity_coefficient", kind, temperature, pressure=state.pressure,
+                    composition=composition, component=component)
+
+            @staticmethod
+            def enth_mol_phase(state, phase):
+                kind = "liquid" if phase.is_liquid_phase() else "vapor"
+                return ThermoLibFunctions(manifest, library, names, ["liquid", "vapor"]).call(
+                    state, "enthalpy_molar", kind, state.temperature, pressure=state.pressure,
+                    composition=[state.mole_frac_phase_comp[phase, j] for j in names])
+
+            @staticmethod
+            def entr_mol_phase(state, phase):
+                kind = "liquid" if phase.is_liquid_phase() else "vapor"
+                return ThermoLibFunctions(manifest, library, names, ["liquid", "vapor"]).call(
+                    state, "entropy_molar", kind, state.temperature, pressure=state.pressure,
+                    composition=[state.mole_frac_phase_comp[phase, j] for j in names])
+
+            @staticmethod
+            def dens_mol_phase(state, phase):
+                kind = "liquid" if phase.is_liquid_phase() else "vapor"
+                return ThermoLibFunctions(manifest, library, names, ["liquid", "vapor"]).call(
+                    state, "density_molar", kind, state.temperature, pressure=state.pressure,
+                    composition=[state.mole_frac_phase_comp[phase, j] for j in names])
+
+            @staticmethod
+            def fug_coeff_phase_comp(state, phase, component):
+                return ThermoLibEOS.phi(state, phase, component, state.temperature,
+                                        [state.mole_frac_phase_comp[phase, j] for j in names])
+
+            @staticmethod
+            def fug_phase_comp(state, phase, component):
+                return state.mole_frac_phase_comp[phase, component] * state.pressure * ThermoLibEOS.fug_coeff_phase_comp(state, phase, component)
+
+            @staticmethod
+            def log_fug_phase_comp_eq(state, phase, component, phase_pair):
+                phi = ThermoLibEOS.fug_coeff_phase_comp(state, phase, component)
+                return (log(state.mole_frac_phase_comp[phase, component])
+                        + log(state.pressure / state.params.pressure_ref) + log(phi))
+
+        component_config = {}
+        for item, name, tc, pc, omega in zip(snapshot["components"], names, native["tc"], native["pc"], native["omega"]):
+            component_config[name] = {"type": Component, "pressure_sat_comp": PurePsat, "parameter_data": {
+                "mw": (float(item["properties"]["MW"]["value"]), u.kg / u.mol),
+                "temperature_crit": (tc, u.K), "pressure_crit": (pc * 1000.0, u.Pa), "omega": omega}}
+        return {"components": component_config,
+                "phases": {"Liq": {"type": LiquidPhase, "equation_of_state": ThermoLibEOS},
+                           "Vap": {"type": VaporPhase, "equation_of_state": ThermoLibEOS}},
+                "base_units": {"time": u.s, "length": u.m, "mass": u.kg, "amount": u.mol, "temperature": u.K},
+                "state_definition": FTPx, "state_bounds": {"flow_mol": (None, 100, None), "temperature": (None, 115, None), "pressure": (None, 101325, None)},
+                "pressure_ref": (101325, u.Pa), "temperature_ref": (298.15, u.K),
+                "phases_in_equilibrium": [("Vap", "Liq")], "phase_equilibrium_state": {("Vap", "Liq"): SmoothVLE},
+                "bubble_dew_method": LogBubbleDew}
 
     @staticmethod
-    def _component_name(record: dict[str, Any], cas: str) -> str:
-        name = str(record.get("name", "")).strip().lower().replace("-", "_").replace(" ", "_")
+    def _backend_name(record, cas):
+        name = str(record.get("name", cas)).strip().lower().replace("-", "_").replace(" ", "_")
         return name if name.isidentifier() else "component_" + cas.replace("-", "_")
 
     @staticmethod
-    def _validate_snapshot(snapshot: dict[str, Any]) -> None:
+    def _validate_snapshot(snapshot):
         required = {"database_version", "method", "component_order", "components", "binary_interactions"}
         if not required.issubset(snapshot):
             raise OperatorError("incomplete property snapshot")
-        if snapshot["method"] not in GenericIDAESPropertyAdapter.EOS_METHODS:
-            raise OperatorError(f"unsupported IDAES cubic method: {snapshot['method']!r}")
+        if snapshot["method"] not in ThermoLibPropertyAdapter.EOS_METHODS:
+            raise OperatorError(f"unsupported ThermoLib method: {snapshot['method']!r}")
         if snapshot["binary_interactions"].get("missing_pairs"):
-            raise OperatorError("cannot build IDAES property package with missing binary parameters")
+            raise OperatorError("cannot build ThermoLib property package with missing binary parameters")

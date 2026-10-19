@@ -71,5 +71,5 @@ class PropertyAssembler:
 
     def to_idaes_property_package(self, snapshot: dict[str, Any], **kwargs):
         """Delegate backend-specific conversion to the standard IDAES adapter."""
-        from .idaes_property_adapter import GenericIDAESPropertyAdapter
-        return GenericIDAESPropertyAdapter().to_property_package(snapshot, **kwargs)
+        from .idaes_property_adapter import ThermoLibPropertyAdapter
+        return ThermoLibPropertyAdapter().to_property_package(snapshot, **kwargs)
