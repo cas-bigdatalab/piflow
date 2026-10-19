@@ -43,7 +43,17 @@ class ThermoLibRuntime:
     def configure_solver(self) -> Path:
         self.check_platform()
         path = self.solver_path()
+        # The bundled IPOPT executable is not self-contained: it loads
+        # libipoptamplinterface, MUMPS, BLAS/LAPACK and the ThermoLib
+        # libraries from the same asset directory.  Keep the deployment
+        # self-contained by adding that directory to the dynamic loader path
+        # while preserving any caller-provided entries.
         os.environ["PATH"] = str(path.parent) + os.pathsep + os.environ.get("PATH", "")
+        os.environ["LD_LIBRARY_PATH"] = (
+            str(path.parent)
+            + os.pathsep
+            + os.environ.get("LD_LIBRARY_PATH", "")
+        )
         try:
             from pyomo.common.fileutils import Executable
             Executable("ipopt").set_path(str(path))
