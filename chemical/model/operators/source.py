@@ -8,13 +8,10 @@ class Source(IDAESOperator):
     operator_type, native_class_name = "Source", "Feed"
     _port_schema = {"outlet": StreamPort("outlet", PortDirection.OUTPUT)}
     _option_defaults = {"dynamic": False, "has_holdup": False, "property_package_args": {}}
-    # Source is a boundary condition.  Its outlet state is fixed by the
-    # flowsheet specifications and is propagated into the first downstream
-    # control volume.  Calling Feed.initialize() here launches an additional
-    # standalone property-state solve (``fs.source.properties``), which is
-    # unnecessary and can fail before the downstream initialization has a
-    # chance to establish a feasible phase state.
-    initialize_with_idaes = False
+    # Feed has a GenericProperty state block. Initialize it once after the
+    # specified outlet state has been fixed, then propagate that initialized
+    # state to the first downstream control volume.
+    initialize_with_idaes = True
     _spec_targets = {"flow_mol": ("outlet.flow_mol", "mol/s"), "temperature": ("outlet.temperature", "K"), "pressure": ("outlet.pressure", "Pa"), "composition": ("outlet.mole_frac", "1")}
 
     def resolve_specification_target(self, target):
