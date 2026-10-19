@@ -73,10 +73,12 @@ class ChemicalFlowsheetExecutor:
             )
         return flowsheet
 
-    def execute(self, definition: dict[str, Any]) -> dict[str, Any]:
+    def execute(self, definition: dict[str, Any], *, solver: str = "ipopt",
+                solver_options: dict[str, Any] | None = None,
+                initialize: bool = True, tee: bool = False) -> dict[str, Any]:
         flowsheet = self.load(definition)
-        result = flowsheet.execute(solver="ipopt", solver_options=None,
-                                   initialize=True, tee=False)
+        result = flowsheet.execute(solver=solver, solver_options=solver_options,
+                                   initialize=initialize, tee=tee)
         result["flow_id"] = definition.get("id", "flowsheet")
         result["schema_version"] = definition["schema_version"]
         result["property_packages"] = [
@@ -90,7 +92,14 @@ class ChemicalFlowsheetExecutor:
             definition = json.loads(Path(path).read_text(encoding="utf-8"))
         except (OSError, json.JSONDecodeError) as exc:
             raise OperatorError(f"cannot load flowsheet definition {path!r}") from exc
-        return ChemicalFlowsheetExecutor(**kwargs).execute(definition)
+        constructor_keys = {"catalog", "property_adapter"}
+        constructor_kwargs = {key: value for key, value in kwargs.items()
+                              if key in constructor_keys}
+        execute_kwargs = {key: value for key, value in kwargs.items()
+                          if key not in constructor_keys}
+        return ChemicalFlowsheetExecutor(**constructor_kwargs).execute(
+            definition, **execute_kwargs
+        )
 
     @staticmethod
     def _property_selection(configuration: dict[str, Any]):
@@ -168,7 +177,12 @@ class ChemicalFlowsheetExecutor:
 
 
 def execute_json(definition_or_path: dict[str, Any] | str | Path, **kwargs) -> dict[str, Any]:
-    executor = ChemicalFlowsheetExecutor(**kwargs)
+    constructor_keys = {"catalog", "property_adapter"}
+    constructor_kwargs = {key: value for key, value in kwargs.items()
+                          if key in constructor_keys}
+    execute_kwargs = {key: value for key, value in kwargs.items()
+                      if key not in constructor_keys}
+    executor = ChemicalFlowsheetExecutor(**constructor_kwargs)
     if isinstance(definition_or_path, (str, Path)):
-        return executor.from_file(definition_or_path, **kwargs)
-    return executor.execute(definition_or_path)
+        return executor.from_file(definition_or_path, **execute_kwargs)
+    return executor.execute(definition_or_path, **execute_kwargs)
