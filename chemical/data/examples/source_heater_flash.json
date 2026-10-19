@@ -80,9 +80,11 @@
   "execution": {
     "solver": "ipopt",
     "solver_options": {
-      "max_iter": 2000,
-      "tol": 1e-7,
-      "acceptable_tol": 1e-6
+      "hessian_approximation": "limited-memory",
+      "nlp_scaling_method": "none",
+      "tol": 1e-8,
+      "constr_viol_tol": 1e-8,
+      "max_iter": 500
     },
     "initialize": true,
     "tee": false
