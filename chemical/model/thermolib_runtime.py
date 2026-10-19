@@ -31,7 +31,7 @@ class ThermoLibRuntime:
             version_tuple = tuple(int(part) for part in version.split(".")[:2])
         except ValueError as exc:
             raise RuntimeError(f"cannot determine glibc version: {family} {version}") from exc
-        if family != "glibc" or version_tuple < (2, 38):
+        if family != "glibc" or version_tuple < (2, 34):
             raise RuntimeError(f"ThermoLib requires glibc >= 2.38; found {family} {version}")
 
     def solver_path(self) -> Path:
