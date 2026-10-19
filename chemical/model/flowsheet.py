@@ -279,6 +279,13 @@ class IDAESFlowsheet:
 
         try:
             with initialization_policy() as state_initialization:
+                # Stream specifications are user-facing final conditions.  A
+                # fixed downstream stream value can over-constrain a forward
+                # unit initializer, so release stream-owned variables during
+                # the temporary DAG initialization.  ``variable_state``
+                # restores their original fixed/value state below.
+                for variable, _, _ in getattr(self.model, "_stream_spec_owned", []):
+                    variable.unfix()
                 for operator_id in initialization_order:
                     operator = self.operators[operator_id]
                     for connection in incoming[operator_id]:

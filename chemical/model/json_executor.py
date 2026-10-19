@@ -67,16 +67,19 @@ class ChemicalFlowsheetExecutor:
                 )
             flowsheet.connect(source_operator, source_port, target_operator,
                               target_port, connection_id=connection_id)
-        if definition["stream_specifications"]:
-            raise OperatorError(
-                "stream_specifications are reserved for the next implementation phase"
-            )
+        flowsheet._schema5_component_maps = package_components
         return flowsheet
 
     def execute(self, definition: dict[str, Any], *, solver: str = "ipopt",
                 solver_options: dict[str, Any] | None = None,
                 initialize: bool = True, tee: bool = False) -> dict[str, Any]:
         flowsheet = self.load(definition)
+        flowsheet.build()
+        from .stream_specifications import apply_stream_specifications
+        apply_stream_specifications(
+            flowsheet, definition["stream_specifications"],
+            flowsheet._schema5_component_maps,
+        )
         # Keep the schema-5 backend defaults aligned with the reference demo.
         # In particular, gradient-based IPOPT scaling can destabilize the
         # ThermoLib external-function state subproblem during initialization.
