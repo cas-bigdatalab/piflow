@@ -126,6 +126,32 @@ class ThermoLibPropertyAdapter:
                 return (log(state.mole_frac_phase_comp[phase, component])
                         + log(state.pressure / state.params.pressure_ref) + log(phi))
 
+            @staticmethod
+            def _bubble_dew_log_fugacity(state, phase, component, phase_pair, bubble):
+                """Return the log-fugacity expression used by IDAES bubble/dew equations."""
+                liquid = state.params.get_phase(phase).is_liquid_phase()
+                use_feed = liquid if bubble else not liquid
+                trial = state._mole_frac_tbub if bubble else state._mole_frac_tdew
+                composition = ([state.mole_frac_comp[j] for j in names]
+                               if use_feed else [trial[phase_pair, j] for j in names])
+                temperature = (state.temperature_bubble if bubble else state.temperature_dew)[phase_pair]
+                phi = ThermoLibEOS.phi(state, phase, component, temperature, composition)
+                fraction = composition[names.index(component)]
+                return (log(fraction) + log(state.pressure / state.params.pressure_ref)
+                        + log(phi))
+
+            @staticmethod
+            def log_fug_phase_comp_Tbub(state, phase, component, phase_pair):
+                return ThermoLibEOS._bubble_dew_log_fugacity(
+                    state, phase, component, phase_pair, bubble=True
+                )
+
+            @staticmethod
+            def log_fug_phase_comp_Tdew(state, phase, component, phase_pair):
+                return ThermoLibEOS._bubble_dew_log_fugacity(
+                    state, phase, component, phase_pair, bubble=False
+                )
+
         component_config = {}
         for item, name, tc, pc, omega in zip(snapshot["components"], names, native["tc"], native["pc"], native["omega"]):
             component_config[name] = {"type": Component, "pressure_sat_comp": PurePsat,
