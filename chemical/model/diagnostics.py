@@ -9,6 +9,7 @@ def structure(model) -> dict[str, Any]:
     from pyomo.environ import Var
     from idaes.core.util.model_statistics import degrees_of_freedom
     from pyomo.environ import Constraint
+    from pyomo.common.collections import ComponentSet
 
     active_variables = [v for v in model.component_data_objects(Var, active=True)
                         if not v.fixed]
@@ -33,7 +34,9 @@ def structure(model) -> dict[str, Any]:
         rank = len(matching)
         variables = len(graph_variables)
         equalities = len(graph_constraints)
-        participating = set(graph_variables)
+        # VarData is intentionally unhashable; ComponentSet compares Pyomo
+        # components by identity and is the supported collection type here.
+        participating = ComponentSet(graph_variables)
         outside = sorted(v.name for v in active_variables if v not in participating)
         perfect = rank == variables == equalities
     except Exception as exc:
