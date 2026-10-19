@@ -179,7 +179,16 @@ class ThermoLibPropertyAdapter:
                 "phases": {"Liq": {"type": LiquidPhase, "equation_of_state": ThermoLibEOS},
                            "Vap": {"type": VaporPhase, "equation_of_state": ThermoLibEOS}},
                 "base_units": {"time": u.s, "length": u.m, "mass": u.kg, "amount": u.mol, "temperature": u.K},
-                "state_definition": FTPx, "state_bounds": {"flow_mol": (None, 100, None), "temperature": (None, 115, None), "pressure": (None, 101325, None)},
+                "state_definition": FTPx,
+                # These values seed IDAES state and bubble/dew variables; they
+                # are not operating constraints.  The source-heater-flash
+                # example is an LNG calculation around 130 K, for which the
+                # former 115 K seed drives LogBubbleDew into a poorly-scaled
+                # restoration problem before the specified inlet state is
+                # propagated.
+                "state_bounds": {"flow_mol": (None, 100, None),
+                                 "temperature": (80, 130, 500),
+                                 "pressure": (None, 101325, None)},
                 "pressure_ref": (101325, u.Pa), "temperature_ref": (298.15, u.K),
                 "phases_in_equilibrium": [("Vap", "Liq")], "phase_equilibrium_state": {("Vap", "Liq"): SmoothVLE},
                 "bubble_dew_method": LogBubbleDew}
