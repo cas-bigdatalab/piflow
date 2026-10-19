@@ -41,9 +41,16 @@ class ThermoLibFunctions:
             return existing
         entry = self.entries[role]
         units = self.manifest.get("argument_units", {})
-        unit_map = {"K": self.units.K, "Pa": self.units.Pa, "J/mol": self.units.J / self.units.mol,
-                    "J/(mol*K)": self.units.J / self.units.mol / self.units.K,
-                    "mol/m**3": self.units.mol / self.units.m**3, "1": self.units.dimensionless}
+        unit_map = {
+            "K": self.units.K,
+            "Pa": self.units.Pa,
+            "Pa/K": self.units.Pa / self.units.K,
+            "J/mol": self.units.J / self.units.mol,
+            "J/(mol*K)": self.units.J / self.units.mol / self.units.K,
+            "mol/m**3": self.units.mol / self.units.m**3,
+            "1": self.units.dimensionless,
+            "dimensionless": self.units.dimensionless,
+        }
         arg_units = []
         for argument in entry.get("arguments", []):
             if argument in ("component", "phase"):
