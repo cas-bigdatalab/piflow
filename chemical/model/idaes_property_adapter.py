@@ -44,9 +44,16 @@ class ThermoLibPropertyAdapter:
     def _generic_parameter_block():
         try:
             from .idaes_initialization import ThermoLibPropertyParameterBlock
-        except ImportError as exc:
-            raise RuntimeError("ThermoLib IDAES integration requires idaes-pse and pyomo") from exc
-        return ThermoLibPropertyParameterBlock
+            return ThermoLibPropertyParameterBlock
+        except ImportError:
+            # The custom block only avoids duplicate feasibility solves during
+            # initialization.  It must never prevent a valid ThermoLib/IDAES
+            # model from being built when the optional helper is unavailable.
+            try:
+                from idaes.models.properties.modular_properties.base.generic_property import GenericParameterBlock
+            except ImportError as exc:
+                raise RuntimeError("ThermoLib IDAES integration requires idaes-pse and pyomo") from exc
+            return GenericParameterBlock
 
     def _to_idaes_configuration(self, snapshot, native):
         try:

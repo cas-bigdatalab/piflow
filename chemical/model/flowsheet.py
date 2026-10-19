@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from contextlib import contextmanager
 from typing import Any
 
 from .core import OperatorError, PortDirection
@@ -173,9 +174,17 @@ class IDAESFlowsheet:
         try:
             from idaes.core.util.initialization import propagate_state
             from pyomo.environ import Constraint, Var, value
-            from .idaes_initialization import initialization_policy
         except ImportError as exc:
             raise RuntimeError("IDAESFlowsheet requires idaes-pse and a configured solver") from exc
+        try:
+            from .idaes_initialization import initialization_policy
+        except ImportError:
+            # Duplicate-state-solve suppression is an optimization copied from
+            # the reference demo. The normal IDAES initializer remains correct
+            # when that optional helper is not present in a deployment.
+            @contextmanager
+            def initialization_policy():
+                yield {"skipped_state_solves": []}
         # IDAES unit ``initialize`` methods expect the solver name and solver
         # options (usually called ``optarg``), not the instantiated Pyomo
         # solver object returned by ``get_solver``.  The latter is reserved
