@@ -67,6 +67,17 @@ class ThermoLibFunctions:
 
     def call(self, state, role, phase, temperature, pressure=None, composition=None, component=None):
         entry = self.entries[role]
+        units = self.manifest.get("argument_units", {})
+        unit_map = {
+            "K": self.units.K,
+            "Pa": self.units.Pa,
+            "Pa/K": self.units.Pa / self.units.K,
+            "J/mol": self.units.J / self.units.mol,
+            "J/(mol*K)": self.units.J / self.units.mol / self.units.K,
+            "mol/m**3": self.units.mol / self.units.m**3,
+            "1": self.units.dimensionless,
+            "dimensionless": self.units.dimensionless,
+        }
         args = []
         for argument in entry.get("arguments", []):
             if argument == "component":
@@ -76,7 +87,9 @@ class ThermoLibFunctions:
             elif argument == "composition":
                 args.extend(composition or [])
             elif argument == "temperature":
-                args.append(temperature)
+                args.append(self.units.convert(temperature,
+                                               to_units=unit_map[units[argument]]))
             elif argument == "pressure":
-                args.append(pressure)
+                args.append(self.units.convert(pressure,
+                                               to_units=unit_map[units[argument]]))
         return self._function(state, role)(*args)
