@@ -43,10 +43,10 @@ class ThermoLibPropertyAdapter:
     @staticmethod
     def _generic_parameter_block():
         try:
-            from idaes.models.properties.modular_properties.base.generic_property import GenericParameterBlock
+            from .idaes_initialization import ThermoLibPropertyParameterBlock
         except ImportError as exc:
             raise RuntimeError("ThermoLib IDAES integration requires idaes-pse and pyomo") from exc
-        return GenericParameterBlock
+        return ThermoLibPropertyParameterBlock
 
     def _to_idaes_configuration(self, snapshot, native):
         try:
@@ -180,14 +180,8 @@ class ThermoLibPropertyAdapter:
                            "Vap": {"type": VaporPhase, "equation_of_state": ThermoLibEOS}},
                 "base_units": {"time": u.s, "length": u.m, "mass": u.kg, "amount": u.mol, "temperature": u.K},
                 "state_definition": FTPx,
-                # These values seed IDAES state and bubble/dew variables; they
-                # are not operating constraints.  The source-heater-flash
-                # example is an LNG calculation around 130 K, for which the
-                # former 115 K seed drives LogBubbleDew into a poorly-scaled
-                # restoration problem before the specified inlet state is
-                # propagated.
                 "state_bounds": {"flow_mol": (None, 100, None),
-                                 "temperature": (80, 130, 500),
+                                 "temperature": (None, 115, None),
                                  "pressure": (None, 101325, None)},
                 "pressure_ref": (101325, u.Pa), "temperature_ref": (298.15, u.K),
                 "phases_in_equilibrium": [("Vap", "Liq")], "phase_equilibrium_state": {("Vap", "Liq"): SmoothVLE},

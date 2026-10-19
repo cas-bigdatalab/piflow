@@ -171,8 +171,9 @@ class IDAESFlowsheet:
         if not self._built:
             self.build()
         try:
-            from idaes.core.solvers import get_solver
             from idaes.core.util.initialization import propagate_state
+            from pyomo.environ import Constraint, Var, value
+            from .idaes_initialization import initialization_policy
         except ImportError as exc:
             raise RuntimeError("IDAESFlowsheet requires idaes-pse and a configured solver") from exc
         # IDAES unit ``initialize`` methods expect the solver name and solver
@@ -205,72 +206,93 @@ class IDAESFlowsheet:
         if len(initialization_order) != len(self.operators):
             raise OperatorError("flowsheet initialization requires an acyclic connection graph")
 
+        # Match the reference demo: a unit initializer solves a temporary,
+        # forward-feasible problem.  Its final user-facing specifications are
+        # restored before the one global flowsheet solve.
+        variable_state = [
+            (variable, variable.fixed, value(variable, exception=False))
+            for variable in self.model.component_data_objects(Var)
+        ]
+        constraint_state = [
+            (constraint, constraint.active)
+            for constraint in self.model.component_data_objects(Constraint, active=None)
+        ]
         initialized = []
-        for operator_id in initialization_order:
-            operator = self.operators[operator_id]
-            for connection in incoming[operator_id]:
-                propagate_state(arc=getattr(self.native, connection.connection_id))
-            if not operator.initialize_with_idaes:
-                continue
-            unit = operator.native
-            initialize = getattr(unit, "initialize", None)
-            if initialize is None:
-                continue
-            kwargs = {"solver": solver_name}
-            if solver_options:
-                kwargs["optarg"] = solver_options
-            if outlvl is not None:
-                kwargs["outlvl"] = outlvl
-            initialize(**kwargs)
-            initialized.append(operator.operator_id)
+        temporary_specifications = []
 
-        # Unit initializers temporarily fix, release, and restore state
-        # variables.  Reapply the forward stream values once all units have
-        # completed so the subsequent global NLP starts on Arc-consistent
-        # ports, rather than on a mixture of pre- and post-initialization
-        # values.
-        for operator_id in initialization_order:
-            for target_operator in successors[operator_id]:
-                for connection in incoming[target_operator]:
-                    if connection.source_operator == operator_id:
-                        propagate_state(
-                            arc=getattr(self.native, connection.connection_id)
-                        )
-        self._initialized = True
-        return {"status": "initialized", "operators": initialized}
-
-    def initialization_residuals(self, *, limit: int = 20) -> list[dict[str, Any]]:
-        """Return the largest active-constraint violations at the current point.
-
-        This is deliberately evaluated after the sequential initializers and
-        Arc value propagation, before the whole-flowsheet NLP starts.  It
-        distinguishes a bad global initial point from a final-solver issue.
-        """
-        if not self._built:
-            self.build()
-        try:
-            from pyomo.environ import Constraint, value
-        except ImportError as exc:
-            raise RuntimeError("initialization diagnostics require pyomo") from exc
-
-        residuals = []
-        for constraint in self.model.component_data_objects(Constraint, active=True):
-            body = value(constraint.body, exception=False)
-            if body is None:
-                violation = float("inf")
-            elif constraint.equality:
-                target = value(constraint.lower, exception=False)
-                violation = float("inf") if target is None else abs(body - target)
-            else:
-                lower = value(constraint.lower, exception=False) if constraint.has_lb() else None
-                upper = value(constraint.upper, exception=False) if constraint.has_ub() else None
-                violation = max(
-                    0.0,
-                    (lower - body) if lower is not None else 0.0,
-                    (body - upper) if upper is not None else 0.0,
+        def temporary_fix(variable, reason: str) -> None:
+            number = value(variable, exception=False)
+            if number is None:
+                raise OperatorError(
+                    f"{variable.name}: a finite initial value is required for {reason}"
                 )
-            residuals.append({"constraint": constraint.name, "violation": violation})
-        return sorted(residuals, key=lambda item: item["violation"], reverse=True)[:limit]
+            was_fixed = variable.fixed
+            variable.fix(number)
+            if not was_fixed:
+                temporary_specifications.append(
+                    {"variable": variable.name, "reason": reason}
+                )
+
+        def prepare_unit(unit) -> None:
+            # Feed has no control volume.  It is a boundary condition and its
+            # state must be numerically complete during forward propagation.
+            if not hasattr(unit, "control_volume"):
+                for variables in unit.outlet.vars.values():
+                    for variable in variables.values():
+                        temporary_fix(variable, "source_state_guess")
+                return
+
+            for time in unit.flowsheet().time:
+                outlet_temperature = unit.control_volume.properties_out[time].temperature
+                heat_duty = getattr(unit, "heat_duty", None)
+                if heat_duty is not None:
+                    duty = heat_duty[time]
+                    if outlet_temperature.fixed:
+                        # A specified outlet temperature determines duty.
+                        duty.unfix()
+                    elif not duty.fixed:
+                        # A specified/free duty needs a temporary temperature
+                        # specification for a square initialization problem.
+                        temporary_fix(outlet_temperature, "outlet_temperature_guess")
+                delta_p = getattr(unit, "deltaP", None)
+                if delta_p is not None:
+                    temporary_fix(delta_p[time], "pressure_change_guess")
+
+        try:
+            with initialization_policy() as state_initialization:
+                for operator_id in initialization_order:
+                    operator = self.operators[operator_id]
+                    for connection in incoming[operator_id]:
+                        propagate_state(arc=getattr(self.native, connection.connection_id))
+                    if not operator.initialize_with_idaes:
+                        continue
+                    unit = operator.native
+                    initialize = getattr(unit, "initialize", None)
+                    if initialize is None:
+                        continue
+                    prepare_unit(unit)
+                    kwargs = {"solver": solver_name}
+                    if solver_options:
+                        kwargs["optarg"] = solver_options
+                    if outlvl is not None:
+                        kwargs["outlvl"] = outlvl
+                    initialize(**kwargs)
+                    initialized.append(operator.operator_id)
+        finally:
+            for variable, was_fixed, old_value in variable_state:
+                if was_fixed:
+                    variable.fix(old_value)
+                else:
+                    variable.unfix()
+            for constraint, was_active in constraint_state:
+                constraint.activate() if was_active else constraint.deactivate()
+        self._initialized = True
+        return {
+            "status": "initialized",
+            "operators": initialized,
+            "temporary_specifications": temporary_specifications,
+            "skipped_state_solves": state_initialization["skipped_state_solves"],
+        }
 
     def solve(self, *, solver: str | None = None, solver_options: dict[str, Any] | None = None, tee: bool = False):
         """Solve the assembled global equation system once.
@@ -321,7 +343,6 @@ class IDAESFlowsheet:
             initialization = self.initialize(
                 solver=solver, solver_options=solver_options, outlvl=init_outlvl
             )
-            initialization["largest_constraint_residuals"] = self.initialization_residuals()
         solve_result = self.solve(
             solver=solver, solver_options=solver_options, tee=tee
         )
