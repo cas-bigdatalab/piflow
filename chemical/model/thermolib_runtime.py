@@ -41,6 +41,7 @@ class ThermoLibRuntime:
         return path
 
     def configure_solver(self) -> Path:
+        self.check_platform()
         path = self.solver_path()
         os.environ["PATH"] = str(path.parent) + os.pathsep + os.environ.get("PATH", "")
         try:
