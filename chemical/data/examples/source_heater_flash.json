@@ -62,7 +62,7 @@
       "model_options": {
         "dynamic": false,
         "has_holdup": false,
-        "ideal_separation": false,
+        "ideal_separation": true,
         "has_heat_transfer": true,
         "has_pressure_change": true
       },
