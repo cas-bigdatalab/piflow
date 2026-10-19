@@ -87,7 +87,14 @@ class ThermoLibPropertyAdapter:
 
             @staticmethod
             def common(state, phase):
-                ThermoLibFunctions(manifest, library, names, ["liquid", "vapor"])._function(state, "fugacity_coefficient")
+                functions = ThermoLibFunctions(manifest, library, names, ["liquid", "vapor"])
+                # Register every function used by the IDAES state block before
+                # initialization.  This mirrors the demo adapter and avoids
+                # late ExternalFunction construction while bubble/dew
+                # expressions are being evaluated.
+                for role in ("fugacity_coefficient", "enthalpy_molar",
+                             "entropy_molar", "density_molar"):
+                    functions._function(state, role)
 
             @staticmethod
             def phi(state, phase, component, temperature, composition):
@@ -128,7 +135,10 @@ class ThermoLibPropertyAdapter:
 
             @staticmethod
             def log_fug_phase_comp_eq(state, phase, component, phase_pair):
-                phi = ThermoLibEOS.fug_coeff_phase_comp(state, phase, component)
+                composition = [state.mole_frac_phase_comp[phase, j] for j in names]
+                phi = ThermoLibEOS.phi(
+                    state, phase, component, state._teq[phase_pair], composition
+                )
                 return (log(state.mole_frac_phase_comp[phase, component])
                         + log(state.pressure / state.params.pressure_ref) + log(phi))
 
