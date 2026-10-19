@@ -77,6 +77,21 @@ class ChemicalFlowsheetExecutor:
                 solver_options: dict[str, Any] | None = None,
                 initialize: bool = True, tee: bool = False) -> dict[str, Any]:
         flowsheet = self.load(definition)
+        # Keep the schema-5 backend defaults aligned with the reference demo.
+        # In particular, gradient-based IPOPT scaling can destabilize the
+        # ThermoLib external-function state subproblem during initialization.
+        if solver_options is None and solver == "ipopt":
+            solver_options = {
+                "hessian_approximation": "limited-memory",
+                "tol": 1e-8,
+                "constr_viol_tol": 1e-8,
+                "nlp_scaling_method": "none",
+                "max_iter": 500,
+                "bound_relax_factor": 0,
+                "bound_push": 1e-10,
+                "bound_frac": 1e-10,
+                "bound_mult_init_val": 1e-10,
+            }
         result = flowsheet.execute(solver=solver, solver_options=solver_options,
                                    initialize=initialize, tee=tee)
         result["flow_id"] = definition.get("id", "flowsheet")
