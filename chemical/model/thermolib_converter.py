@@ -41,7 +41,13 @@ class ThermoLibConverter:
             native["pc"].append(self._number(props.get("PC"), "PC", cas) / 1000.0)
             native["omega"].append(self._number(props.get("OMEGA"), "OMEGA", cas))
             corr = item.get("correlations", {})
-            native["ideal_gas_enthalpy"][self._backend_name(item, cas)] = self._correlation(corr.get("DIPPR_107"), "DIPPR_107", cas)
+            enthalpy = self._correlation(corr.get("DIPPR_107"), "DIPPR_107", cas)
+            # ThermoLib's native DIPPR-107 schema requires the reference
+            # formation enthalpy separately from the five heat-capacity
+            # coefficients.  Omitting H0 does not raise at the ASL boundary;
+            # the native functions evaluate to NaN instead.
+            enthalpy["H0"] = self._number(props.get("DHFORM"), "DHFORM", cas)
+            native["ideal_gas_enthalpy"][self._backend_name(item, cas)] = enthalpy
             native["sat_pressure"][self._backend_name(item, cas)] = self._correlation(corr.get("Extended_Antoine"), "Extended Antoine", cas)
         native["configuration_sha256"] = self.configuration_fingerprint(native)
         self.manifest.bind(native)
