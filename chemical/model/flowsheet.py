@@ -172,6 +172,7 @@ class IDAESFlowsheet:
             self.build()
         try:
             from idaes.core.solvers import get_solver
+            from idaes.core.util.initialization import propagate_state
         except ImportError as exc:
             raise RuntimeError("IDAESFlowsheet requires idaes-pse and a configured solver") from exc
         # IDAES unit ``initialize`` methods expect the solver name and solver
@@ -179,8 +180,36 @@ class IDAESFlowsheet:
         # solver object returned by ``get_solver``.  The latter is reserved
         # for the final flowsheet-wide solve below.
         solver_name = solver or "ipopt"
+        incoming = {operator_id: [] for operator_id in self.operators}
+        successors = {operator_id: [] for operator_id in self.operators}
+        indegree = {operator_id: 0 for operator_id in self.operators}
+        for connection in self.connections:
+            incoming[connection.target_operator].append(connection)
+            successors[connection.source_operator].append(connection.target_operator)
+            indegree[connection.target_operator] += 1
+
+        # Arcs impose equations globally but do not copy numeric initial
+        # values.  Match the demo's forward initialization: propagate each
+        # upstream outlet into its downstream inlet before unit.initialize.
+        # Without this, a Heater VLE state begins from GenericProperty's
+        # default composition instead of the specified source composition.
+        ready = [name for name in self.operators if indegree[name] == 0]
+        initialization_order = []
+        while ready:
+            operator_id = ready.pop(0)
+            initialization_order.append(operator_id)
+            for target in successors[operator_id]:
+                indegree[target] -= 1
+                if indegree[target] == 0:
+                    ready.append(target)
+        if len(initialization_order) != len(self.operators):
+            raise OperatorError("flowsheet initialization requires an acyclic connection graph")
+
         initialized = []
-        for operator in self.operators.values():
+        for operator_id in initialization_order:
+            operator = self.operators[operator_id]
+            for connection in incoming[operator_id]:
+                propagate_state(arc=getattr(self.native, connection.connection_id))
             if not operator.initialize_with_idaes:
                 continue
             unit = operator.native
