@@ -239,6 +239,39 @@ class IDAESFlowsheet:
         self._initialized = True
         return {"status": "initialized", "operators": initialized}
 
+    def initialization_residuals(self, *, limit: int = 20) -> list[dict[str, Any]]:
+        """Return the largest active-constraint violations at the current point.
+
+        This is deliberately evaluated after the sequential initializers and
+        Arc value propagation, before the whole-flowsheet NLP starts.  It
+        distinguishes a bad global initial point from a final-solver issue.
+        """
+        if not self._built:
+            self.build()
+        try:
+            from pyomo.environ import Constraint, value
+        except ImportError as exc:
+            raise RuntimeError("initialization diagnostics require pyomo") from exc
+
+        residuals = []
+        for constraint in self.model.component_data_objects(Constraint, active=True):
+            body = value(constraint.body, exception=False)
+            if body is None:
+                violation = float("inf")
+            elif constraint.equality:
+                target = value(constraint.lower, exception=False)
+                violation = float("inf") if target is None else abs(body - target)
+            else:
+                lower = value(constraint.lower, exception=False) if constraint.has_lb() else None
+                upper = value(constraint.upper, exception=False) if constraint.has_ub() else None
+                violation = max(
+                    0.0,
+                    (lower - body) if lower is not None else 0.0,
+                    (body - upper) if upper is not None else 0.0,
+                )
+            residuals.append({"constraint": constraint.name, "violation": violation})
+        return sorted(residuals, key=lambda item: item["violation"], reverse=True)[:limit]
+
     def solve(self, *, solver: str | None = None, solver_options: dict[str, Any] | None = None, tee: bool = False):
         """Solve the assembled global equation system once.
 
@@ -288,6 +321,7 @@ class IDAESFlowsheet:
             initialization = self.initialize(
                 solver=solver, solver_options=solver_options, outlvl=init_outlvl
             )
+            initialization["largest_constraint_residuals"] = self.initialization_residuals()
         solve_result = self.solve(
             solver=solver, solver_options=solver_options, tee=tee
         )
