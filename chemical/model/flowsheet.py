@@ -30,10 +30,14 @@ class IDAESFlowsheet:
     individually executed; :meth:`solve` solves the complete equation system.
     """
 
-    def __init__(self, *, property_package: IDAESPropertyPackage, dynamic: bool = False):
-        if not isinstance(property_package, IDAESPropertyPackage):
-            raise OperatorError("property_package must be an IDAESPropertyPackage")
-        self.property_package = property_package
+    def __init__(self, *, property_packages: dict[str, IDAESPropertyPackage], dynamic: bool = False):
+        if not property_packages or any(
+            not isinstance(package, IDAESPropertyPackage)
+            or package_id != package.package_id
+            for package_id, package in property_packages.items()
+        ):
+            raise OperatorError("property_packages must be a non-empty id-to-package mapping")
+        self.property_packages = dict(property_packages)
         self.dynamic = dynamic
         self.operators: dict[str, IDAESOperator] = {}
         self.connections: list[StreamConnection] = []
@@ -121,9 +125,15 @@ class IDAESFlowsheet:
         self.model = ConcreteModel()
         self.model.fs = FlowsheetBlock(dynamic=self.dynamic)
         self.native = self.model.fs
-        native_property_package = self.property_package.build_idaes(self.native)
+        native_property_packages = {
+            package_id: package.build_idaes(self.native)
+            for package_id, package in self.property_packages.items()
+        }
         for operator in self.operators.values():
-            operator.build_idaes(self.native, native_property_package)
+            operator.build_idaes(
+                self.native,
+                native_property_packages[operator.property_package_id],
+            )
         for connection in self.connections:
             source = getattr(self.operators[connection.source_operator].native, connection.source_port)
             target = getattr(self.operators[connection.target_operator].native, connection.target_port)
@@ -419,7 +429,9 @@ class IDAESFlowsheet:
 
     def describe(self) -> dict[str, Any]:
         return {
-            "property_package": self.property_package.describe(),
+            "property_packages": [
+                package.describe() for package in self.property_packages.values()
+            ],
             "operators": [operator.describe() for operator in self.operators.values()],
             "connections": [connection.__dict__.copy() for connection in self.connections],
             "built": self._built,

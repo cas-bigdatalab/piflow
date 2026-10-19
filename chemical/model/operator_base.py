@@ -36,9 +36,12 @@ class IDAESOperator:
     # by the JSON.  Calling their full IDAES initializer can unnecessarily
     # solve a phase-equilibrium subproblem before the global flowsheet solve.
     initialize_with_idaes = True
-    def __init__(self, *, operator_id: str, model_options=None, specifications=None):
+    def __init__(self, *, operator_id: str, property_package_id: str,
+                 model_options=None, specifications=None):
         if not operator_id or not operator_id.isidentifier(): raise OperatorError(f"invalid operator id: {operator_id!r}")
-        self.operator_id, self.model_options = operator_id, dict(self._option_defaults)
+        self.operator_id = operator_id
+        self.property_package_id = property_package_id
+        self.model_options = dict(self._option_defaults)
         for name, value in (model_options or {}).items():
             if name not in self.model_options: raise OperatorError(f"unknown model option {name!r} for {self.operator_type}")
             self.model_options[name] = value
@@ -99,4 +102,11 @@ class IDAESOperator:
                 if fixed: variable.fix()
                 else: variable.unfix()
     def describe(self):
-        return {"type": self.operator_type, "id": self.operator_id, "native_idaes_class": self.native_class_name, "ports": {n: {"direction": p.direction.value, "variables": dict(p.variables)} for n, p in self._port_schema.items()}, "model_options": dict(self._option_defaults), "specifications": self.specification_schema(), "initialize_with_idaes": self.initialize_with_idaes}
+        return {"type": self.operator_type, "id": self.operator_id,
+                "property_package": self.property_package_id,
+                "native_idaes_class": self.native_class_name,
+                "ports": {n: {"direction": p.direction.value, "variables": dict(p.variables)}
+                          for n, p in self._port_schema.items()},
+                "model_options": dict(self._option_defaults),
+                "specifications": self.specification_schema(),
+                "initialize_with_idaes": self.initialize_with_idaes}
