@@ -6,23 +6,42 @@ from typing import Any
 
 
 def structure(model) -> dict[str, Any]:
-    from pyomo.core.expr.visitor import identify_variables
     from pyomo.environ import Var
     from idaes.core.util.model_statistics import degrees_of_freedom
+    from pyomo.environ import Constraint
+
+    active_variables = [v for v in model.component_data_objects(Var, active=True)
+                        if not v.fixed]
+    active_equalities = [c for c in model.component_data_objects(Constraint, active=True)
+                         if c.equality]
+    rank = variables = equalities = None
+    outside = []
+    perfect = None
+    incidence_error = None
     try:
         from pyomo.contrib.incidence_analysis import IncidenceGraphInterface
-        graph = IncidenceGraphInterface(model, include_inequality=False, include_fixed=False)
-        rank = len(graph.maximum_matching())
-        variables = len(graph.variables)
-        equalities = len(graph.constraints)
-        participating = set(graph.variables)
-        outside = sorted(v.name for v in model.component_data_objects(Var, active=True)
-                         if not v.fixed and v not in participating)
+        # Pyomo releases differ in accepted constructor keywords.  Keep the
+        # demo's intended scope while supporting both signatures.
+        try:
+            graph = IncidenceGraphInterface(model, include_inequality=False,
+                                            include_fixed=False)
+        except TypeError:
+            graph = IncidenceGraphInterface(model, include_inequality=False)
+        graph_variables = list(getattr(graph, "variables", active_variables))
+        graph_constraints = list(getattr(graph, "constraints", active_equalities))
+        matching = graph.maximum_matching()
+        rank = len(matching)
+        variables = len(graph_variables)
+        equalities = len(graph_constraints)
+        participating = set(graph_variables)
+        outside = sorted(v.name for v in active_variables if v not in participating)
         perfect = rank == variables == equalities
-    except Exception:
-        rank = variables = equalities = None
-        outside = []
-        perfect = None
+    except Exception as exc:
+        # A missing optional incidence backend must not become a misleading
+        # null diagnostic. Return deterministic counts and an explicit reason.
+        variables = len(active_variables)
+        equalities = len(active_equalities)
+        incidence_error = f"{type(exc).__name__}: {exc}"
     return {
         "degrees_of_freedom": degrees_of_freedom(model),
         "counts": {"variables": variables, "equalities": equalities,
@@ -30,6 +49,8 @@ def structure(model) -> dict[str, Any]:
         "perfect_matching": perfect,
         "warnings": ([{"code": "free_variables_outside_equalities",
                         "variables": outside}] if outside else []),
+        "incidence_diagnostics": ({"status": "passed" if incidence_error is None else "degraded",
+                                   **({"error": incidence_error} if incidence_error else {})}),
         "scope": "active_equalities_structural_incidence",
         "numerical_rank_evaluated": False,
     }
