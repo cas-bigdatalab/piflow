@@ -223,6 +223,19 @@ class IDAESFlowsheet:
                 kwargs["outlvl"] = outlvl
             initialize(**kwargs)
             initialized.append(operator.operator_id)
+
+        # Unit initializers temporarily fix, release, and restore state
+        # variables.  Reapply the forward stream values once all units have
+        # completed so the subsequent global NLP starts on Arc-consistent
+        # ports, rather than on a mixture of pre- and post-initialization
+        # values.
+        for operator_id in initialization_order:
+            for target_operator in successors[operator_id]:
+                for connection in incoming[target_operator]:
+                    if connection.source_operator == operator_id:
+                        propagate_state(
+                            arc=getattr(self.native, connection.connection_id)
+                        )
         self._initialized = True
         return {"status": "initialized", "operators": initialized}
 
