@@ -232,8 +232,19 @@ class IDAESFlowsheet:
             )
         initialization = None
         if initialize:
+            # ``tee`` previously affected only the final whole-flowsheet
+            # solve.  Most property-package failures occur earlier, inside a
+            # unit initializer.  Use IDAES' debug initialization logger so
+            # its nested solver invocation emits the IPOPT diagnostic output.
+            init_outlvl = None
+            if tee:
+                try:
+                    import idaes.logger as idaeslog
+                    init_outlvl = idaeslog.DEBUG
+                except ImportError:
+                    pass
             initialization = self.initialize(
-                solver=solver, solver_options=solver_options
+                solver=solver, solver_options=solver_options, outlvl=init_outlvl
             )
         solve_result = self.solve(
             solver=solver, solver_options=solver_options, tee=tee
