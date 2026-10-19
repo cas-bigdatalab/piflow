@@ -155,20 +155,12 @@ class IDAESFlowsheet:
         """Run non-numerical structural checks before initialization/solve."""
         if not self._built:
             self.build()
-        from idaes.core.util.model_statistics import (
-            degrees_of_freedom,
-            number_variables,
-            number_total_constraints,
-        )
-        dof = degrees_of_freedom(self.model)
-        return {
-            "status": "passed" if dof == 0 else "incomplete",
-            "degrees_of_freedom": dof,
-            "variables": number_variables(self.model),
-            "constraints": number_total_constraints(self.model),
-            "operator_count": len(self.operators),
-            "connection_count": len(self.connections),
-        }
+        from .diagnostics import structure
+        report = structure(self.model)
+        report.update({"status": "passed" if report["degrees_of_freedom"] == 0 else "incomplete",
+                       "operator_count": len(self.operators),
+                       "connection_count": len(self.connections)})
+        return report
 
     def initialize(self, *, solver: str | None = None,
                    solver_options: dict[str, Any] | None = None,
@@ -386,8 +378,15 @@ class IDAESFlowsheet:
             "checks": checks,
             "initialization": initialization,
             "solver": solver_status,
+            "audit": self.audit(),
             "results": self.results(),
         }
+
+    def audit(self) -> dict[str, Any]:
+        if not self._built:
+            self.build()
+        from .diagnostics import audit
+        return audit(self.model, self.operators)
 
     @staticmethod
     def _solver_status(result: Any) -> dict[str, Any]:
