@@ -697,7 +697,7 @@ def dag_json_to_dsl(dag_json: dict, message_id: str = None, dag_task_id: str = N
         for key, val in (n.get("params") or {}).items():
             if key in output_meta:
                 output_list.append({
-                    "name": key,
+                    "param_name": key,
                     "param_type": output_meta[key].get("type", "String"),
                     "param_value": _stringify_param_value(val),
                 })
@@ -738,7 +738,7 @@ def dag_json_to_dsl(dag_json: dict, message_id: str = None, dag_task_id: str = N
             if pname in provided_outputs:
                 continue
             output_list.append({
-                "name": pname,
+                "param_name": pname,
                 "param_type": meta.get("type", "String"),
                 "param_value": "",
             })
@@ -770,6 +770,8 @@ def dag_json_to_dsl(dag_json: dict, message_id: str = None, dag_task_id: str = N
             "edge_id": f"edge-{b['from_node_id']}-{b['to_node_id']}",
             "to_node_id": b["to_node_id"],
             "from_node_id": b["from_node_id"],
+            "to_port": b["to_param_name"],
+            "from_port": b["from_param_name"],
         })
 
     return {

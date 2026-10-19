@@ -276,15 +276,13 @@ def init_dataset_from_csv(csv_path: Optional[str] = None) -> int:
         log.info("dataset csv is empty: %s", path)
         return 0
 
-    # 计算 download_path：workspace/dataset/<cstr><后缀>
+    # 计算 download_path：仅存文件名 <cstr><后缀>（默认即位于 workspace/dataset 目录下）
     # 后缀依据 workspace/dataset 下实际存在的同名文件补齐（主名不区分大小写），未找到则置空
     suffix_map = _build_dataset_file_suffix_map()
     for row in rows:
         cstr_value = str(row.get("cstr") or "").strip()
         ext = suffix_map.get(cstr_value.lower()) if cstr_value else None
-        row["download_path"] = (
-            f"{DATASET_FILE_REL_DIR}/{cstr_value}{ext}" if (cstr_value and ext) else None
-        )
+        row["download_path"] = f"{cstr_value}{ext}" if (cstr_value and ext) else None
 
     # 构造 UPSERT 语句：ON CONFLICT (_id) DO UPDATE SET ...
     # 注意：DB_COLUMNS 已全为 snake_case 小写，不需要加双引号，避免 PostgreSQL 大小写折叠问题
