@@ -84,7 +84,11 @@
       "nlp_scaling_method": "none",
       "tol": 1e-8,
       "constr_viol_tol": 1e-8,
-      "max_iter": 500
+      "max_iter": 500,
+      "bound_relax_factor": 0,
+      "bound_push": 1e-10,
+      "bound_frac": 1e-10,
+      "bound_mult_init_val": 1e-10
     },
     "initialize": true,
     "tee": false
