@@ -33,7 +33,12 @@ class ThermoLibConverter:
             item = records[cas]
             props = item.get("properties", {})
             native["tc"].append(self._number(props.get("TC"), "TC", cas))
-            native["pc"].append(self._number(props.get("PC"), "PC", cas))
+            # The platform catalog stores critical pressure in Pa, while the
+            # ThermoLib native property.json contract uses kPa (the demo
+            # bundle writes values such as 4599.2 for methane).  Keep the
+            # native representation aligned with that ABI; the IDAES adapter
+            # converts it back to Pa when constructing parameter_data.
+            native["pc"].append(self._number(props.get("PC"), "PC", cas) / 1000.0)
             native["omega"].append(self._number(props.get("OMEGA"), "OMEGA", cas))
             corr = item.get("correlations", {})
             native["ideal_gas_enthalpy"][self._backend_name(item, cas)] = self._correlation(corr.get("DIPPR_107"), "DIPPR_107", cas)
