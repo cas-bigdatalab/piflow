@@ -29,7 +29,13 @@ from routers.workspace_router import router as workspace_router
 from routers.workflow_template_router import router as workflow_template_router
 from routers.subagent.workflow_advisor.workflow_advisor_router import router as workflow_advisor_router
 from routers.schedule_router import router as schedule_router
-from chemical import chemical_router, get_chemical_service, property_catalog_router
+from chemical import (
+    chemical_router,
+    get_chemical_service,
+    property_catalog_router,
+    simulation_router,
+)
+from chemical.process_simulation.simulation_service import initialize_schema as initialize_process_simulation_schema
 from runtime.schedule.daemon import ScheduleDaemon
 
 log = logging.getLogger("flow.api")
@@ -42,6 +48,7 @@ async def lifespan(app: FastAPI):
     log.info("starting API mode")
 
     initialize_datasource_catalog_schema()
+    initialize_process_simulation_schema()
     engine = AgentEngine()
     planner_engine = PlannerEngine()
     await engine.initialize()
@@ -96,6 +103,7 @@ api_router.include_router(workflow_advisor_router)
 api_router.include_router(schedule_router)
 api_router.include_router(chemical_router)
 api_router.include_router(property_catalog_router)
+api_router.include_router(simulation_router)
 
 # 把父router挂载到app
 app.include_router(api_router)
