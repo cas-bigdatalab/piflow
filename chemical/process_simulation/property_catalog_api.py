@@ -18,7 +18,7 @@ from ..model.thermolib_manifest import SUPPORTED_FRONTEND_METHODS
 
 
 router = APIRouter(
-    prefix="/chemical/property-catalogs",
+    prefix="/chemical/property-catalog",
     tags=["chemical-property-catalog"],
 )
 
@@ -196,22 +196,19 @@ def get_property_catalog_service() -> _CatalogService:
     return _SERVICE
 
 
-def _service_for_version(version: str) -> _CatalogService:
-    service = get_property_catalog_service()
-    if version != service.catalog.version:
-        raise HTTPException(status_code=404, detail=f"unknown property catalog version: {version}")
-    return service
+def _default_service() -> _CatalogService:
+    """Return the single bundled catalog exposed by the current API."""
+    return get_property_catalog_service()
 
 
-@router.get("/{version}/components")
+@router.get("/components")
 async def list_components(
-    version: str,
     q: str | None = Query(default=None),
     family: str | None = Query(default=None),
     page: int = Query(default=1, ge=1),
     page_size: int = Query(default=20, ge=1, le=100),
 ):
-    service = _service_for_version(version)
+    service = _default_service()
     rows = service.matching_components(q)
     if family:
         rows = [row for row in rows if row.get("family") == family]
@@ -225,23 +222,23 @@ async def list_components(
     }
 
 
-@router.get("/{version}/options")
-async def property_options(version: str):
-    return _service_for_version(version).options()
+@router.get("/options")
+async def property_options():
+    return _default_service().options()
 
 
-@router.post("/{version}/selection/validate")
-async def validate_selection(version: str, request: PropertySelectionRequest):
+@router.post("/selection/validate")
+async def validate_selection(request: PropertySelectionRequest):
     try:
-        return _service_for_version(version).validate_selection(request)
+        return _default_service().validate_selection(request)
     except (OperatorError, KeyError) as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
 
 
-@router.post("/{version}/advanced")
-async def advanced_properties(version: str, request: PropertySelectionRequest):
+@router.post("/advanced")
+async def advanced_properties(request: PropertySelectionRequest):
     try:
-        return _service_for_version(version).advanced(request)
+        return _default_service().advanced(request)
     except (OperatorError, KeyError) as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
 
