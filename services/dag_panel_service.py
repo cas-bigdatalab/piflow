@@ -703,10 +703,12 @@ def dag_json_to_dsl(dag_json: dict, message_id: str = None, dag_task_id: str = N
         provided_outputs = set()
         for key, val in (n.get("params") or {}).items():
             if key in output_meta:
+                om = output_meta[key]
                 output_list.append({
                     "param_name": key,
-                    "param_type": output_meta[key].get("type", "String"),
+                    "param_type": om.get("type", "String"),
                     "param_value": _stringify_param_value(val),
+                    "role": om.get("role", ""),
                 })
                 provided_outputs.add(key)
                 continue
@@ -717,6 +719,7 @@ def dag_json_to_dsl(dag_json: dict, message_id: str = None, dag_task_id: str = N
                 "required": bool(meta.get("required", False)),
                 "param_name": key,
                 "param_type": meta.get("type", "String"),
+                "role": meta.get("role", ""),
             }
             if isinstance(val, dict) and "source_node" in val:
                 src_id = _resolve_node_id(val.get("source_node"), name_to_id, id_to_name)
@@ -748,6 +751,7 @@ def dag_json_to_dsl(dag_json: dict, message_id: str = None, dag_task_id: str = N
                 "param_name": pname,
                 "param_type": meta.get("type", "String"),
                 "param_value": "",
+                "role": meta.get("role", ""),
             })
 
         dsl_nodes.append({
