@@ -180,6 +180,7 @@ def init_dag_db():
 
     # 执行数据库迁移
     migrate_dag_skills(cursor)
+    migrate_dag_task(cursor)
 
     conn.commit()
     cursor.close()
@@ -215,6 +216,83 @@ def migrate_dag_skills(cursor):
         ALTER TABLE dag_skills
         ADD COLUMN IF NOT EXISTS dynamic_ports JSONB DEFAULT '{}'::jsonb;
     """)
+
+def migrate_dag_task(cursor):
+    """
+    对 dag_task 表进行增量迁移。
+    可重复执行，不会影响已迁移的数据库。
+    """
+
+    # 新增 thread_id：画板任务关联的智能会话（一对一）
+    cursor.execute("""
+        ALTER TABLE dag_task
+        ADD COLUMN IF NOT EXISTS thread_id VARCHAR(128);
+    """)
+
+    cursor.execute("""
+        CREATE INDEX IF NOT EXISTS idx_dag_task_thread_id ON dag_task(thread_id);
+    """)
+
+def bind_thread_to_task(
+    thread_id: str,
+    dag_task_id: str,
+    only_if_empty: bool = False,
+) -> bool:
+    """
+    把会话 thread_id 绑定到画板任务 dag_task。
+
+    仅按 dag_task_id 定位任务，不校验 create_user_id：
+    创建任务走登录态（哈希 user_id），而对话接口的 user_id 来自请求体，两者可能不一致。
+
+    only_if_empty=True 时仅在该任务尚未绑定会话时写入（用于对话时的自动补齐，避免抢占）；
+    False 时直接覆盖（用于前端显式指定关联）。
+    返回是否发生了写入。
+    """
+    if not thread_id or not dag_task_id:
+        return False
+
+    where = "dag_task_id=%s AND is_deleted=0"
+    if only_if_empty:
+        where += " AND (thread_id IS NULL OR thread_id='')"
+
+    try:
+        with closing(get_connection()) as conn:
+            with conn:
+                with conn.cursor() as cursor:
+                    cursor.execute(
+                        f"""
+                        UPDATE dag_task
+                        SET thread_id=%s, update_time=CURRENT_TIMESTAMP
+                        WHERE {where}
+                        """,
+                        (thread_id, dag_task_id),
+                    )
+                    return cursor.rowcount > 0
+    except Exception as e:
+        raise RuntimeError("bind_thread_to_task failed") from e
+
+def get_thread_id_by_dag_task(dag_task_id: str) -> Optional[str]:
+    """根据画板任务 id 查询其关联的会话 thread_id，未关联返回 None。"""
+    if not dag_task_id:
+        return None
+
+    try:
+        with closing(get_connection()) as conn:
+            with conn.cursor() as cursor:
+                cursor.execute(
+                    """
+                    SELECT thread_id
+                    FROM dag_task
+                    WHERE dag_task_id=%s AND is_deleted=0
+                    """,
+                    (dag_task_id,),
+                )
+                row = cursor.fetchone()
+                if row is None:
+                    return None
+                return row[0]
+    except Exception as e:
+        raise RuntimeError("get_thread_id_by_dag_task failed") from e
 
 def insert_dag_task(
     dag_task_name: str,
@@ -305,7 +383,7 @@ def get_dag_task(dag_task_id: str) -> Optional[DagTask]:
                     """
                     SELECT id, dag_task_id, dag_task_name, message_id,
                            description, create_user_id, is_deleted,
-                           dag_task_type, create_time, update_time
+                           dag_task_type, create_time, update_time, thread_id
                     FROM dag_task
                     WHERE dag_task_id = %s AND is_deleted = 0
                     """,
@@ -325,6 +403,7 @@ def get_dag_task(dag_task_id: str) -> Optional[DagTask]:
                     dag_task_type=row.get("dag_task_type", 0),
                     create_time=row.get("create_time"),
                     update_time=row.get("update_time"),
+                    thread_id=row.get("thread_id"),
                 )
     except Exception as e:
         raise RuntimeError("get_dag_task failed") from e
@@ -722,6 +801,7 @@ def create_or_update_task(
     dag_task_name = task.get("dag_task_name")
     description = task.get("description")
     message_id = task.get("message_id")
+    thread_id = task.get("thread_id")
 
     with conn.cursor(
             cursor_factory=RealDictCursor
@@ -739,10 +819,11 @@ def create_or_update_task(
                     dag_task_name,
                     message_id,
                     description,
-                    create_user_id
+                    create_user_id,
+                    thread_id
                 )
                 VALUES(
-                    %s,%s,%s,%s,%s
+                    %s,%s,%s,%s,%s,%s
                 )
                 """,
                 (
@@ -751,6 +832,7 @@ def create_or_update_task(
                     message_id,
                     description,
                     create_user_id,
+                    thread_id,
                 )
             )
 
@@ -779,24 +861,47 @@ def create_or_update_task(
             )
 
         # 更新任务信息
-        cursor.execute(
-            """
-            UPDATE dag_task
-            SET
-                dag_task_name=%s,
-                description=%s,
-                message_id=%s,
-                update_time=CURRENT_TIMESTAMP
-            WHERE
-                dag_task_id=%s
-            """,
-            (
-                dag_task_name,
-                description,
-                message_id,
-                dag_task_id,
+        # thread_id 仅在显式传入时更新，避免普通编辑任务时把已有会话关联清空
+        if thread_id:
+            cursor.execute(
+                """
+                UPDATE dag_task
+                SET
+                    dag_task_name=%s,
+                    description=%s,
+                    message_id=%s,
+                    thread_id=%s,
+                    update_time=CURRENT_TIMESTAMP
+                WHERE
+                    dag_task_id=%s
+                """,
+                (
+                    dag_task_name,
+                    description,
+                    message_id,
+                    thread_id,
+                    dag_task_id,
+                )
             )
-        )
+        else:
+            cursor.execute(
+                """
+                UPDATE dag_task
+                SET
+                    dag_task_name=%s,
+                    description=%s,
+                    message_id=%s,
+                    update_time=CURRENT_TIMESTAMP
+                WHERE
+                    dag_task_id=%s
+                """,
+                (
+                    dag_task_name,
+                    description,
+                    message_id,
+                    dag_task_id,
+                )
+            )
 
         return dag_task_id
 

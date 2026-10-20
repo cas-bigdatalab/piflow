@@ -14,7 +14,7 @@ from database.postgres import get_connection
 from infra.config_loader import resolve_workspace_root
 from runtime.dag_manager import list_dag_tasks, create_or_update_task, get_next_revision, disable_current_definition, \
     insert_dag_definition, get_dag_definition_json, get_dag_skill, list_dag_skills, delete_dag_task, list_dag_skills_by_type, \
-    get_dag_task_id_by_message_id, get_dag_skills_by_names
+    get_dag_task_id_by_message_id, get_dag_skills_by_names, get_thread_id_by_dag_task
 from runtime.skill_manage import (
     init_skill_to_database,
 )
@@ -276,6 +276,7 @@ def create_dag_task(
     description: str = None,
     message_id: str = None,
     task_name: str = None,
+    thread_id: str = None,
 ) -> dict:
     with closing(get_connection()) as conn:
         with conn:
@@ -283,6 +284,7 @@ def create_dag_task(
                 "dag_task_name": task_name,
                 "description": description,
                 "message_id": message_id,
+                "thread_id": thread_id,
             }
             dag_task_id = create_or_update_task(
                 conn,
@@ -290,6 +292,11 @@ def create_dag_task(
                 create_user_id
             )
             return {"dag_task_id" : dag_task_id}
+
+
+def get_task_thread_id(dag_task_id: str) -> dict:
+    """根据画板任务 id 查询其关联的智能会话 thread_id。"""
+    return {"dag_task_id": dag_task_id, "thread_id": get_thread_id_by_dag_task(dag_task_id)}
 
 
 def update_dag_task(

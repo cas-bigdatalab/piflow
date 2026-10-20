@@ -15,6 +15,7 @@ class DagTask:
         create_time: datetime = None,
         update_time: datetime = None,
         dag_task_type: int = 0,
+        thread_id: str = None,
     ):
         self.id = db_id
         self.dag_task_id = dag_task_id
@@ -26,6 +27,7 @@ class DagTask:
         self.create_time = create_time
         self.update_time = update_time
         self.dag_task_type = dag_task_type
+        self.thread_id = thread_id
 
     def to_json(self) -> dict:
         d: Dict[str, Any] = {
@@ -38,4 +40,6 @@ class DagTask:
             d["message_id"] = self.message_id
         if self.create_user_id is not None:
             d["create_user_id"] = self.create_user_id
+        if self.thread_id is not None:
+            d["thread_id"] = self.thread_id
         return d
