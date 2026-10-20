@@ -9,7 +9,8 @@ from starlette.responses import StreamingResponse
 
 from piflow_engine.cn.piflow.engine.datasource import DataspaceError
 from runtime.chat_store import get_user_threads, delete_thread, get_messages, get_chat_files, ensure_thread_access, \
-    update_thread_time, save_message, save_chat_file
+    update_thread_time, save_message, save_chat_file, create_thread
+from runtime.dag_manager import bind_thread_to_task
 from runtime.engine import AgentEngine
 from runtime.planner_engine import PlannerEngine
 from runtime.workspace_manager import WorkspaceManager
@@ -24,6 +25,14 @@ class ChatRequest(BaseModel):
     user_id: str = "default_user"
     attachments: list[str] = []
     message_id: int | None = None
+    dag_task_id: str | None = None
+
+
+class CreateThreadRequest(BaseModel):
+    user_id: str
+    thread_id: str | None = None
+    title: str = "新对话"
+    dag_task_id: str | None = None
 
 
 class ThreadListRequest(BaseModel):
@@ -129,10 +138,62 @@ def _normalize_dataspace_attachment_path(path: str) -> str:
     return normalized_path
 
 
+def _bind_task_thread(req: ChatRequest) -> None:
+    """
+    会话与画板任务一对一绑定：请求带 dag_task_id 时补齐任务与会话的关联。
+    仅在该任务尚未绑定会话时写入，避免抢占已有会话；失败不影响对话主流程。
+    """
+    dag_task_id = (req.dag_task_id or "").strip()
+    user_id = (req.user_id or "").strip()
+    thread_id = (req.thread_id or "").strip()
+    if not dag_task_id or not thread_id:
+        return
+
+    try:
+        written = bind_thread_to_task(
+            thread_id,
+            dag_task_id,
+            only_if_empty=True,
+        )
+        if not written:
+            log.warning(
+                "task thread bind skipped dag_task_id=%s thread_id=%s",
+                dag_task_id,
+                thread_id,
+            )
+    except Exception:
+        log.exception(
+            "bind task thread failed dag_task_id=%s thread_id=%s user_id=%s",
+            dag_task_id,
+            thread_id,
+            user_id,
+        )
+
+
+@router.post("/thread/create")
+async def create_thread_api(req: CreateThreadRequest):
+    user_id = (req.user_id or "").strip()
+    if not user_id:
+        raise HTTPException(status_code=400, detail="user_id is required")
+
+    thread_id = (req.thread_id or "").strip() or f"thread_{uuid.uuid4().hex[:12]}"
+    title = (req.title or "").strip() or "新对话"
+
+    create_thread(user_id, thread_id, title)
+
+    dag_task_id = (req.dag_task_id or "").strip()
+    if dag_task_id:
+        bind_thread_to_task(thread_id, dag_task_id)
+
+    return {"thread_id": thread_id}
+
+
 @router.post("/chat")
 async def chat(req: ChatRequest, request: Request):
     engine = get_engine(request)
     request_id = uuid.uuid4().hex[:8]
+
+    _bind_task_thread(req)
 
     log.info(
         "chat request received request_id=%s thread_id=%s user_id=%s input_chars=%s preview=%s",
@@ -175,6 +236,7 @@ async def chat(req: ChatRequest, request: Request):
 async def planner_chat(req: ChatRequest, request: Request):
     engine = get_planner_engine(request)
     request_id = uuid.uuid4().hex[:8]
+    _bind_task_thread(req)
     result = await engine.run(
         req.message,
         req.thread_id,
@@ -190,6 +252,8 @@ async def planner_chat(req: ChatRequest, request: Request):
 async def planner_chat_stream(req: ChatRequest, request: Request):
     engine = get_planner_engine(request)
     request_id = uuid.uuid4().hex[:8]
+
+    _bind_task_thread(req)
 
     async def event_generator():
         try:
@@ -224,6 +288,8 @@ async def planner_chat_stream(req: ChatRequest, request: Request):
 async def chat_stream(req: ChatRequest, request: Request):
     engine = get_engine(request)
     request_id = uuid.uuid4().hex[:8]
+
+    _bind_task_thread(req)
 
     log.info(
         "chat stream request received request_id=%s thread_id=%s user_id=%s input_chars=%s preview=%s",
