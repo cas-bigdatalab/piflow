@@ -8,10 +8,10 @@
 #  model: gpt-5.4
 #  temperature: 0
 
-#llm:
-#  provider: dashscope
-#  model: qwen3.5-plus
-#  temperature: 0
+llm:
+  provider: dashscope
+  model: qwen3.5-plus
+  temperature: 0
 
 #llm:
 #  provider: dashscope
@@ -29,14 +29,14 @@
 #  model: qwen3.5
 #  temperature: 0
 
-llm:
-  provider: deepseek
-  model: deepseek-v4.1-flash
-  temperature: 0
+#llm:
+#  provider: deepseek
+#  model: deepseek-v4.1-flash
+#  temperature: 0
 
 providers:
   dashscope:
-    base_url: https://dashscope.aliyuncs.com/compatible-mode/v1
+    base_url: https://llm-50h44iin953o3xwq.cn-beijing.maas.aliyuncs.com/compatible-mode/v1
     api_key_env: DASHSCOPE_API_KEY
 
   cstcloud:
