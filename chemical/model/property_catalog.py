@@ -88,7 +88,12 @@ class PropertyCatalog:
             table = self.binary_data["methods"][method]
         except KeyError as exc:
             raise OperatorError(f"unsupported property method: {method!r}") from exc
+        # Binary-interaction tables store each unordered pair once.  The
+        # flowsheet component order is user-defined, so it must not determine
+        # whether an otherwise available kij record can be found.
         row = self._pairs[method].get((cas_i, cas_j))
+        if row is None:
+            row = self._pairs[method].get((cas_j, cas_i))
         if row is None:
             return None
         return {

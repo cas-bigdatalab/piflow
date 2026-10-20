@@ -1,4 +1,4 @@
-"""JSON-to-IDAES execution boundary for chemical flowsheets."""
+"""Schema-5 flowsheet definition to one global IDAES/Pyomo model."""
 from __future__ import annotations
 
 import json
@@ -8,7 +8,7 @@ from typing import Any
 
 from .core import OperatorError
 from .flowsheet import IDAESFlowsheet
-from .idaes_property_adapter import GenericIDAESPropertyAdapter
+from .idaes_property_adapter import ThermoLibPropertyAdapter
 from .property_assembler import PropertyAssembler
 from .property_catalog import PropertyCatalog
 from .property_selection import PropertySelection
@@ -16,159 +16,191 @@ from .registry import get_operator_class
 
 
 class ChemicalFlowsheetExecutor:
-    """Load a v1 flow definition and execute its one global IDAES model."""
+    """Build and execute the single supported ``flowsheet_definition`` schema."""
 
     def __init__(self, *, catalog: PropertyCatalog | None = None,
-                 property_adapter: GenericIDAESPropertyAdapter | None = None):
+                 property_adapter: ThermoLibPropertyAdapter | None = None):
         self.catalog = catalog or PropertyCatalog.bundled()
-        self.property_adapter = property_adapter or GenericIDAESPropertyAdapter()
+        self.property_adapter = property_adapter or ThermoLibPropertyAdapter()
 
     def load(self, definition: dict[str, Any]) -> IDAESFlowsheet:
-        """Convert JSON data into an assembled (not yet built) flowsheet."""
         self._validate_top_level(definition)
-        property_data = definition["property_package"]
-        if property_data.get("advanced", {}).get("enabled", False):
-            raise OperatorError("advanced property overrides are not supported in schema v1")
-        component_ids = [item["id"] for item in property_data["components"]]
-        selection = PropertySelection(
-            component_ids=component_ids,
-            method=property_data["method"],
-            database_version=property_data["database_version"],
-        )
-        snapshot = PropertyAssembler(self.catalog).build_snapshot(selection)
-        package = self.property_adapter.to_property_package(
-            snapshot, package_id=property_data["id"]
-        )
-        flowsheet = IDAESFlowsheet(
-            property_package=package,
-            dynamic=bool(definition.get("execution", {}).get("dynamic", False)),
-        )
-        records = {item["id"]: self.catalog.get_component(item["id"])
-                   for item in property_data["components"]}
-        component_names = {
-            cas: self.property_adapter._component_name(records[cas], cas)
-            for cas in component_ids
-        }
-        for item in definition["operators"]:
-            operator_type = item["type"]
-            try:
-                operator_class = get_operator_class(operator_type)
-            except ValueError as exc:
-                raise OperatorError(str(exc)) from exc
-            specifications = self._translate_specifications(
-                item.get("specifications", {}), component_names
+        packages: dict[str, Any] = {}
+        package_components: dict[str, dict[str, str]] = {}
+        for item in definition["property_packages"]:
+            package_id = item["id"]
+            configuration = item["configuration"]
+            component_ids, method, database_version = self._property_selection(configuration)
+            snapshot = PropertyAssembler(self.catalog).build_snapshot(
+                PropertySelection(component_ids=component_ids, method=method,
+                                  database_version=database_version)
+            )
+            packages[package_id] = self.property_adapter.to_property_package(
+                snapshot, package_id=package_id
+            )
+            package_components[package_id] = {
+                cas: self.property_adapter._backend_name(
+                    self.catalog.get_component(cas), cas
+                ) for cas in component_ids
+            }
+
+        flowsheet = IDAESFlowsheet(property_packages=packages, dynamic=False)
+        for item in definition["units"]:
+            package_id = item["property_package"]
+            operator_class = get_operator_class(item["type"])
+            specifications = self._normalize_specifications(
+                item.get("specifications", {}), package_components[package_id]
             )
             flowsheet.add_operator(operator_class(
-                operator_id=item["id"],
+                operator_id=item["id"], property_package_id=package_id,
                 model_options=item.get("model_options", {}),
                 specifications=specifications,
             ))
         for connection_id, endpoints in definition["connections"].items():
-            if not isinstance(endpoints, list) or len(endpoints) != 2:
-                raise OperatorError(
-                    f"connection {connection_id!r} must be [source, target]"
-                )
             source_operator, source_port = self._endpoint(endpoints[0])
             target_operator, target_port = self._endpoint(endpoints[1])
-            flowsheet.connect(
-                source_operator, source_port, target_operator, target_port,
-                connection_id=connection_id,
-            )
-        if definition.get("stream_specifications"):
-            raise OperatorError("stream_specifications are reserved for a later schema version")
+            source_package = flowsheet.operators[source_operator].property_package_id
+            target_package = flowsheet.operators[target_operator].property_package_id
+            if source_package != target_package:
+                raise OperatorError(
+                    f"connection {connection_id!r} links different property packages"
+                )
+            flowsheet.connect(source_operator, source_port, target_operator,
+                              target_port, connection_id=connection_id)
+        flowsheet._schema5_component_maps = package_components
         return flowsheet
 
-    def execute(self, definition: dict[str, Any]) -> dict[str, Any]:
-        """Load and execute a JSON flow definition."""
+    def execute(self, definition: dict[str, Any], *, solver: str = "ipopt",
+                solver_options: dict[str, Any] | None = None,
+                initialize: bool = True, tee: bool = False) -> dict[str, Any]:
         flowsheet = self.load(definition)
-        execution = definition.get("execution", {})
-        result = flowsheet.execute(
-            solver=execution.get("solver", "ipopt"),
-            solver_options=execution.get("solver_options"),
-            initialize=execution.get("initialize", True),
-            tee=execution.get("tee", False),
+        flowsheet.build()
+        from .stream_specifications import apply_stream_specifications
+        apply_stream_specifications(
+            flowsheet, definition["stream_specifications"],
+            flowsheet._schema5_component_maps,
         )
-        result["flow_id"] = definition["id"]
+        # Keep the schema-5 backend defaults aligned with the reference demo.
+        # In particular, gradient-based IPOPT scaling can destabilize the
+        # ThermoLib external-function state subproblem during initialization.
+        if solver_options is None and solver == "ipopt":
+            solver_options = {
+                "hessian_approximation": "limited-memory",
+                "tol": 1e-8,
+                "constr_viol_tol": 1e-8,
+                "nlp_scaling_method": "none",
+                "max_iter": 500,
+                "bound_relax_factor": 0,
+                "bound_push": 1e-10,
+                "bound_frac": 1e-10,
+                "bound_mult_init_val": 1e-10,
+            }
+        result = flowsheet.execute(solver=solver, solver_options=solver_options,
+                                   initialize=initialize, tee=tee)
+        result["flow_id"] = definition.get("id", "flowsheet")
         result["schema_version"] = definition["schema_version"]
-        result["property_snapshot"] = flowsheet.property_package.describe()
+        result["property_packages"] = [
+            package.describe() for package in flowsheet.property_packages.values()
+        ]
         return result
 
     @staticmethod
     def from_file(path: str | Path, **kwargs) -> dict[str, Any]:
-        path = Path(path)
         try:
-            definition = json.loads(path.read_text(encoding="utf-8"))
+            definition = json.loads(Path(path).read_text(encoding="utf-8"))
         except (OSError, json.JSONDecodeError) as exc:
-            raise OperatorError(f"cannot load flow definition {str(path)!r}") from exc
-        return ChemicalFlowsheetExecutor(**kwargs).execute(definition)
+            raise OperatorError(f"cannot load flowsheet definition {path!r}") from exc
+        constructor_keys = {"catalog", "property_adapter"}
+        constructor_kwargs = {key: value for key, value in kwargs.items()
+                              if key in constructor_keys}
+        execute_kwargs = {key: value for key, value in kwargs.items()
+                          if key not in constructor_keys}
+        return ChemicalFlowsheetExecutor(**constructor_kwargs).execute(
+            definition, **execute_kwargs
+        )
+
+    @staticmethod
+    def _property_selection(configuration: dict[str, Any]):
+        if not isinstance(configuration, dict):
+            raise OperatorError("property package configuration must be an object")
+        components = configuration.get("components", [])
+        ids = [item.get("cas", item.get("id")) for item in components]
+        if not ids or any(not isinstance(item, str) for item in ids):
+            raise OperatorError("property package components must provide CAS identifiers")
+        return ids, configuration.get("method", "PR"), configuration.get("database_version", "20260924")
+
+    @staticmethod
+    def _normalize_specifications(specifications: dict[str, Any], component_names):
+        result = deepcopy(specifications)
+        for name, entry in result.items():
+            if not isinstance(entry, dict):
+                continue
+            quantity = entry.get("quantity")
+            if quantity is not None:
+                entry["value"] = quantity.get("value")
+                entry["unit"] = quantity.get("unit")
+                entry.pop("quantity", None)
+            if name == "composition" and isinstance(entry.get("value"), dict):
+                entry["value"] = {
+                    component_names.get(cas, cas): value
+                    for cas, value in entry["value"].items()
+                }
+        return result
 
     @staticmethod
     def _endpoint(value: Any) -> tuple[str, str]:
         if not isinstance(value, str) or value.count(".") != 1:
-            raise OperatorError("connection endpoint must use operator.port")
-        operator, port = value.split(".")
-        if not operator.isidentifier() or not port.isidentifier():
+            raise OperatorError("connection endpoint must use unit.port")
+        unit, port = value.split(".")
+        if not unit.isidentifier() or not port.isidentifier():
             raise OperatorError(f"invalid connection endpoint: {value!r}")
-        return operator, port
-
-    @staticmethod
-    def _translate_specifications(specifications: dict[str, Any], component_names: dict[str, str]) -> dict[str, Any]:
-        result = deepcopy(specifications)
-        composition = result.get("composition")
-        if composition is not None:
-            if not isinstance(composition, dict):
-                raise OperatorError("composition specification must be an object")
-            value = composition.get("value")
-            initial = composition.get("initial")
-            for key in ("value", "initial"):
-                mapping = composition.get(key)
-                if mapping is None:
-                    continue
-                if not isinstance(mapping, dict):
-                    raise OperatorError(f"composition.{key} must be an object")
-                unknown = set(mapping) - set(component_names)
-                if unknown:
-                    raise OperatorError(f"composition contains unknown CAS: {sorted(unknown)}")
-                composition[key] = {
-                    component_names[cas]: amount for cas, amount in mapping.items()
-                }
-            if value is not None and abs(sum(value.values()) - 1.0) > 1e-8:
-                raise OperatorError("fixed composition must sum to 1")
-            if initial is not None and abs(sum(initial.values()) - 1.0) > 1e-8:
-                raise OperatorError("initial composition must sum to 1")
-        return result
+        return unit, port
 
     @staticmethod
     def _validate_top_level(definition: dict[str, Any]) -> None:
         if not isinstance(definition, dict):
-            raise OperatorError("flow definition must be an object")
-        if definition.get("schema_version") != 1:
-            raise OperatorError("only chemical_flowsheet schema_version=1 is supported")
-        if definition.get("kind") != "chemical_flowsheet":
-            raise OperatorError("kind must be chemical_flowsheet")
-        if not isinstance(definition.get("id"), str) or not definition["id"].isidentifier():
-            raise OperatorError("flow id must be a valid identifier")
-        for field in ("property_package", "operators", "connections"):
-            if field not in definition:
-                raise OperatorError(f"missing required flow field: {field}")
-        package = definition["property_package"]
-        required = ("id", "database", "database_version", "method", "components")
-        if any(key not in package for key in required):
-            raise OperatorError("property_package is missing a required field")
-        if package["database"] != "bundled_property_catalog":
-            raise OperatorError("schema v1 supports only bundled_property_catalog")
-        if not isinstance(package["components"], list) or not package["components"]:
-            raise OperatorError("property_package.components must be non-empty")
-        if not isinstance(definition["operators"], list) or not definition["operators"]:
-            raise OperatorError("operators must be a non-empty list")
+            raise OperatorError("flowsheet definition must be an object")
+        if definition.get("schema_version") != 5 or definition.get("kind") != "flowsheet_definition":
+            raise OperatorError("only schema_version=5 / kind=flowsheet_definition is supported")
+        required = {"schema_version", "kind", "property_packages", "units", "connections", "stream_specifications"}
+        if set(definition) != required:
+            raise OperatorError(f"flowsheet definition fields must be {sorted(required)}")
+        if not isinstance(definition["property_packages"], list) or not definition["property_packages"]:
+            raise OperatorError("property_packages must be a non-empty list")
+        package_ids = set()
+        for package in definition["property_packages"]:
+            if set(package) != {"id", "phases", "configuration"}:
+                raise OperatorError("property package fields must be id/phases/configuration")
+            if not isinstance(package["id"], str) or not package["id"].isidentifier() or package["id"] in package_ids:
+                raise OperatorError("property package ids must be unique identifiers")
+            if package["phases"] != ["Liq", "Vap"]:
+                raise OperatorError("only phases ['Liq', 'Vap'] are supported in phase 1")
+            package_ids.add(package["id"])
+        if not isinstance(definition["units"], list) or not definition["units"]:
+            raise OperatorError("units must be a non-empty list")
+        unit_ids = set()
+        for unit in definition["units"]:
+            required_unit = {"id", "type", "property_package", "model_options", "specifications"}
+            if set(unit) != required_unit:
+                raise OperatorError("unit fields must be id/type/property_package/model_options/specifications")
+            if not isinstance(unit["id"], str) or not unit["id"].isidentifier() or unit["id"] in unit_ids:
+                raise OperatorError("unit ids must be unique identifiers")
+            if unit["property_package"] not in package_ids:
+                raise OperatorError(f"unknown property package: {unit['property_package']!r}")
+            unit_ids.add(unit["id"])
         if not isinstance(definition["connections"], dict):
             raise OperatorError("connections must be an object")
+        if not isinstance(definition["stream_specifications"], list):
+            raise OperatorError("stream_specifications must be a list")
 
 
 def execute_json(definition_or_path: dict[str, Any] | str | Path, **kwargs) -> dict[str, Any]:
-    """Convenience entry point for a dict or a JSON file path."""
-    executor = ChemicalFlowsheetExecutor(**kwargs)
+    constructor_keys = {"catalog", "property_adapter"}
+    constructor_kwargs = {key: value for key, value in kwargs.items()
+                          if key in constructor_keys}
+    execute_kwargs = {key: value for key, value in kwargs.items()
+                      if key not in constructor_keys}
+    executor = ChemicalFlowsheetExecutor(**constructor_kwargs)
     if isinstance(definition_or_path, (str, Path)):
-        return executor.from_file(definition_or_path, catalog=executor.catalog,
-                                  property_adapter=executor.property_adapter)
-    return executor.execute(definition_or_path)
+        return executor.from_file(definition_or_path, **execute_kwargs)
+    return executor.execute(definition_or_path, **execute_kwargs)

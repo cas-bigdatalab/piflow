@@ -1,0 +1,570 @@
+{
+  "schema_version": 1,
+  "abi": "thermolib-asl-v2",
+  "methods": {
+    "PR": {
+      "abi": "thermolib-asl-v2",
+      "method": "PR",
+      "method_name": "PengRobinson",
+      "library": "libThermoLibSafe.so",
+      "component_index": "zero_based_string",
+      "composition_order": "comp_name",
+      "argument_units": {
+        "temperature": "K",
+        "pressure": "Pa",
+        "composition": "1"
+      },
+      "functions": {
+        "fugacity_coefficient": {
+          "symbol": "PengRobinson_fugacity_coefficient",
+          "arguments": [
+            "component",
+            "phase",
+            "temperature",
+            "pressure",
+            "composition"
+          ],
+          "phases": [
+            "liquid",
+            "vapor"
+          ],
+          "return_unit": "1",
+          "derivative_order": 1
+        },
+        "enthalpy_molar": {
+          "symbol": "PengRobinson_enthalpy",
+          "arguments": [
+            "phase",
+            "temperature",
+            "pressure",
+            "composition"
+          ],
+          "phases": [
+            "liquid",
+            "vapor"
+          ],
+          "return_unit": "J/mol",
+          "derivative_order": 1
+        },
+        "entropy_molar": {
+          "symbol": "PengRobinson_entropy",
+          "arguments": [
+            "phase",
+            "temperature",
+            "pressure",
+            "composition"
+          ],
+          "phases": [
+            "liquid",
+            "vapor"
+          ],
+          "return_unit": "J/(mol*K)",
+          "derivative_order": 1
+        },
+        "density_molar": {
+          "symbol": "PengRobinson_density",
+          "arguments": [
+            "phase",
+            "temperature",
+            "pressure",
+            "composition"
+          ],
+          "phases": [
+            "liquid",
+            "vapor"
+          ],
+          "return_unit": "mol/m**3",
+          "derivative_order": 1
+        },
+        "pressure_sat": {
+          "symbol": "PengRobinson_pressure_sat",
+          "arguments": [
+            "component",
+            "temperature"
+          ],
+          "return_unit": "Pa",
+          "derivative_order": 1
+        },
+        "pressure_sat_dT": {
+          "symbol": "PengRobinson_pressure_sat_dT",
+          "arguments": [
+            "component",
+            "temperature"
+          ],
+          "return_unit": "Pa/K",
+          "derivative_order": 1
+        }
+      }
+    },
+    "PR78": {
+      "abi": "thermolib-asl-v2",
+      "method": "PR78",
+      "method_name": "PengRobinson78",
+      "library": "libThermoLibSafe.so",
+      "component_index": "zero_based_string",
+      "composition_order": "comp_name",
+      "argument_units": {
+        "temperature": "K",
+        "pressure": "Pa",
+        "composition": "1"
+      },
+      "functions": {
+        "fugacity_coefficient": {
+          "symbol": "PengRobinson78_fugacity_coefficient",
+          "arguments": [
+            "component",
+            "phase",
+            "temperature",
+            "pressure",
+            "composition"
+          ],
+          "phases": [
+            "liquid",
+            "vapor"
+          ],
+          "return_unit": "1",
+          "derivative_order": 1
+        },
+        "enthalpy_molar": {
+          "symbol": "PengRobinson78_enthalpy",
+          "arguments": [
+            "phase",
+            "temperature",
+            "pressure",
+            "composition"
+          ],
+          "phases": [
+            "liquid",
+            "vapor"
+          ],
+          "return_unit": "J/mol",
+          "derivative_order": 1
+        },
+        "entropy_molar": {
+          "symbol": "PengRobinson78_entropy",
+          "arguments": [
+            "phase",
+            "temperature",
+            "pressure",
+            "composition"
+          ],
+          "phases": [
+            "liquid",
+            "vapor"
+          ],
+          "return_unit": "J/(mol*K)",
+          "derivative_order": 1
+        },
+        "density_molar": {
+          "symbol": "PengRobinson78_density",
+          "arguments": [
+            "phase",
+            "temperature",
+            "pressure",
+            "composition"
+          ],
+          "phases": [
+            "liquid",
+            "vapor"
+          ],
+          "return_unit": "mol/m**3",
+          "derivative_order": 1
+        },
+        "pressure_sat": {
+          "symbol": "PengRobinson78_pressure_sat",
+          "arguments": [
+            "component",
+            "temperature"
+          ],
+          "return_unit": "Pa",
+          "derivative_order": 1
+        },
+        "pressure_sat_dT": {
+          "symbol": "PengRobinson78_pressure_sat_dT",
+          "arguments": [
+            "component",
+            "temperature"
+          ],
+          "return_unit": "Pa/K",
+          "derivative_order": 1
+        }
+      }
+    },
+    "PR_TWU": {
+      "abi": "thermolib-asl-v2",
+      "method": "PR_TWU",
+      "method_name": "PengRobinsonTwu",
+      "library": "libThermoLibSafe.so",
+      "component_index": "zero_based_string",
+      "composition_order": "comp_name",
+      "argument_units": {
+        "temperature": "K",
+        "pressure": "Pa",
+        "composition": "1"
+      },
+      "functions": {
+        "fugacity_coefficient": {
+          "symbol": "PengRobinsonTwu_fugacity_coefficient",
+          "arguments": [
+            "component",
+            "phase",
+            "temperature",
+            "pressure",
+            "composition"
+          ],
+          "phases": [
+            "liquid",
+            "vapor"
+          ],
+          "return_unit": "1",
+          "derivative_order": 1
+        },
+        "enthalpy_molar": {
+          "symbol": "PengRobinsonTwu_enthalpy",
+          "arguments": [
+            "phase",
+            "temperature",
+            "pressure",
+            "composition"
+          ],
+          "phases": [
+            "liquid",
+            "vapor"
+          ],
+          "return_unit": "J/mol",
+          "derivative_order": 1
+        },
+        "entropy_molar": {
+          "symbol": "PengRobinsonTwu_entropy",
+          "arguments": [
+            "phase",
+            "temperature",
+            "pressure",
+            "composition"
+          ],
+          "phases": [
+            "liquid",
+            "vapor"
+          ],
+          "return_unit": "J/(mol*K)",
+          "derivative_order": 1
+        },
+        "density_molar": {
+          "symbol": "PengRobinsonTwu_density",
+          "arguments": [
+            "phase",
+            "temperature",
+            "pressure",
+            "composition"
+          ],
+          "phases": [
+            "liquid",
+            "vapor"
+          ],
+          "return_unit": "mol/m**3",
+          "derivative_order": 1
+        },
+        "pressure_sat": {
+          "symbol": "PengRobinsonTwu_pressure_sat",
+          "arguments": [
+            "component",
+            "temperature"
+          ],
+          "return_unit": "Pa",
+          "derivative_order": 1
+        },
+        "pressure_sat_dT": {
+          "symbol": "PengRobinsonTwu_pressure_sat_dT",
+          "arguments": [
+            "component",
+            "temperature"
+          ],
+          "return_unit": "Pa/K",
+          "derivative_order": 1
+        }
+      }
+    },
+    "SRK": {
+      "abi": "thermolib-asl-v2",
+      "method": "SRK",
+      "method_name": "SoaveRedlichKwong",
+      "library": "libThermoLibSafe.so",
+      "component_index": "zero_based_string",
+      "composition_order": "comp_name",
+      "argument_units": {
+        "temperature": "K",
+        "pressure": "Pa",
+        "composition": "1"
+      },
+      "functions": {
+        "fugacity_coefficient": {
+          "symbol": "SoaveRedlichKwong_fugacity_coefficient",
+          "arguments": [
+            "component",
+            "phase",
+            "temperature",
+            "pressure",
+            "composition"
+          ],
+          "phases": [
+            "liquid",
+            "vapor"
+          ],
+          "return_unit": "1",
+          "derivative_order": 1
+        },
+        "enthalpy_molar": {
+          "symbol": "SoaveRedlichKwong_enthalpy",
+          "arguments": [
+            "phase",
+            "temperature",
+            "pressure",
+            "composition"
+          ],
+          "phases": [
+            "liquid",
+            "vapor"
+          ],
+          "return_unit": "J/mol",
+          "derivative_order": 1
+        },
+        "entropy_molar": {
+          "symbol": "SoaveRedlichKwong_entropy",
+          "arguments": [
+            "phase",
+            "temperature",
+            "pressure",
+            "composition"
+          ],
+          "phases": [
+            "liquid",
+            "vapor"
+          ],
+          "return_unit": "J/(mol*K)",
+          "derivative_order": 1
+        },
+        "density_molar": {
+          "symbol": "SoaveRedlichKwong_density",
+          "arguments": [
+            "phase",
+            "temperature",
+            "pressure",
+            "composition"
+          ],
+          "phases": [
+            "liquid",
+            "vapor"
+          ],
+          "return_unit": "mol/m**3",
+          "derivative_order": 1
+        },
+        "pressure_sat": {
+          "symbol": "SoaveRedlichKwong_pressure_sat",
+          "arguments": [
+            "component",
+            "temperature"
+          ],
+          "return_unit": "Pa",
+          "derivative_order": 1
+        },
+        "pressure_sat_dT": {
+          "symbol": "SoaveRedlichKwong_pressure_sat_dT",
+          "arguments": [
+            "component",
+            "temperature"
+          ],
+          "return_unit": "Pa/K",
+          "derivative_order": 1
+        }
+      }
+    },
+    "SRK_SOAVE": {
+      "abi": "thermolib-asl-v2",
+      "method": "SRK_SOAVE",
+      "method_name": "SoaveRedlichKwong72",
+      "library": "libThermoLibSafe.so",
+      "component_index": "zero_based_string",
+      "composition_order": "comp_name",
+      "argument_units": {
+        "temperature": "K",
+        "pressure": "Pa",
+        "composition": "1"
+      },
+      "functions": {
+        "fugacity_coefficient": {
+          "symbol": "SoaveRedlichKwong72_fugacity_coefficient",
+          "arguments": [
+            "component",
+            "phase",
+            "temperature",
+            "pressure",
+            "composition"
+          ],
+          "phases": [
+            "liquid",
+            "vapor"
+          ],
+          "return_unit": "1",
+          "derivative_order": 1
+        },
+        "enthalpy_molar": {
+          "symbol": "SoaveRedlichKwong72_enthalpy",
+          "arguments": [
+            "phase",
+            "temperature",
+            "pressure",
+            "composition"
+          ],
+          "phases": [
+            "liquid",
+            "vapor"
+          ],
+          "return_unit": "J/mol",
+          "derivative_order": 1
+        },
+        "entropy_molar": {
+          "symbol": "SoaveRedlichKwong72_entropy",
+          "arguments": [
+            "phase",
+            "temperature",
+            "pressure",
+            "composition"
+          ],
+          "phases": [
+            "liquid",
+            "vapor"
+          ],
+          "return_unit": "J/(mol*K)",
+          "derivative_order": 1
+        },
+        "density_molar": {
+          "symbol": "SoaveRedlichKwong72_density",
+          "arguments": [
+            "phase",
+            "temperature",
+            "pressure",
+            "composition"
+          ],
+          "phases": [
+            "liquid",
+            "vapor"
+          ],
+          "return_unit": "mol/m**3",
+          "derivative_order": 1
+        },
+        "pressure_sat": {
+          "symbol": "SoaveRedlichKwong72_pressure_sat",
+          "arguments": [
+            "component",
+            "temperature"
+          ],
+          "return_unit": "Pa",
+          "derivative_order": 1
+        },
+        "pressure_sat_dT": {
+          "symbol": "SoaveRedlichKwong72_pressure_sat_dT",
+          "arguments": [
+            "component",
+            "temperature"
+          ],
+          "return_unit": "Pa/K",
+          "derivative_order": 1
+        }
+      }
+    },
+    "SRK_TWU": {
+      "abi": "thermolib-asl-v2",
+      "method": "SRK_TWU",
+      "method_name": "SoaveRedlichKwongTwu",
+      "library": "libThermoLibSafe.so",
+      "component_index": "zero_based_string",
+      "composition_order": "comp_name",
+      "argument_units": {
+        "temperature": "K",
+        "pressure": "Pa",
+        "composition": "1"
+      },
+      "functions": {
+        "fugacity_coefficient": {
+          "symbol": "SoaveRedlichKwongTwu_fugacity_coefficient",
+          "arguments": [
+            "component",
+            "phase",
+            "temperature",
+            "pressure",
+            "composition"
+          ],
+          "phases": [
+            "liquid",
+            "vapor"
+          ],
+          "return_unit": "1",
+          "derivative_order": 1
+        },
+        "enthalpy_molar": {
+          "symbol": "SoaveRedlichKwongTwu_enthalpy",
+          "arguments": [
+            "phase",
+            "temperature",
+            "pressure",
+            "composition"
+          ],
+          "phases": [
+            "liquid",
+            "vapor"
+          ],
+          "return_unit": "J/mol",
+          "derivative_order": 1
+        },
+        "entropy_molar": {
+          "symbol": "SoaveRedlichKwongTwu_entropy",
+          "arguments": [
+            "phase",
+            "temperature",
+            "pressure",
+            "composition"
+          ],
+          "phases": [
+            "liquid",
+            "vapor"
+          ],
+          "return_unit": "J/(mol*K)",
+          "derivative_order": 1
+        },
+        "density_molar": {
+          "symbol": "SoaveRedlichKwongTwu_density",
+          "arguments": [
+            "phase",
+            "temperature",
+            "pressure",
+            "composition"
+          ],
+          "phases": [
+            "liquid",
+            "vapor"
+          ],
+          "return_unit": "mol/m**3",
+          "derivative_order": 1
+        },
+        "pressure_sat": {
+          "symbol": "SoaveRedlichKwongTwu_pressure_sat",
+          "arguments": [
+            "component",
+            "temperature"
+          ],
+          "return_unit": "Pa",
+          "derivative_order": 1
+        },
+        "pressure_sat_dT": {
+          "symbol": "SoaveRedlichKwongTwu_pressure_sat_dT",
+          "arguments": [
+            "component",
+            "temperature"
+          ],
+          "return_unit": "Pa/K",
+          "derivative_order": 1
+        }
+      }
+    }
+  }
+}

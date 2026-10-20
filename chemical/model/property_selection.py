@@ -5,6 +5,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from .core import OperatorError
+from .thermolib_manifest import SUPPORTED_FRONTEND_METHODS
 
 
 @dataclass
@@ -26,5 +27,9 @@ class PropertySelection:
             )
         if self.method not in catalog.binary_data.get("methods", {}):
             raise OperatorError(f"unsupported property method: {self.method!r}")
+        if self.method not in SUPPORTED_FRONTEND_METHODS:
+            raise OperatorError(
+                f"property method {self.method!r} is not enabled by the ThermoLib frontend contract"
+            )
         for cas in self.component_ids:
             catalog.get_component(cas)

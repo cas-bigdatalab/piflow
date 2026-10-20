@@ -13,17 +13,17 @@ from .core import OperatorError
 class IDAESPropertyPackage:
     """Definition of one thermodynamic model shared by a flowsheet.
 
-    ``factory`` is normally an IDAES parameter-block class, such as
-    :class:`idaes.models.properties.modular_properties.base.generic_property.GenericParameterBlock`.
-    ``configuration`` contains the component, phase and thermodynamic-method
-    data required by that class.  It deliberately does not contain stream
-    state (flow, temperature, pressure or composition).
+    ``factory`` is the IDAES parameter-block constructor for the selected
+    ThermoLib-backed package. ``configuration`` contains component, phase and
+    property-interface data; it deliberately does not contain stream state.
     """
 
     package_id: str
     factory: Callable[..., Any]
     configuration: Mapping[str, Any]
     description: str = ""
+    backend: str = "thermolib"
+    runtime_metadata: Mapping[str, Any] = field(default_factory=dict)
     native: Any = field(default=None, init=False, repr=False)
 
     def __post_init__(self) -> None:
@@ -60,6 +60,7 @@ class IDAESPropertyPackage:
             phases = sorted(self.configuration.get("phases", {}))
         return {
             "id": self.package_id,
+            "backend": self.backend,
             "factory": (
                 f"{getattr(self.factory, '__module__', type(self.factory).__module__)}."
                 f"{getattr(self.factory, '__name__', type(self.factory).__name__)}"
@@ -68,4 +69,5 @@ class IDAESPropertyPackage:
             "components": components,
             "phases": phases,
             "built": self.native is not None,
+            "runtime": deepcopy(dict(self.runtime_metadata)),
         }

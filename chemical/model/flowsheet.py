@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from contextlib import contextmanager
 from typing import Any
 
 from .core import OperatorError, PortDirection
@@ -29,10 +30,14 @@ class IDAESFlowsheet:
     individually executed; :meth:`solve` solves the complete equation system.
     """
 
-    def __init__(self, *, property_package: IDAESPropertyPackage, dynamic: bool = False):
-        if not isinstance(property_package, IDAESPropertyPackage):
-            raise OperatorError("property_package must be an IDAESPropertyPackage")
-        self.property_package = property_package
+    def __init__(self, *, property_packages: dict[str, IDAESPropertyPackage], dynamic: bool = False):
+        if not property_packages or any(
+            not isinstance(package, IDAESPropertyPackage)
+            or package_id != package.package_id
+            for package_id, package in property_packages.items()
+        ):
+            raise OperatorError("property_packages must be a non-empty id-to-package mapping")
+        self.property_packages = dict(property_packages)
         self.dynamic = dynamic
         self.operators: dict[str, IDAESOperator] = {}
         self.connections: list[StreamConnection] = []
@@ -120,9 +125,15 @@ class IDAESFlowsheet:
         self.model = ConcreteModel()
         self.model.fs = FlowsheetBlock(dynamic=self.dynamic)
         self.native = self.model.fs
-        native_property_package = self.property_package.build_idaes(self.native)
+        native_property_packages = {
+            package_id: package.build_idaes(self.native)
+            for package_id, package in self.property_packages.items()
+        }
         for operator in self.operators.values():
-            operator.build_idaes(self.native, native_property_package)
+            operator.build_idaes(
+                self.native,
+                native_property_packages[operator.property_package_id],
+            )
         for connection in self.connections:
             source = getattr(self.operators[connection.source_operator].native, connection.source_port)
             target = getattr(self.operators[connection.target_operator].native, connection.target_port)
@@ -144,20 +155,12 @@ class IDAESFlowsheet:
         """Run non-numerical structural checks before initialization/solve."""
         if not self._built:
             self.build()
-        from idaes.core.util.model_statistics import (
-            degrees_of_freedom,
-            number_variables,
-            number_total_constraints,
-        )
-        dof = degrees_of_freedom(self.model)
-        return {
-            "status": "passed" if dof == 0 else "incomplete",
-            "degrees_of_freedom": dof,
-            "variables": number_variables(self.model),
-            "constraints": number_total_constraints(self.model),
-            "operator_count": len(self.operators),
-            "connection_count": len(self.connections),
-        }
+        from .diagnostics import structure
+        report = structure(self.model)
+        report.update({"status": "passed" if report["degrees_of_freedom"] == 0 else "incomplete",
+                       "operator_count": len(self.operators),
+                       "connection_count": len(self.connections)})
+        return report
 
     def initialize(self, *, solver: str | None = None,
                    solver_options: dict[str, Any] | None = None,
@@ -171,31 +174,143 @@ class IDAESFlowsheet:
         if not self._built:
             self.build()
         try:
-            from idaes.core.solvers import get_solver
+            from idaes.core.util.initialization import propagate_state
+            from pyomo.environ import Constraint, Var, value
         except ImportError as exc:
             raise RuntimeError("IDAESFlowsheet requires idaes-pse and a configured solver") from exc
+        try:
+            from .idaes_initialization import initialization_policy
+        except ImportError:
+            # Duplicate-state-solve suppression is an optimization copied from
+            # the reference demo. The normal IDAES initializer remains correct
+            # when that optional helper is not present in a deployment.
+            @contextmanager
+            def initialization_policy():
+                yield {"skipped_state_solves": []}
         # IDAES unit ``initialize`` methods expect the solver name and solver
         # options (usually called ``optarg``), not the instantiated Pyomo
         # solver object returned by ``get_solver``.  The latter is reserved
         # for the final flowsheet-wide solve below.
         solver_name = solver or "ipopt"
+        incoming = {operator_id: [] for operator_id in self.operators}
+        successors = {operator_id: [] for operator_id in self.operators}
+        indegree = {operator_id: 0 for operator_id in self.operators}
+        for connection in self.connections:
+            incoming[connection.target_operator].append(connection)
+            successors[connection.source_operator].append(connection.target_operator)
+            indegree[connection.target_operator] += 1
+
+        # Arcs impose equations globally but do not copy numeric initial
+        # values.  Match the demo's forward initialization: propagate each
+        # upstream outlet into its downstream inlet before unit.initialize.
+        # Without this, a Heater VLE state begins from GenericProperty's
+        # default composition instead of the specified source composition.
+        ready = [name for name in self.operators if indegree[name] == 0]
+        initialization_order = []
+        while ready:
+            operator_id = ready.pop(0)
+            initialization_order.append(operator_id)
+            for target in successors[operator_id]:
+                indegree[target] -= 1
+                if indegree[target] == 0:
+                    ready.append(target)
+        if len(initialization_order) != len(self.operators):
+            raise OperatorError("flowsheet initialization requires an acyclic connection graph")
+
+        # Match the reference demo: a unit initializer solves a temporary,
+        # forward-feasible problem.  Its final user-facing specifications are
+        # restored before the one global flowsheet solve.
+        variable_state = [
+            (variable, variable.fixed, value(variable, exception=False))
+            for variable in self.model.component_data_objects(Var)
+        ]
+        constraint_state = [
+            (constraint, constraint.active)
+            for constraint in self.model.component_data_objects(Constraint, active=None)
+        ]
         initialized = []
-        for operator in self.operators.values():
-            if not operator.initialize_with_idaes:
-                continue
-            unit = operator.native
-            initialize = getattr(unit, "initialize", None)
-            if initialize is None:
-                continue
-            kwargs = {"solver": solver_name}
-            if solver_options:
-                kwargs["optarg"] = solver_options
-            if outlvl is not None:
-                kwargs["outlvl"] = outlvl
-            initialize(**kwargs)
-            initialized.append(operator.operator_id)
+        temporary_specifications = []
+
+        def temporary_fix(variable, reason: str) -> None:
+            number = value(variable, exception=False)
+            if number is None:
+                raise OperatorError(
+                    f"{variable.name}: a finite initial value is required for {reason}"
+                )
+            was_fixed = variable.fixed
+            variable.fix(number)
+            if not was_fixed:
+                temporary_specifications.append(
+                    {"variable": variable.name, "reason": reason}
+                )
+
+        def prepare_unit(unit) -> None:
+            # Feed has no control volume.  It is a boundary condition and its
+            # state must be numerically complete during forward propagation.
+            if not hasattr(unit, "control_volume"):
+                for variables in unit.outlet.vars.values():
+                    for variable in variables.values():
+                        temporary_fix(variable, "source_state_guess")
+                return
+
+            for time in unit.flowsheet().time:
+                outlet_temperature = unit.control_volume.properties_out[time].temperature
+                heat_duty = getattr(unit, "heat_duty", None)
+                if heat_duty is not None:
+                    duty = heat_duty[time]
+                    if outlet_temperature.fixed:
+                        # A specified outlet temperature determines duty.
+                        duty.unfix()
+                    elif not duty.fixed:
+                        # A specified/free duty needs a temporary temperature
+                        # specification for a square initialization problem.
+                        temporary_fix(outlet_temperature, "outlet_temperature_guess")
+                delta_p = getattr(unit, "deltaP", None)
+                if delta_p is not None:
+                    temporary_fix(delta_p[time], "pressure_change_guess")
+
+        try:
+            with initialization_policy() as state_initialization:
+                # Stream specifications are user-facing final conditions.  A
+                # fixed downstream stream value can over-constrain a forward
+                # unit initializer, so release stream-owned variables during
+                # the temporary DAG initialization.  ``variable_state``
+                # restores their original fixed/value state below.
+                for variable, _, _ in getattr(self.model, "_stream_spec_owned", []):
+                    variable.unfix()
+                for operator_id in initialization_order:
+                    operator = self.operators[operator_id]
+                    for connection in incoming[operator_id]:
+                        propagate_state(arc=getattr(self.native, connection.connection_id))
+                    if not operator.initialize_with_idaes:
+                        continue
+                    unit = operator.native
+                    initialize = getattr(unit, "initialize", None)
+                    if initialize is None:
+                        continue
+                    prepare_unit(unit)
+                    kwargs = {"solver": solver_name}
+                    if solver_options:
+                        kwargs["optarg"] = solver_options
+                    if outlvl is not None:
+                        kwargs["outlvl"] = outlvl
+                    initialize(**kwargs)
+                    initialized.append(operator.operator_id)
+        finally:
+            for variable, was_fixed, old_value in variable_state:
+                if was_fixed:
+                    variable.fix(old_value)
+                else:
+                    variable.unfix()
+            for constraint, was_active in constraint_state:
+                constraint.activate() if was_active else constraint.deactivate()
         self._initialized = True
-        return {"status": "initialized", "operators": initialized}
+        return {
+            "status": "initialized",
+            "operators": initialized,
+            "temporary_specifications": temporary_specifications,
+            "skipped_state_solves": state_initialization["skipped_state_solves"],
+        }
 
     def solve(self, *, solver: str | None = None, solver_options: dict[str, Any] | None = None, tee: bool = False):
         """Solve the assembled global equation system once.
@@ -232,8 +347,19 @@ class IDAESFlowsheet:
             )
         initialization = None
         if initialize:
+            # ``tee`` previously affected only the final whole-flowsheet
+            # solve.  Most property-package failures occur earlier, inside a
+            # unit initializer.  Use IDAES' debug initialization logger so
+            # its nested solver invocation emits the IPOPT diagnostic output.
+            init_outlvl = None
+            if tee:
+                try:
+                    import idaes.logger as idaeslog
+                    init_outlvl = idaeslog.DEBUG
+                except ImportError:
+                    pass
             initialization = self.initialize(
-                solver=solver, solver_options=solver_options
+                solver=solver, solver_options=solver_options, outlvl=init_outlvl
             )
         solve_result = self.solve(
             solver=solver, solver_options=solver_options, tee=tee
@@ -252,8 +378,15 @@ class IDAESFlowsheet:
             "checks": checks,
             "initialization": initialization,
             "solver": solver_status,
+            "audit": self.audit(),
             "results": self.results(),
         }
+
+    def audit(self) -> dict[str, Any]:
+        if not self._built:
+            self.build()
+        from .diagnostics import audit
+        return audit(self.model, self.operators)
 
     @staticmethod
     def _solver_status(result: Any) -> dict[str, Any]:
@@ -302,7 +435,9 @@ class IDAESFlowsheet:
 
     def describe(self) -> dict[str, Any]:
         return {
-            "property_package": self.property_package.describe(),
+            "property_packages": [
+                package.describe() for package in self.property_packages.values()
+            ],
             "operators": [operator.describe() for operator in self.operators.values()],
             "connections": [connection.__dict__.copy() for connection in self.connections],
             "built": self._built,
