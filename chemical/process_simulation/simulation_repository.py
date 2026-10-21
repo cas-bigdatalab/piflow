@@ -40,6 +40,14 @@ def initialize_schema() -> None:
                     CREATE TABLE IF NOT EXISTS piflow_process_simulation_revision (
                         simulation_id TEXT NOT NULL REFERENCES piflow_process_simulation(simulation_id),
                         revision INTEGER NOT NULL,
+                        name TEXT NOT NULL DEFAULT '',
+                        description TEXT NOT NULL DEFAULT '',
+                        editor_json JSONB NOT NULL DEFAULT '{}'::jsonb,
+                        property_config_json JSONB NOT NULL DEFAULT '{}'::jsonb,
+                        executable_json JSONB,
+                        conversion_status TEXT NOT NULL DEFAULT 'pending',
+                        conversion_error JSONB,
+                        converter_version TEXT,
                         configuration_json JSONB NOT NULL DEFAULT '{}'::jsonb,
                         created_by_user_id TEXT NOT NULL,
                         created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
@@ -47,6 +55,131 @@ def initialize_schema() -> None:
                     )
                     """
                 )
+                cursor.execute(
+                    """
+                    ALTER TABLE piflow_process_simulation_revision
+                        ADD COLUMN IF NOT EXISTS name TEXT NOT NULL DEFAULT '',
+                        ADD COLUMN IF NOT EXISTS description TEXT NOT NULL DEFAULT '',
+                        ADD COLUMN IF NOT EXISTS editor_json JSONB NOT NULL DEFAULT '{}'::jsonb,
+                        ADD COLUMN IF NOT EXISTS property_config_json JSONB NOT NULL DEFAULT '{}'::jsonb,
+                        ADD COLUMN IF NOT EXISTS executable_json JSONB,
+                        ADD COLUMN IF NOT EXISTS conversion_status TEXT NOT NULL DEFAULT 'pending',
+                        ADD COLUMN IF NOT EXISTS conversion_error JSONB,
+                        ADD COLUMN IF NOT EXISTS converter_version TEXT
+                    """
+                )
+                cursor.execute(
+                    """
+                    CREATE TABLE IF NOT EXISTS piflow_process_simulation_schema_migration (
+                        version INTEGER PRIMARY KEY,
+                        applied_at TIMESTAMPTZ NOT NULL DEFAULT now()
+                    )
+                    """
+                )
+                cursor.execute(
+                    "INSERT INTO piflow_process_simulation_schema_migration (version) VALUES (1) "
+                    "ON CONFLICT (version) DO NOTHING RETURNING version"
+                )
+                if cursor.fetchone() is not None:
+                    cursor.execute(
+                        """
+                    UPDATE piflow_process_simulation_revision AS r
+                    SET name = COALESCE(NULLIF(r.name, ''), s.name),
+                        description = CASE WHEN r.description = '' THEN s.description ELSE r.description END,
+                        editor_json = CASE
+                            WHEN r.editor_json = '{}'::jsonb
+                                 AND r.configuration_json->>'editor_schema' = 'process-simulation-v1'
+                            THEN jsonb_build_object(
+                                'editor_schema', 'piflow-process-editor-v3',
+                                'canvas', jsonb_build_object(
+                                    'nodes', COALESCE(r.configuration_json->'flow'->'nodes', '[]'::jsonb),
+                                    'edges', COALESCE(r.configuration_json->'flow'->'edges', '[]'::jsonb),
+                                    'edgeSeq', COALESCE(
+                                        r.configuration_json->'flow'->'edgeSeq',
+                                        to_jsonb(CASE
+                                            WHEN jsonb_typeof(r.configuration_json->'flow'->'edges') = 'array'
+                                            THEN jsonb_array_length(r.configuration_json->'flow'->'edges')
+                                            ELSE 0
+                                        END)
+                                    )
+                                ),
+                                'view', jsonb_build_object(
+                                    'zoom', 1, 'scroll_left', 0, 'scroll_top', 0,
+                                    'selected_id', NULL, 'show_terminal_streams', true
+                                )
+                            )
+                            ELSE r.editor_json
+                        END,
+                        property_config_json = CASE
+                            WHEN r.property_config_json = '{}'::jsonb
+                                 AND r.configuration_json->>'editor_schema' = 'process-simulation-v1'
+                            THEN jsonb_build_object(
+                                'components', COALESCE(r.configuration_json->'flow'->'components', '[]'::jsonb),
+                                'method', COALESCE(r.configuration_json->'flow'->'method', '""'::jsonb),
+                                'database', COALESCE(r.configuration_json->'flow'->'property_configuration'->'database', '{}'::jsonb),
+                                'overrides', COALESCE(r.configuration_json->'flow'->'property_configuration'->'overrides', '{}'::jsonb),
+                                'schema_version', COALESCE(r.configuration_json->'flow'->'property_configuration'->'schema_version', '2'::jsonb),
+                                'simulation', jsonb_build_object(
+                                    'units', COALESCE(r.configuration_json->'flow'->'units', '"SI"'::jsonb),
+                                    'solver', COALESCE(r.configuration_json->'flow'->'solver', '"默认求解设置"'::jsonb),
+                                    'tol', COALESCE(r.configuration_json->'flow'->'tol', '1e-6'::jsonb),
+                                    'maxIter', COALESCE(r.configuration_json->'flow'->'maxIter', '300'::jsonb)
+                                )
+                            )
+                            ELSE r.property_config_json
+                        END,
+                        executable_json = CASE
+                            WHEN r.executable_json IS NULL
+                                 AND r.configuration_json->>'schema_version' = '5'
+                                 AND r.configuration_json->>'kind' = 'flowsheet_definition'
+                            THEN r.configuration_json
+                            ELSE r.executable_json
+                        END,
+                        conversion_status = CASE
+                            WHEN r.conversion_status = 'pending'
+                                 AND r.configuration_json->>'schema_version' = '5'
+                                 AND r.configuration_json->>'kind' = 'flowsheet_definition'
+                            THEN 'converted'
+                            WHEN r.conversion_status = 'pending'
+                            THEN 'failed'
+                            ELSE r.conversion_status
+                        END,
+                        conversion_error = CASE
+                            WHEN r.conversion_status = 'pending'
+                                 AND r.configuration_json->>'schema_version' = '5'
+                                 AND r.configuration_json->>'kind' = 'flowsheet_definition'
+                            THEN NULL
+                            WHEN r.conversion_status = 'pending'
+                            THEN jsonb_build_object(
+                                'code', 'legacy_revision_requires_resave',
+                                'message', '该历史版本尚无可执行快照，请重新保存画板以完成转换',
+                                'path', 'editor_json'
+                            )
+                            ELSE r.conversion_error
+                        END,
+                        converter_version = CASE
+                            WHEN r.converter_version IS NOT NULL THEN r.converter_version
+                            WHEN r.configuration_json->>'schema_version' = '5'
+                                 AND r.configuration_json->>'kind' = 'flowsheet_definition'
+                            THEN 'legacy-v5'
+                            ELSE 'migration'
+                        END
+                    FROM piflow_process_simulation AS s
+                    WHERE r.simulation_id = s.simulation_id
+                      AND (
+                          r.name = '' OR r.description = ''
+                          OR (r.editor_json = '{}'::jsonb
+                              AND r.configuration_json->>'editor_schema' = 'process-simulation-v1')
+                          OR (r.property_config_json = '{}'::jsonb
+                              AND r.configuration_json->>'editor_schema' = 'process-simulation-v1')
+                          OR (r.executable_json IS NULL
+                              AND r.configuration_json->>'schema_version' = '5'
+                              AND r.configuration_json->>'kind' = 'flowsheet_definition')
+                          OR r.conversion_status = 'pending'
+                          OR r.converter_version IS NULL
+                      )
+                    """
+                    )
 
 
 def _new_simulation_id() -> str:
@@ -54,7 +187,11 @@ def _new_simulation_id() -> str:
 
 
 def create_simulation(*, owner_user_id: str, name: str, description: str,
-                      configuration: dict[str, Any]) -> dict[str, Any]:
+                      editor_json: dict[str, Any], property_config_json: dict[str, Any],
+                      executable_json: dict[str, Any] | None,
+                      conversion_status: str, conversion_error: dict[str, Any] | None,
+                      converter_version: str,
+                      legacy_configuration: dict[str, Any] | None = None) -> dict[str, Any]:
     simulation_id = _new_simulation_id()
     with closing(get_connection()) as conn:
         with conn:
@@ -73,10 +210,15 @@ def create_simulation(*, owner_user_id: str, name: str, description: str,
                 cursor.execute(
                     """
                     INSERT INTO piflow_process_simulation_revision
-                        (simulation_id, revision, configuration_json, created_by_user_id)
-                    VALUES (%s, 1, %s, %s)
+                        (simulation_id, revision, name, description, editor_json,
+                         property_config_json, executable_json, conversion_status,
+                         conversion_error, converter_version, configuration_json, created_by_user_id)
+                    VALUES (%s, 1, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
                     """,
-                    (simulation_id, Json(configuration), owner_user_id),
+                    (simulation_id, name.strip(), description.strip(), Json(editor_json),
+                     Json(property_config_json), Json(executable_json) if executable_json is not None else None,
+                     conversion_status, Json(conversion_error) if conversion_error is not None else None,
+                     converter_version, Json(legacy_configuration or {}), owner_user_id),
                 )
     return row
 
@@ -87,7 +229,10 @@ def get_latest_simulation(*, simulation_id: str, owner_user_id: str) -> dict[str
             cursor.execute(
                 """
                 SELECT s.simulation_id, s.name, s.description, s.current_revision,
-                       s.created_at, s.updated_at, r.configuration_json, r.created_at AS revision_created_at
+                       s.created_at, s.updated_at, r.name AS revision_name,
+                       r.description AS revision_description, r.editor_json, r.property_config_json,
+                       r.executable_json, r.conversion_status, r.conversion_error,
+                       r.converter_version, r.configuration_json, r.created_at AS revision_created_at
                 FROM piflow_process_simulation s
                 JOIN piflow_process_simulation_revision r
                   ON r.simulation_id = s.simulation_id AND r.revision = s.current_revision
@@ -120,13 +265,15 @@ def list_simulations(*, owner_user_id: str, keyword: str | None,
             total = int(cursor.fetchone()["total"])
             cursor.execute(
                 """
-                SELECT simulation_id, name, description, current_revision,
-                       created_at, updated_at
-                FROM piflow_process_simulation
-                WHERE owner_user_id = %s
-                  AND deleted_at IS NULL
-                  AND (%s = '' OR name ILIKE %s OR description ILIKE %s)
-                ORDER BY updated_at DESC, simulation_id DESC
+                SELECT s.simulation_id, s.name, s.description, s.current_revision,
+                       s.created_at, s.updated_at, r.conversion_status
+                FROM piflow_process_simulation s
+                LEFT JOIN piflow_process_simulation_revision r
+                  ON r.simulation_id = s.simulation_id AND r.revision = s.current_revision
+                WHERE s.owner_user_id = %s
+                  AND s.deleted_at IS NULL
+                  AND (%s = '' OR s.name ILIKE %s OR s.description ILIKE %s)
+                ORDER BY s.updated_at DESC, s.simulation_id DESC
                 LIMIT %s OFFSET %s
                 """,
                 (owner_user_id, search, pattern, pattern, page_size, offset),
@@ -140,7 +287,11 @@ def list_simulations(*, owner_user_id: str, keyword: str | None,
 
 
 def save_simulation(*, simulation_id: str, owner_user_id: str, base_revision: int,
-                    name: str, description: str, configuration: dict[str, Any]) -> dict[str, Any] | None:
+                    name: str, description: str, editor_json: dict[str, Any],
+                    property_config_json: dict[str, Any], executable_json: dict[str, Any] | None,
+                    conversion_status: str, conversion_error: dict[str, Any] | None,
+                    converter_version: str,
+                    legacy_configuration: dict[str, Any] | None = None) -> dict[str, Any] | None:
     with closing(get_connection()) as conn:
         with conn:
             with conn.cursor(cursor_factory=RealDictCursor) as cursor:
@@ -167,11 +318,27 @@ def save_simulation(*, simulation_id: str, owner_user_id: str, base_revision: in
                 cursor.execute(
                     """
                     INSERT INTO piflow_process_simulation_revision
-                        (simulation_id, revision, configuration_json, created_by_user_id)
-                    VALUES (%s, %s, %s, %s)
+                        (simulation_id, revision, name, description, editor_json,
+                         property_config_json, executable_json, conversion_status,
+                         conversion_error, converter_version, configuration_json, created_by_user_id)
+                    VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
                     """,
-                    (simulation_id, row["current_revision"], Json(configuration), owner_user_id),
+                    (simulation_id, row["current_revision"], name.strip(), description.strip(),
+                     Json(editor_json), Json(property_config_json),
+                     Json(executable_json) if executable_json is not None else None,
+                     conversion_status, Json(conversion_error) if conversion_error is not None else None,
+                     converter_version, Json(legacy_configuration or {}), owner_user_id),
                 )
+                row.update({
+                    "name": name.strip(),
+                    "description": description.strip(),
+                    "editor_json": editor_json,
+                    "property_config_json": property_config_json,
+                    "executable_json": executable_json,
+                    "conversion_status": conversion_status,
+                    "conversion_error": conversion_error,
+                    "converter_version": converter_version,
+                })
     return row
 
 

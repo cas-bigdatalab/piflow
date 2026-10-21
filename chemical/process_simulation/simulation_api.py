@@ -13,7 +13,7 @@ router = APIRouter(prefix="/chemical/process-simulations", tags=["process-simula
 
 
 @router.get("")
-async def list_simulations(
+def list_simulations(
     q: str | None = Query(default=None, description="按流程名称或描述搜索"),
     page: int = Query(default=1, ge=1),
     page_size: int = Query(default=20, ge=1, le=100),
@@ -28,18 +28,20 @@ async def list_simulations(
 
 
 @router.post("", status_code=201)
-async def create_simulation(request: CreateSimulationRequest,
-                           current_user=Depends(get_current_user)):
+def create_simulation(request: CreateSimulationRequest,
+                      current_user=Depends(get_current_user)):
     return simulation_service.create(
         owner_user_id=current_user["user_id"],
         name=request.name,
         description=request.description,
+        editor_json=request.editor_json,
+        property_config_json=request.property_config_json,
         configuration=request.configuration,
     )
 
 
 @router.get("/{simulation_id}")
-async def get_simulation(simulation_id: str, current_user=Depends(get_current_user)):
+def get_simulation(simulation_id: str, current_user=Depends(get_current_user)):
     result = simulation_service.get_latest(
         simulation_id=simulation_id,
         owner_user_id=current_user["user_id"],
@@ -49,9 +51,30 @@ async def get_simulation(simulation_id: str, current_user=Depends(get_current_us
     return result
 
 
+@router.post("/{simulation_id}/run")
+def run_simulation(simulation_id: str, current_user=Depends(get_current_user)):
+    try:
+        return simulation_service.run_current(
+            simulation_id=simulation_id,
+            owner_user_id=current_user["user_id"],
+        )
+    except simulation_service.SimulationNotExecutable as exc:
+        raise HTTPException(
+            status_code=422,
+            detail={
+                "message": str(exc),
+                "revision": exc.revision,
+                "conversion_status": exc.status,
+                "conversion_error": exc.error,
+            },
+        ) from exc
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+
 @router.put("/{simulation_id}")
-async def save_simulation(simulation_id: str, request: SaveSimulationRequest,
-                          current_user=Depends(get_current_user)):
+def save_simulation(simulation_id: str, request: SaveSimulationRequest,
+                    current_user=Depends(get_current_user)):
     try:
         return simulation_service.save(
             simulation_id=simulation_id,
@@ -59,6 +82,8 @@ async def save_simulation(simulation_id: str, request: SaveSimulationRequest,
             base_revision=request.base_revision,
             name=request.name,
             description=request.description,
+            editor_json=request.editor_json,
+            property_config_json=request.property_config_json,
             configuration=request.configuration,
         )
     except simulation_service.RevisionConflict as exc:

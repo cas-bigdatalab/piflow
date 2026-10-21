@@ -30,10 +30,10 @@ class ChemicalFlowsheetExecutor:
         for item in definition["property_packages"]:
             package_id = item["id"]
             configuration = item["configuration"]
-            component_ids, method, database_version = self._property_selection(configuration)
+            component_ids, method, database_version, overrides = self._property_selection(configuration)
             snapshot = PropertyAssembler(self.catalog).build_snapshot(
                 PropertySelection(component_ids=component_ids, method=method,
-                                  database_version=database_version)
+                                  database_version=database_version, overrides=overrides)
             )
             packages[package_id] = self.property_adapter.to_property_package(
                 snapshot, package_id=package_id
@@ -127,7 +127,11 @@ class ChemicalFlowsheetExecutor:
         ids = [item.get("cas", item.get("id")) for item in components]
         if not ids or any(not isinstance(item, str) for item in ids):
             raise OperatorError("property package components must provide CAS identifiers")
-        return ids, configuration.get("method", "PR"), configuration.get("database_version", "20260924")
+        overrides = configuration.get("overrides", {})
+        if not isinstance(overrides, dict):
+            raise OperatorError("property package overrides must be an object")
+        return (ids, configuration.get("method", "PR"),
+                configuration.get("database_version", "20260924"), overrides)
 
     @staticmethod
     def _normalize_specifications(specifications: dict[str, Any], component_names):

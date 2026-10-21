@@ -54,8 +54,7 @@ class IDAESOperator:
     def port_schema(cls): return dict(cls._port_schema)
     @classmethod
     def model_option_schema(cls): return dict(cls._option_defaults)
-    @classmethod
-    def specification_schema(cls): return {n: {"variable": t, "unit": u} for n, (t, u) in cls._spec_targets.items()}
+    def specification_schema(self): return {n: {"variable": t, "unit": u} for n, (t, u) in self._spec_targets.items()}
     def build_idaes(self, flowsheet, property_package, *, apply_specifications=True):
         Feed, Heater, Flash, Mixer, Separator, PressureChanger, _, _ = idaes_classes()
         native = {"Feed": Feed, "Heater": Heater, "Flash": Flash,
