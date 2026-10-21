@@ -32,6 +32,7 @@ from routers.schedule_router import router as schedule_router
 from chemical import (
     chemical_router,
     get_chemical_service,
+    operator_catalog_router,
     property_catalog_router,
     simulation_router,
 )
@@ -103,6 +104,7 @@ api_router.include_router(workflow_advisor_router)
 api_router.include_router(schedule_router)
 api_router.include_router(chemical_router)
 api_router.include_router(property_catalog_router)
+api_router.include_router(operator_catalog_router)
 api_router.include_router(simulation_router)
 
 # 把父router挂载到app
