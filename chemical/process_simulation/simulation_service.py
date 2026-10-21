@@ -38,6 +38,16 @@ def get_latest(*, simulation_id: str, owner_user_id: str) -> dict[str, Any] | No
     return row
 
 
+def list_simulations(*, owner_user_id: str, keyword: str | None,
+                     page: int, page_size: int) -> dict[str, Any]:
+    return repository.list_simulations(
+        owner_user_id=owner_user_id,
+        keyword=keyword,
+        page=page,
+        page_size=page_size,
+    )
+
+
 def save(*, simulation_id: str, owner_user_id: str, base_revision: int,
          name: str, description: str, configuration: dict[str, Any]) -> dict[str, Any]:
     row = repository.save_simulation(
@@ -56,4 +66,11 @@ def save(*, simulation_id: str, owner_user_id: str, base_revision: int,
     raise RevisionConflict(current)
 
 
-__all__ = ["RevisionConflict", "create", "get_latest", "initialize_schema", "save"]
+__all__ = [
+    "RevisionConflict",
+    "create",
+    "get_latest",
+    "initialize_schema",
+    "list_simulations",
+    "save",
+]

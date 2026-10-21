@@ -1,7 +1,7 @@
 """HTTP routes for creating and saving process-simulation drafts."""
 from __future__ import annotations
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Query
 
 from security.auth_dependency import get_current_user
 
@@ -10,6 +10,21 @@ from .schemas import CreateSimulationRequest, SaveSimulationRequest
 
 
 router = APIRouter(prefix="/chemical/process-simulations", tags=["process-simulations"])
+
+
+@router.get("")
+async def list_simulations(
+    q: str | None = Query(default=None, description="按流程名称或描述搜索"),
+    page: int = Query(default=1, ge=1),
+    page_size: int = Query(default=20, ge=1, le=100),
+    current_user=Depends(get_current_user),
+):
+    return simulation_service.list_simulations(
+        owner_user_id=current_user["user_id"],
+        keyword=q,
+        page=page,
+        page_size=page_size,
+    )
 
 
 @router.post("", status_code=201)
@@ -21,6 +36,17 @@ async def create_simulation(request: CreateSimulationRequest,
         description=request.description,
         configuration=request.configuration,
     )
+
+
+@router.get("/{simulation_id}")
+async def get_simulation(simulation_id: str, current_user=Depends(get_current_user)):
+    result = simulation_service.get_latest(
+        simulation_id=simulation_id,
+        owner_user_id=current_user["user_id"],
+    )
+    if result is None:
+        raise HTTPException(status_code=404, detail="process simulation not found")
+    return result
 
 
 @router.put("/{simulation_id}")
