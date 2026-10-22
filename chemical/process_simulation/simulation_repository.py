@@ -3,11 +3,23 @@ from __future__ import annotations
 
 import uuid
 from contextlib import closing
+from math import isfinite
 from typing import Any
 
 from psycopg2.extras import Json, RealDictCursor
 
 from database.postgres import get_connection
+
+
+def _json_safe(value: Any) -> Any:
+    """Convert Python values to strict JSON-compatible values for JSONB."""
+    if isinstance(value, float) and not isfinite(value):
+        return None
+    if isinstance(value, dict):
+        return {str(key): _json_safe(item) for key, item in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [_json_safe(item) for item in value]
+    return value
 
 
 def initialize_schema() -> None:
@@ -406,13 +418,13 @@ def update_simulation_run(*, run_id: str, status: str, started: bool = False,
         assignments.append("finished_at = now()")
     if result_json is not None:
         assignments.append("result_json = %s")
-        values.append(Json(result_json))
+        values.append(Json(_json_safe(result_json)))
     if error_message is not None:
         assignments.append("error_message = %s")
         values.append(error_message)
     if solver_diagnostics_json is not None:
         assignments.append("solver_diagnostics_json = %s")
-        values.append(Json(solver_diagnostics_json))
+        values.append(Json(_json_safe(solver_diagnostics_json)))
     values.append(run_id)
     with closing(get_connection()) as conn:
         with conn:

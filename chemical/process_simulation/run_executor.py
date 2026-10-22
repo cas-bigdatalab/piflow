@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import logging
+import math
 import threading
 import uuid
 from concurrent.futures import ThreadPoolExecutor
@@ -49,6 +50,23 @@ class DatabaseSimulationRunListener:
         repository.update_simulation_run(run_id=context.run_id, status="running", started=True)
 
     def on_run_completed(self, context: SimulationRunContext, result: dict[str, Any]) -> None:
+        non_finite = _non_finite_paths(result)
+        audit_non_finite = result.get("audit", {}).get("non_finite_values", [])
+        if non_finite or audit_non_finite:
+            paths = sorted(set(non_finite + list(audit_non_finite)))
+            message = "non-finite values in solver result: " + ", ".join(paths[:20])
+            repository.update_simulation_run(
+                run_id=context.run_id,
+                status="failed",
+                finished=True,
+                result_json=result,
+                solver_diagnostics_json={
+                    "solver": result.get("solver"),
+                    "non_finite_values": paths,
+                },
+                error_message=message,
+            )
+            return
         repository.update_simulation_run(
             run_id=context.run_id,
             status="succeeded" if result.get("status") == "solved" else "failed",
@@ -60,14 +78,23 @@ class DatabaseSimulationRunListener:
 
     def on_run_failed(self, context: SimulationRunContext, error: Exception,
                       result: dict[str, Any] | None = None) -> None:
-        repository.update_simulation_run(
-            run_id=context.run_id,
-            status="failed",
-            finished=True,
-            result_json=result,
-            solver_diagnostics_json=result.get("solver") if result else None,
-            error_message=str(error),
-        )
+        try:
+            repository.update_simulation_run(
+                run_id=context.run_id,
+                status="failed",
+                finished=True,
+                result_json=result,
+                solver_diagnostics_json=result.get("solver") if result else None,
+                error_message=str(error),
+            )
+        except Exception as persist_error:
+            log.exception("failed to persist simulation result JSON; saving failure status only")
+            repository.update_simulation_run(
+                run_id=context.run_id,
+                status="failed",
+                finished=True,
+                error_message=f"{error}; additionally failed to persist result JSON: {persist_error}",
+            )
 
 
 class SimulationRunExecutor:
@@ -111,6 +138,15 @@ class SimulationRunExecutor:
                 )
             except Exception:
                 log.exception("failed to persist chemical simulation failure: %s", context.run_id)
+                try:
+                    repository.update_simulation_run(
+                        run_id=context.run_id,
+                        status="failed",
+                        finished=True,
+                        error_message=f"{type(error).__name__}: {error}",
+                    )
+                except Exception:
+                    log.exception("failed to persist terminal status for run: %s", context.run_id)
 
     def shutdown(self) -> None:
         with self._lock:
@@ -123,3 +159,15 @@ __all__ = [
     "SimulationRunContext", "SimulationRunListener", "DatabaseSimulationRunListener",
     "SimulationRunExecutor", "SimulationNotConverged",
 ]
+
+
+def _non_finite_paths(value: Any, path: str = "result") -> list[str]:
+    if isinstance(value, float) and not math.isfinite(value):
+        return [path]
+    if isinstance(value, dict):
+        return [nested for key, item in value.items()
+                for nested in _non_finite_paths(item, f"{path}.{key}")]
+    if isinstance(value, (list, tuple)):
+        return [nested for index, item in enumerate(value)
+                for nested in _non_finite_paths(item, f"{path}[{index}]")]
+    return []

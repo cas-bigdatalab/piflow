@@ -100,29 +100,53 @@ def _residuals(unit):
     return {"material": material, "energy": energy}
 
 
+def _finite_or_none(value, path: str, non_finite: list[str]):
+    if value is None:
+        return None
+    if not isfinite(value):
+        non_finite.append(path)
+        return None
+    return value
+
+
 def audit(model, operators) -> dict[str, Any]:
     from pyomo.environ import Constraint, value
     rows = {}
     material_max = energy_max = 0.0
+    non_finite = []
     for name, operator in operators.items():
         residual = _residuals(operator.native)
         row = {}
         if residual is not None:
-            row["material_residual"] = {"unit": "mol/s", "value": residual["material"]}
-            row["energy_residual"] = {"unit": "W", "value": residual["energy"]}
-            material_max = max(material_max, *(abs(x) for x in residual["material"].values() if x is not None))
-            if residual["energy"] is not None:
-                energy_max = max(energy_max, abs(residual["energy"]))
+            material_values = {
+                component: _finite_or_none(value_, f"units.{name}.material_residual.{component}", non_finite)
+                for component, value_ in residual["material"].items()
+            }
+            energy_value = _finite_or_none(
+                residual["energy"], f"units.{name}.energy_residual", non_finite
+            )
+            row["material_residual"] = {"unit": "mol/s", "value": material_values}
+            row["energy_residual"] = {"unit": "W", "value": energy_value}
+            finite_material = [abs(value_) for value_ in material_values.values() if value_ is not None]
+            if finite_material:
+                material_max = max(material_max, *finite_material)
+            if energy_value is not None:
+                energy_max = max(energy_max, abs(energy_value))
         rows[name] = row
     violations = []
     for constraint in model.component_data_objects(Constraint, active=True):
         body = value(constraint.body, exception=False)
         if body is None or not isfinite(body):
-            violations.append(float("inf")); continue
+            non_finite.append(f"constraints.{constraint.name}.body")
+            continue
         lower = value(constraint.lower, exception=False) if constraint.has_lb() else None
         upper = value(constraint.upper, exception=False) if constraint.has_ub() else None
+        if (lower is not None and not isfinite(lower)) or (upper is not None and not isfinite(upper)):
+            non_finite.append(f"constraints.{constraint.name}.bounds")
+            continue
         violations.append(max(0.0, (lower - body) if lower is not None else 0.0,
                               (body - upper) if upper is not None else 0.0))
     return {"units": rows, "material_residual_max": material_max,
             "energy_residual_max": energy_max,
-            "max_constraint_violation": max(violations, default=0.0)}
+            "max_constraint_violation": max(violations, default=0.0),
+            "non_finite_values": non_finite}
