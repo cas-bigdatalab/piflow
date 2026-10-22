@@ -11,7 +11,7 @@ input_params:
     description: 上游算子的输出引用
   - name: path
     name_zh: 文件保存路径
-    role: output_data
+    role: data
     type: string
     required: true
     description: 文件保存路径
