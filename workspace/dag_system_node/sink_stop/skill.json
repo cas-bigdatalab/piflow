@@ -15,7 +15,7 @@
     },
     {
       "name": "path",
-      "role": "output_data",
+      "role": "data",
       "type": "string",
       "required": true,
       "description": "文件保存路径"
