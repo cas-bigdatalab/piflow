@@ -15,6 +15,8 @@ RUN apt-get update && apt-get install -y \
     libblas3 \
     liblapack3 \
     ca-certificates \
+    csh \
+    unzip \
     && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /opt/flow-deepagents
@@ -32,7 +34,32 @@ RUN python -m pip install --upgrade pip \
         "pyomo==6.10.1" \
         "pint>=0.24,<1" \
         "networkx>=3.4,<4" \
-        "scipy>=1.10"
+        "scipy>=1.10" \
+        # OpenBabel Python 绑定（预编译 wheel，自带 C++ 库）
+        "openbabel-wheel"
+
+# ========= Gaussian16 (G16-C01-AVX) =========
+# 安装包为 tar.xz，ADD 自动解压到 /data/chemdc/Gaussian/g16
+ADD docs/化工软件安装/Gaussian/G16-C01-AVX.tbJ /data/chemdc/Gaussian/
+ENV g16root=/data/chemdc/Gaussian
+ENV GAUSS_EXEDIR=/data/chemdc/Gaussian/g16
+ENV GAUSS_SCRDIR=/data/chemdc/Gaussian/scr
+RUN mkdir -p "$GAUSS_SCRDIR" \
+    && chmod -R 755 "$GAUSS_EXEDIR" \
+    && chmod -R 770 "$GAUSS_SCRDIR" \
+    && cd "$GAUSS_EXEDIR" \
+    # 官方安装脚本需交互回车，用 yes "" 自动确认，生成 l1.exe 等核心二进制
+    && yes "" | csh ./bsd/install \
+    && test -f "$GAUSS_EXEDIR/l1.exe"
+ENV PATH="$PATH:$GAUSS_EXEDIR"
+
+# ========= Multiwfn 3.8 dev (noGUI) =========
+COPY docs/化工软件安装/Multiwfn/Multiwfn_3.8_dev_bin_Linux_noGUI.zip /tmp/
+RUN mkdir -p /data/chemdc/Multiwfn \
+    && unzip -q /tmp/Multiwfn_3.8_dev_bin_Linux_noGUI.zip -d /data/chemdc/Multiwfn/ \
+    && chmod +x /data/chemdc/Multiwfn/Multiwfn_3.8_dev_bin_Linux_noGUI/Multiwfn \
+    && rm /tmp/Multiwfn_3.8_dev_bin_Linux_noGUI.zip
+ENV MULTIWFN_ROOT=/data/chemdc/Multiwfn/Multiwfn_3.8_dev_bin_Linux_noGUI
 
 COPY . .
 
