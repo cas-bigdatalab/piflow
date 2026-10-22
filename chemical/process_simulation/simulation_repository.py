@@ -312,10 +312,21 @@ def list_simulations(*, owner_user_id: str, keyword: str | None,
             cursor.execute(
                 """
                 SELECT s.simulation_id, s.name, s.description, s.current_revision,
-                       s.created_at, s.updated_at, r.conversion_status
+                       s.created_at, s.updated_at, r.conversion_status,
+                       COALESCE(latest_run.status, 'not_run') AS run_status,
+                       latest_run.run_id AS last_run_id,
+                       latest_run.submitted_at AS last_run_at
                 FROM piflow_process_simulation s
                 LEFT JOIN piflow_process_simulation_revision r
                   ON r.simulation_id = s.simulation_id AND r.revision = s.current_revision
+                LEFT JOIN LATERAL (
+                    SELECT run_id, status, submitted_at
+                    FROM piflow_process_simulation_run
+                    WHERE simulation_id = s.simulation_id
+                      AND revision = s.current_revision
+                    ORDER BY submitted_at DESC, run_id DESC
+                    LIMIT 1
+                ) latest_run ON TRUE
                 WHERE s.owner_user_id = %s
                   AND s.deleted_at IS NULL
                   AND (%s = '' OR s.name ILIKE %s OR s.description ILIKE %s)
@@ -325,10 +336,6 @@ def list_simulations(*, owner_user_id: str, keyword: str | None,
                 (owner_user_id, search, pattern, pattern, page_size, offset),
             )
             rows = [dict(row) for row in cursor.fetchall()]
-    for row in rows:
-        row["run_status"] = "not_run"
-        row["last_run_at"] = None
-        row["last_run_id"] = None
     return {"items": rows, "page": page, "page_size": page_size, "total": total}
 
 
