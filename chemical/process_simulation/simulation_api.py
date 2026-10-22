@@ -51,7 +51,7 @@ def get_simulation(simulation_id: str, current_user=Depends(get_current_user)):
     return result
 
 
-@router.post("/{simulation_id}/run")
+@router.post("/{simulation_id}/run", status_code=202)
 def run_simulation(simulation_id: str, current_user=Depends(get_current_user)):
     try:
         return simulation_service.run_current(
@@ -70,6 +70,32 @@ def run_simulation(simulation_id: str, current_user=Depends(get_current_user)):
         ) from exc
     except KeyError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+
+@router.get("/{simulation_id}/runs")
+def list_simulation_runs(
+    simulation_id: str,
+    limit: int = Query(default=20, ge=1, le=100),
+    current_user=Depends(get_current_user),
+):
+    return simulation_service.list_runs(
+        simulation_id=simulation_id,
+        owner_user_id=current_user["user_id"],
+        limit=limit,
+    )
+
+
+@router.get("/{simulation_id}/runs/{run_id}")
+def get_simulation_run(simulation_id: str, run_id: str,
+                       current_user=Depends(get_current_user)):
+    result = simulation_service.get_run(
+        simulation_id=simulation_id,
+        run_id=run_id,
+        owner_user_id=current_user["user_id"],
+    )
+    if result is None:
+        raise HTTPException(status_code=404, detail="simulation run not found")
+    return result
 
 
 @router.put("/{simulation_id}")

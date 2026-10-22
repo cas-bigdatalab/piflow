@@ -5,7 +5,10 @@ from typing import Any
 
 from . import simulation_repository as repository
 from .editor_converter import CONVERTER_VERSION, EditorConversionError, convert_editor_to_v5
-from chemical.model import ChemicalFlowsheetExecutor
+from .run_executor import SimulationRunExecutor
+
+
+_run_executor = SimulationRunExecutor()
 
 
 class RevisionConflict(Exception):
@@ -24,6 +27,10 @@ class SimulationNotExecutable(Exception):
 
 def initialize_schema() -> None:
     repository.initialize_schema()
+
+
+def shutdown_run_executor() -> None:
+    _run_executor.shutdown()
 
 
 def create(*, owner_user_id: str, name: str, description: str,
@@ -75,8 +82,29 @@ def run_current(*, simulation_id: str, owner_user_id: str) -> dict[str, Any]:
             status=row.get("conversion_status", "pending"),
             error=row.get("conversion_error"),
         )
-    result = ChemicalFlowsheetExecutor().execute(row["executable_json"])
-    return {"simulation_id": simulation_id, "revision": row["current_revision"], "result": result}
+    context = _run_executor.submit(
+        simulation_id=simulation_id,
+        revision=row["current_revision"],
+        executable_json=row["executable_json"],
+    )
+    return {
+        "run_id": context.run_id,
+        "simulation_id": context.simulation_id,
+        "revision": context.revision,
+        "status": "queued",
+    }
+
+
+def get_run(*, simulation_id: str, run_id: str, owner_user_id: str) -> dict[str, Any] | None:
+    return repository.get_simulation_run(
+        run_id=run_id, simulation_id=simulation_id, owner_user_id=owner_user_id
+    )
+
+
+def list_runs(*, simulation_id: str, owner_user_id: str, limit: int = 20) -> list[dict[str, Any]]:
+    return repository.list_simulation_runs(
+        simulation_id=simulation_id, owner_user_id=owner_user_id, limit=limit
+    )
 
 
 def save(*, simulation_id: str, owner_user_id: str, base_revision: int,
@@ -223,7 +251,10 @@ __all__ = [
     "create",
     "get_latest",
     "initialize_schema",
+    "shutdown_run_executor",
     "list_simulations",
     "save",
     "run_current",
+    "get_run",
+    "list_runs",
 ]

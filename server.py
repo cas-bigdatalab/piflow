@@ -36,7 +36,10 @@ from chemical import (
     property_catalog_router,
     simulation_router,
 )
-from chemical.process_simulation.simulation_service import initialize_schema as initialize_process_simulation_schema
+from chemical.process_simulation.simulation_service import (
+    initialize_schema as initialize_process_simulation_schema,
+    shutdown_run_executor as shutdown_process_simulation_runs,
+)
 from runtime.schedule.daemon import ScheduleDaemon
 
 log = logging.getLogger("flow.api")
@@ -82,6 +85,8 @@ async def lifespan(app: FastAPI):
         schedule_daemon = getattr(app.state, "schedule_daemon", None)
         if schedule_daemon is not None:
             schedule_daemon.stop()
+
+        shutdown_process_simulation_runs()
 
 app = FastAPI(lifespan=lifespan)
 

@@ -57,6 +57,40 @@ def initialize_schema() -> None:
                 )
                 cursor.execute(
                     """
+                    CREATE TABLE IF NOT EXISTS piflow_process_simulation_run (
+                        run_id TEXT PRIMARY KEY,
+                        simulation_id TEXT NOT NULL,
+                        revision INTEGER NOT NULL,
+                        status TEXT NOT NULL,
+                        submitted_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+                        started_at TIMESTAMPTZ,
+                        finished_at TIMESTAMPTZ,
+                        updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+                        result_json JSONB,
+                        error_message TEXT,
+                        solver_diagnostics_json JSONB,
+                        CONSTRAINT fk_process_simulation_run_revision
+                            FOREIGN KEY (simulation_id, revision)
+                            REFERENCES piflow_process_simulation_revision(simulation_id, revision),
+                        CONSTRAINT ck_process_simulation_run_status
+                            CHECK (status IN ('queued', 'running', 'succeeded', 'failed', 'cancelled'))
+                    )
+                    """
+                )
+                cursor.execute(
+                    """
+                    CREATE INDEX IF NOT EXISTS idx_process_simulation_run_lookup
+                    ON piflow_process_simulation_run(simulation_id, revision, submitted_at DESC)
+                    """
+                )
+                cursor.execute(
+                    """
+                    CREATE INDEX IF NOT EXISTS idx_process_simulation_run_status
+                    ON piflow_process_simulation_run(status, updated_at)
+                    """
+                )
+                cursor.execute(
+                    """
                     ALTER TABLE piflow_process_simulation_revision
                         ADD COLUMN IF NOT EXISTS name TEXT NOT NULL DEFAULT '',
                         ADD COLUMN IF NOT EXISTS description TEXT NOT NULL DEFAULT '',
@@ -342,10 +376,112 @@ def save_simulation(*, simulation_id: str, owner_user_id: str, base_revision: in
     return row
 
 
+def create_simulation_run(*, run_id: str, simulation_id: str, revision: int) -> dict[str, Any]:
+    with closing(get_connection()) as conn:
+        with conn:
+            with conn.cursor(cursor_factory=RealDictCursor) as cursor:
+                cursor.execute(
+                    """
+                    INSERT INTO piflow_process_simulation_run
+                        (run_id, simulation_id, revision, status)
+                    VALUES (%s, %s, %s, 'queued')
+                    RETURNING run_id, simulation_id, revision, status,
+                              submitted_at, started_at, finished_at, updated_at,
+                              result_json, error_message, solver_diagnostics_json
+                    """,
+                    (run_id, simulation_id, revision),
+                )
+                return dict(cursor.fetchone())
+
+
+def update_simulation_run(*, run_id: str, status: str, started: bool = False,
+                          finished: bool = False, result_json: dict[str, Any] | None = None,
+                          error_message: str | None = None,
+                          solver_diagnostics_json: dict[str, Any] | None = None) -> dict[str, Any] | None:
+    assignments = ["status = %s", "updated_at = now()"]
+    values: list[Any] = [status]
+    if started:
+        assignments.append("started_at = COALESCE(started_at, now())")
+    if finished:
+        assignments.append("finished_at = now()")
+    if result_json is not None:
+        assignments.append("result_json = %s")
+        values.append(Json(result_json))
+    if error_message is not None:
+        assignments.append("error_message = %s")
+        values.append(error_message)
+    if solver_diagnostics_json is not None:
+        assignments.append("solver_diagnostics_json = %s")
+        values.append(Json(solver_diagnostics_json))
+    values.append(run_id)
+    with closing(get_connection()) as conn:
+        with conn:
+            with conn.cursor(cursor_factory=RealDictCursor) as cursor:
+                cursor.execute(
+                    f"""
+                    UPDATE piflow_process_simulation_run
+                    SET {', '.join(assignments)}
+                    WHERE run_id = %s
+                    RETURNING run_id, simulation_id, revision, status,
+                              submitted_at, started_at, finished_at, updated_at,
+                              result_json, error_message, solver_diagnostics_json
+                    """,
+                    values,
+                )
+                row = cursor.fetchone()
+    return dict(row) if row else None
+
+
+def get_simulation_run(*, run_id: str, simulation_id: str,
+                       owner_user_id: str) -> dict[str, Any] | None:
+    with closing(get_connection()) as conn:
+        with conn.cursor(cursor_factory=RealDictCursor) as cursor:
+            cursor.execute(
+                """
+                SELECT r.run_id, r.simulation_id, r.revision, r.status,
+                       r.submitted_at, r.started_at, r.finished_at, r.updated_at,
+                       r.result_json, r.error_message, r.solver_diagnostics_json
+                FROM piflow_process_simulation_run r
+                JOIN piflow_process_simulation s ON s.simulation_id = r.simulation_id
+                WHERE r.run_id = %s AND r.simulation_id = %s
+                  AND s.owner_user_id = %s AND s.deleted_at IS NULL
+                """,
+                (run_id, simulation_id, owner_user_id),
+            )
+            row = cursor.fetchone()
+    return dict(row) if row else None
+
+
+def list_simulation_runs(*, simulation_id: str, owner_user_id: str,
+                         limit: int = 20) -> list[dict[str, Any]]:
+    with closing(get_connection()) as conn:
+        with conn.cursor(cursor_factory=RealDictCursor) as cursor:
+            cursor.execute(
+                """
+                SELECT r.run_id, r.simulation_id, r.revision, r.status,
+                       r.submitted_at, r.started_at, r.finished_at, r.updated_at,
+                       r.result_json, r.error_message, r.solver_diagnostics_json
+                FROM piflow_process_simulation_run r
+                JOIN piflow_process_simulation s ON s.simulation_id = r.simulation_id
+                WHERE r.simulation_id = %s AND s.owner_user_id = %s
+                  AND s.deleted_at IS NULL
+                ORDER BY r.submitted_at DESC
+                LIMIT %s
+                """,
+                (simulation_id, owner_user_id, limit),
+            )
+            rows = cursor.fetchall()
+    return [dict(row) for row in rows]
+
+
 __all__ = [
     "create_simulation",
     "get_latest_simulation",
     "initialize_schema",
     "list_simulations",
     "save_simulation",
+    "create_simulation_run",
+    "update_simulation_run",
+    "get_simulation_run",
+    "list_simulation_runs",
 ]
