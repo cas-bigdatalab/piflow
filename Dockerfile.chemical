@@ -6,7 +6,7 @@
 FROM ubuntu:24.04 AS pkg-extract
 COPY --from=pkg Gaussian/G16-C01-AVX.tbJ /tmp/
 COPY --from=pkg Multiwfn/Multiwfn_3.8_dev_bin_Linux_noGUI.zip /tmp/
-RUN apt-get update && apt-get install -y unzip && rm -rf /var/lib/apt/lists/* \
+RUN apt-get update && apt-get install -y unzip xz-utils && rm -rf /var/lib/apt/lists/* \
     && mkdir -p /data/chemdc/Gaussian /data/chemdc/Multiwfn \
     # Gaussian16: tar.xz 解压出 g16/
     && tar -xf /tmp/G16-C01-AVX.tbJ -C /data/chemdc/Gaussian/ \
