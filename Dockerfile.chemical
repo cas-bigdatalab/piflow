@@ -37,7 +37,9 @@ RUN apt-get update && apt-get install -y \
 WORKDIR /opt/flow-deepagents
 
 ENV VIRTUAL_ENV=/opt/venv
-RUN python3 -m venv "$VIRTUAL_ENV"
+# --copies：物理复制 python 而非符号链接，避免 PiFlow resolve() 展开成系统 python 路径
+# 导致 subprocess 启动脚本时找系统 site-packages 而找不到 venv 里 pip 装的包
+RUN python3 -m venv --copies "$VIRTUAL_ENV"
 ENV PATH="$VIRTUAL_ENV/bin:/opt/flow-deepagents/chemical/thermolib_runtime/assets/bin:$PATH"
 
 COPY requirements.txt pyproject.toml ./
