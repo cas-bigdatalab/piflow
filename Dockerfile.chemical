@@ -57,7 +57,7 @@ ENV PATH="$PATH:$GAUSS_EXEDIR"
 COPY docs/化工软件安装/Multiwfn/Multiwfn_3.8_dev_bin_Linux_noGUI.zip /tmp/
 RUN mkdir -p /data/chemdc/Multiwfn \
     && unzip -q /tmp/Multiwfn_3.8_dev_bin_Linux_noGUI.zip -d /data/chemdc/Multiwfn/ \
-    && chmod +x /data/chemdc/Multiwfn/Multiwfn_3.8_dev_bin_Linux_noGUI/Multiwfn \
+    && chmod +x /data/chemdc/Multiwfn/Multiwfn_3.8_dev_bin_Linux_noGUI/Multiwfn_noGUI \
     && rm /tmp/Multiwfn_3.8_dev_bin_Linux_noGUI.zip
 ENV MULTIWFN_ROOT=/data/chemdc/Multiwfn/Multiwfn_3.8_dev_bin_Linux_noGUI
 
