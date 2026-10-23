@@ -1,3 +1,19 @@
+# syntax=docker/dockerfile:1
+
+# ========= 临时阶段：解压化工软件安装包 =========
+# 安装包通过命名上下文 pkg 传入（--build-context pkg=docs/化工软件安装）
+# 解压后立即删除压缩包，临时阶段不进入最终镜像，保证最终镜像零压缩包残留
+FROM ubuntu:24.04 AS pkg-extract
+COPY --from=pkg Gaussian/G16-C01-AVX.tbJ /tmp/
+COPY --from=pkg Multiwfn/Multiwfn_3.8_dev_bin_Linux_noGUI.zip /tmp/
+RUN apt-get update && apt-get install -y unzip && rm -rf /var/lib/apt/lists/* \
+    && mkdir -p /data/chemdc/Gaussian /data/chemdc/Multiwfn \
+    # Gaussian16: tar.xz 解压出 g16/
+    && tar -xf /tmp/G16-C01-AVX.tbJ -C /data/chemdc/Gaussian/ \
+    # Multiwfn 3.8 dev noGUI
+    && unzip -q /tmp/Multiwfn_3.8_dev_bin_Linux_noGUI.zip -d /data/chemdc/Multiwfn/ \
+    && rm -f /tmp/G16-C01-AVX.tbJ /tmp/Multiwfn_3.8_dev_bin_Linux_noGUI.zip
+
 FROM ubuntu:24.04
 
 ENV DEBIAN_FRONTEND=noninteractive
@@ -16,7 +32,6 @@ RUN apt-get update && apt-get install -y \
     liblapack3 \
     ca-certificates \
     csh \
-    unzip \
     && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /opt/flow-deepagents
@@ -39,9 +54,8 @@ RUN python -m pip install --upgrade pip \
         "openbabel-wheel"
 
 # ========= Gaussian16 (G16-C01-AVX) =========
-# 安装包为 tar.xz，ADD 自动解压到 /data/chemdc/Gaussian/g16
-# 通过命名上下文 installer 传入（--build-context installer=docs/化工软件安装）
-ADD --from=installer Gaussian/G16-C01-AVX.tbJ /data/chemdc/Gaussian/
+# 从临时阶段拷贝解压好的 g16（/data/chemdc/Gaussian/g16）
+COPY --from=pkg-extract /data/chemdc/Gaussian /data/chemdc/Gaussian
 ENV g16root=/data/chemdc/Gaussian
 ENV GAUSS_EXEDIR=/data/chemdc/Gaussian/g16
 ENV GAUSS_SCRDIR=/data/chemdc/Gaussian/scr
@@ -55,11 +69,9 @@ RUN mkdir -p "$GAUSS_SCRDIR" \
 ENV PATH="$PATH:$GAUSS_EXEDIR"
 
 # ========= Multiwfn 3.8 dev (noGUI) =========
-COPY --from=installer Multiwfn/Multiwfn_3.8_dev_bin_Linux_noGUI.zip /tmp/
-RUN mkdir -p /data/chemdc/Multiwfn \
-    && unzip -q /tmp/Multiwfn_3.8_dev_bin_Linux_noGUI.zip -d /data/chemdc/Multiwfn/ \
-    && chmod +x /data/chemdc/Multiwfn/Multiwfn_3.8_dev_bin_Linux_noGUI/Multiwfn_noGUI \
-    && rm /tmp/Multiwfn_3.8_dev_bin_Linux_noGUI.zip
+# 从临时阶段拷贝解压好的 Multiwfn，可执行文件为 Multiwfn_noGUI
+COPY --from=pkg-extract /data/chemdc/Multiwfn /data/chemdc/Multiwfn
+RUN chmod +x /data/chemdc/Multiwfn/Multiwfn_3.8_dev_bin_Linux_noGUI/Multiwfn_noGUI
 ENV MULTIWFN_ROOT=/data/chemdc/Multiwfn/Multiwfn_3.8_dev_bin_Linux_noGUI
 
 COPY . .
