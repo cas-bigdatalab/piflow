@@ -74,8 +74,11 @@ COPY --from=pkg-extract /data/chemdc/Multiwfn /data/chemdc/Multiwfn
 RUN chmod +x /data/chemdc/Multiwfn/Multiwfn_3.8_dev_bin_Linux_noGUI/Multiwfn_noGUI
 ENV MULTIWFN_ROOT=/data/chemdc/Multiwfn/Multiwfn_3.8_dev_bin_Linux_noGUI
 
-COPY . .
+# 注意：源码不 COPY 进镜像，运行时由 -v "$PWD:/opt/flow-deepagents" 整体挂载
+# 这样可以随时在宿主机改代码、重启容器即可生效，无需重新 build 镜像
+# Python 依赖、化工软件、venv 都在镜像内，挂载不影响它们
 
 ENV PYTHONPATH=/opt/flow-deepagents
 
+# 默认跑化工 demo 脚本，docker run 时可在命令行覆盖成 python server.py 起后端
 CMD ["python", "-m", "chemical.model.demo.source_heater_flash", "chemical/data/examples/source_heater_flash.json"]

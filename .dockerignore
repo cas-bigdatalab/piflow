@@ -1,3 +1,39 @@
 # 化工软件安装包通过 --build-context pkg=docs/化工软件安装 传入，
-# 不进入主构建上下文，避免 COPY . . 把 4.7GB 安装包复制进镜像
+# 不进入主构建上下文
 docs/
+
+# 前端项目（独立 nginx 代理，不进后端镜像）
+vue-web/
+*.web/
+frontend/
+
+# 运行时数据：workspace / storage 由 -v "$PWD:/opt/flow-deepagents" 整体挂载，
+# ignore 不影响最终镜像（已移除 COPY . .），仅减小构建上下文传输体积
+# 这三个挂进来后是运行期才产生内容的目录，构建时没有有效代码，忽略掉省流量
+workspace/
+storage/
+logs/
+
+# Python 缓存 / 本地虚拟环境
+__pycache__/
+*.pyc
+.venv/
+.env
+
+# git 仓库元数据，不进构建上下文
+.git/
+.gitignore
+
+# 构建产物
+build/
+dist/
+*.egg-info/
+
+# 测试数据
+test/
+piflow_engine/cn/piflow/tests/
+
+# 个人 / IDE 配置
+.idea/
+.vscode/
+*.swp
