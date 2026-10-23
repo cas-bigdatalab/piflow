@@ -40,7 +40,8 @@ RUN python -m pip install --upgrade pip \
 
 # ========= Gaussian16 (G16-C01-AVX) =========
 # 安装包为 tar.xz，ADD 自动解压到 /data/chemdc/Gaussian/g16
-ADD docs/化工软件安装/Gaussian/G16-C01-AVX.tbJ /data/chemdc/Gaussian/
+# 通过命名上下文 installer 传入（--build-context installer=docs/化工软件安装）
+ADD --from=installer Gaussian/G16-C01-AVX.tbJ /data/chemdc/Gaussian/
 ENV g16root=/data/chemdc/Gaussian
 ENV GAUSS_EXEDIR=/data/chemdc/Gaussian/g16
 ENV GAUSS_SCRDIR=/data/chemdc/Gaussian/scr
@@ -54,7 +55,7 @@ RUN mkdir -p "$GAUSS_SCRDIR" \
 ENV PATH="$PATH:$GAUSS_EXEDIR"
 
 # ========= Multiwfn 3.8 dev (noGUI) =========
-COPY docs/化工软件安装/Multiwfn/Multiwfn_3.8_dev_bin_Linux_noGUI.zip /tmp/
+COPY --from=installer Multiwfn/Multiwfn_3.8_dev_bin_Linux_noGUI.zip /tmp/
 RUN mkdir -p /data/chemdc/Multiwfn \
     && unzip -q /tmp/Multiwfn_3.8_dev_bin_Linux_noGUI.zip -d /data/chemdc/Multiwfn/ \
     && chmod +x /data/chemdc/Multiwfn/Multiwfn_3.8_dev_bin_Linux_noGUI/Multiwfn_noGUI \

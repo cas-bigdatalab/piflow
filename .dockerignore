@@ -1,0 +1,3 @@
+# 化工软件安装包通过 --build-context installer=docs/化工软件安装 传入，
+# 不进入主构建上下文，避免 COPY . . 把 4.7GB 安装包复制进镜像
+docs/
