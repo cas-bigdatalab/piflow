@@ -61,7 +61,7 @@
       "role": "output_data",
       "type": "string",
       "description": "主输出文件",
-      "default": "acetic.smi"
+      "default": "acetic.gjf"
     },
     {
       "name": "compressedOutputPath",
