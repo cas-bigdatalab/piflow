@@ -312,9 +312,9 @@ Workflow Planner 必须始终认为：
 
 如果用户明确说明输入数据来自数据集（dataset），或要求加载数据集，则必须使用 `dataset_stop`（数据集输入算子）：
 
-- 该算子为 `tag = 输入` 的普通算子，虽非系统级节点，但无上游依赖，必须作为 DAG 起始节点
+- dataset_stop算子为 `tag = 输入` 的普通算子，虽非系统级节点，但无上游依赖，必须作为 DAG 起始节点
 - 数据集文件相对路径写入 `dataset_path`，`output` 槽位供下游节点引用
-- dataset_stop算子的`output` 参数也需要填写值,不能用''占位
+- dataset_stop算子的输出参数`output` 参数必须填写,不能只用""占位
 - 禁止改用 `source_stop`
 
 ------
