@@ -10,14 +10,14 @@ input_params:
     required: true
     description: 数据集文件相对路径（相对 workspace/dataset 目录），如 CHEM-CORPUS-F068.xlsx
   - name: output
-    name_zh: 本地文件输出路径
+    name_zh: 数据集文件输出路径
     role: output_data
     type: string
     required: true
-    description: 引擎处理后的本地文件输出绝对路径
+    description: 引擎处理后的数据集文件输出绝对路径(选参默认与dataset_path一致)
 output_params:
   - name: output
-    name_zh: 本地文件输出
+    name_zh: 数据集文件输出路径
     role: output_data
     type: string
     description: 复制到本地输出路径后的数据集文件引用

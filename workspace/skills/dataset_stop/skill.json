@@ -18,7 +18,7 @@
       "role": "output_data",
       "type": "string",
       "required": true,
-      "description": "引擎处理后的本地文件输出绝对路径"
+      "description": "引擎处理后的数据集文件输出绝对路径(选参默认与dataset_path一致)"
     }
   ],
   "output_params": [
