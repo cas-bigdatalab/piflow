@@ -3,6 +3,8 @@ from typing import Dict, Any
 
 
 class TaskStatus:
+    NOT_SUBMITTED = "NOT_SUBMITTED"
+
     def __init__(
             self,
             status: str,

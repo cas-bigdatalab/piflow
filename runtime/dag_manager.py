@@ -438,7 +438,14 @@ def list_dag_tasks(
                     SELECT dt.id, dt.dag_task_id, dt.dag_task_name, dt.message_id,
                            dt.description, dt.create_user_id, dt.is_deleted,
                            dt.dag_task_type, dt.create_time, dt.update_time, pfr.status, pfr.finished_at
-                    FROM dag_task dt left join piflow_flow_run pfr on dt.dag_task_id = pfr.flow_uuid
+                    FROM dag_task dt
+                    LEFT JOIN LATERAL (
+                        SELECT status, started_at, finished_at
+                        FROM piflow_flow_run
+                        WHERE flow_uuid = dt.dag_task_id
+                        ORDER BY started_at DESC NULLS LAST
+                        LIMIT 1
+                    ) pfr ON true
                     WHERE {where}
                     ORDER BY update_time DESC
                     LIMIT %s OFFSET %s
@@ -459,7 +466,7 @@ def list_dag_tasks(
                         dag_task_type=row.get("dag_task_type", 0),
                         create_time=row.get("create_time"),
                         update_time=row.get("update_time"),
-                        task_status=TaskStatus(row.get("status"),row.get("finished_at"))
+                        task_status=TaskStatus(row.get("status") or TaskStatus.NOT_SUBMITTED, row.get("finished_at"))
                     )
                     for row in rows
                 ]
