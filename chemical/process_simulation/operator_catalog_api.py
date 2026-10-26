@@ -12,7 +12,7 @@ from ..model import OPERATOR_REGISTRY
 
 router = APIRouter(
     prefix="/chemical/process-simulations",
-    tags=["process-simulations"],
+    tags=["Chemical Process Simulation"],
 )
 
 

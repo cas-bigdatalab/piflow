@@ -18,7 +18,7 @@ from services.dag_runtime_service import (
 from services.piflow_batch_service import get_batch_dag_status, submit_batch_dag
 from schemas.dag.batch_runtime_schema import BatchDagSubmitRequest
 
-router = APIRouter()
+router = APIRouter(tags=["DAG Runtime"])
 
 
 @router.post("/dag/runtime/batch/run")

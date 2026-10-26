@@ -9,7 +9,7 @@ from . import simulation_service
 from .schemas import CreateSimulationRequest, SaveSimulationRequest
 
 
-router = APIRouter(prefix="/chemical/process-simulations", tags=["process-simulations"])
+router = APIRouter(prefix="/chemical/process-simulations", tags=["Chemical Process Simulation"])
 
 
 @router.get("")

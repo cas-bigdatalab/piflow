@@ -14,7 +14,7 @@ from services.dataspace_source_service import create_dataspace_source, update_da
     validate_dataspace_source_connection, validate_registered_dataspace_source, upload_dataspace_source_file
 
 log = logging.getLogger("flow.api")
-router = APIRouter()
+router = APIRouter(tags=["Dataspaces & Data Sources"])
 
 class CreateDataspaceSourceRequest(BaseModel):
     name: str

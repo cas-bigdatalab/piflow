@@ -12,7 +12,7 @@ from services.workflow_template_service import get_workflow_template_detail_info
 from services.workflow_template_service import remove_workflow_template
 from services.workflow_template_service import run_workflow_template
 
-router = APIRouter()
+router = APIRouter(tags=["Workflow Templates"])
 
 @router.post("/workflow_templates/create_template")
 async def create_workflow_template(

@@ -11,7 +11,7 @@ from services.dataset_service import (
 )
 
 log = logging.getLogger("flow.api")
-router = APIRouter()
+router = APIRouter(tags=["Datasets"])
 
 
 @router.get("/datasets/list")
@@ -88,4 +88,3 @@ async def preview_dataset_api(
         raise HTTPException(status_code=500, detail="failed to preview dataset file")
 
     return {"code": 200, "result": result}
-

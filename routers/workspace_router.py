@@ -13,7 +13,7 @@ from runtime.chat_store import save_chat_file
 from runtime.workspace_manager import WorkspaceManager
 from fastapi.responses import FileResponse
 
-router = APIRouter()
+router = APIRouter(tags=["Workspace Files"])
 log = logging.getLogger("flow.api")
 
 class ListUserWorkspaceRequest(BaseModel):

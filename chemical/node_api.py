@@ -9,7 +9,7 @@ from fastapi import APIRouter, HTTPException
 
 from .service import ChemicalService
 
-router = APIRouter(prefix="/chemical", tags=["chemical"])
+router = APIRouter(prefix="/chemical", tags=["Chemical Nodes"])
 _SERVICE: ChemicalService | None = None
 
 

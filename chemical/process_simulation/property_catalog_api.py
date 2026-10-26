@@ -19,7 +19,7 @@ from ..model.thermolib_manifest import SUPPORTED_FRONTEND_METHODS
 
 router = APIRouter(
     prefix="/chemical/property-catalog",
-    tags=["chemical-property-catalog"],
+    tags=["Chemical Property Catalog"],
 )
 
 

@@ -88,7 +88,32 @@ async def lifespan(app: FastAPI):
 
         shutdown_process_simulation_runs()
 
-app = FastAPI(lifespan=lifespan)
+app = FastAPI(
+    lifespan=lifespan,
+    openapi_tags=[
+        {"name": "Authentication", "description": "登录与身份认证接口。"},
+        {"name": "User Management", "description": "用户注册与账户管理接口。"},
+        {"name": "Chat & Sessions", "description": "智能对话、会话及消息管理接口。"},
+        {"name": "DAG Tasks", "description": "DAG 任务的创建、查询、更新与删除接口。"},
+        {"name": "DAG Design", "description": "DAG 画板定义的保存、读取和格式转换接口。"},
+        {"name": "DAG Runtime", "description": "DAG 运行、状态查询、进度查看与停止接口。"},
+        {"name": "Skill Management", "description": "技能查询、文件管理、启停及技能包导入导出接口。"},
+        {"name": "Workflow Templates", "description": "工作流模板的创建、查询、运行和删除接口。"},
+        {"name": "Workflow Advisor", "description": "工作流顾问对话及技能生成状态接口。"},
+        {"name": "Community Skills", "description": "社区技能的查询、上传、安装和移除接口。"},
+        {"name": "Datasets", "description": "数据集列表、详情、文件和预览接口。"},
+        {"name": "Corpus Connectors", "description": "语料连接器的查询、配置、状态和连通性接口。"},
+        {"name": "Corpus Datasets", "description": "语料数据集的查询、详情和文件下载接口。"},
+        {"name": "Corpus Storage", "description": "语料对象存储临时凭证与挂载信息接口。"},
+        {"name": "Dataspaces & Data Sources", "description": "数据空间、数据源目录及其文件管理接口。"},
+        {"name": "Workspace Files", "description": "用户工作区的文件上传、下载、列表和删除接口。"},
+        {"name": "Object Storage", "description": "对象存储和 JuiceFS 文件管理接口。"},
+        {"name": "Scheduled Jobs", "description": "定时任务及其执行记录的管理接口。"},
+        {"name": "Chemical Nodes", "description": "化工计算节点的查询与刷新接口。"},
+        {"name": "Chemical Property Catalog", "description": "化工组分、物性方法和物性参数校验接口。"},
+        {"name": "Chemical Process Simulation", "description": "化工流程模拟草稿、运行及可用单元操作接口。"},
+    ],
+)
 
 # 新建父路由，统一加 /api 前缀
 api_router = APIRouter(prefix="/api/piflow/v1")

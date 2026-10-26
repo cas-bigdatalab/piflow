@@ -11,7 +11,7 @@ from services.user_service import (
     register_user,
 )
 
-router = APIRouter()
+router = APIRouter(tags=["User Management"])
 
 
 @router.post("/register")

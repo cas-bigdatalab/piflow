@@ -25,7 +25,7 @@ from schemas.schedule.schedule_schema import (
 )
 from security.auth_dependency import get_current_user
 
-router = APIRouter()
+router = APIRouter(tags=["Scheduled Jobs"])
 
 
 def _job_to_dict(job: ScheduleJob) -> dict:
