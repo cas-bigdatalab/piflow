@@ -14,7 +14,7 @@ from runtime.dag_manager import get_skill_type_counts
 router = APIRouter()
 
 
-@router.get("/dag/task/getTasks")
+@router.get("/dag/task/getTasks", tags=["DAG Tasks"])
 async def get_tasks(
     current_user=Depends(get_current_user),
     page: int = 1,
@@ -42,7 +42,7 @@ async def get_tasks(
         }
 
 
-@router.post("/dag/task/createTask")
+@router.post("/dag/task/createTask", tags=["DAG Tasks"])
 async def create_task(
     current_user=Depends(get_current_user),
     description: str = Body(None, description="任务描述"),
@@ -72,7 +72,7 @@ async def create_task(
         }
 
 
-@router.get("/dag/task/getThreadId")
+@router.get("/dag/task/getThreadId", tags=["DAG Tasks"])
 async def get_task_thread_id_api(
     current_user=Depends(get_current_user),
     dag_task_id: str = None,
@@ -93,7 +93,7 @@ async def get_task_thread_id_api(
         }
 
 
-@router.post("/dag/task/updateTask")
+@router.post("/dag/task/updateTask", tags=["DAG Tasks"])
 async def update_task(
     current_user=Depends(get_current_user),
     dag_name: str = Body(None, description="任务名称"),
@@ -123,7 +123,7 @@ async def update_task(
         }
 
 
-@router.post("/dag/task/deleteTask")
+@router.post("/dag/task/deleteTask", tags=["DAG Tasks"])
 async def delete_task(
     current_user=Depends(get_current_user),
     dag_task_id: str = Body(None, description="任务id"),
@@ -147,7 +147,7 @@ async def delete_task(
         }
 
 
-@router.post("/dag/panel/save")
+@router.post("/dag/panel/save", tags=["DAG Design"])
 async def save_dag_panel_api(
     definition_json: DagDefinition,
     current_user=Depends(get_current_user),
@@ -170,7 +170,7 @@ async def save_dag_panel_api(
             "code": 500,
         }
 
-@router.post("/dag/panel/getDSLJson")
+@router.post("/dag/panel/getDSLJson", tags=["DAG Design"])
 async def get_dag_Json_api(
     dag_task_id: str,
     current_user=Depends(get_current_user),
@@ -193,7 +193,7 @@ async def get_dag_Json_api(
             "code": 500,
         }
 
-@router.get("/dag/skill/getSkillInfo")
+@router.get("/dag/skill/getSkillInfo", tags=["Skill Management"])
 async def get_skill_info_api(
     skill_id: str,
     with_skill_json: bool = False,
@@ -217,7 +217,7 @@ async def get_skill_info_api(
         }
 
 
-@router.get("/dag/skill/getSkillFile")
+@router.get("/dag/skill/getSkillFile", tags=["Skill Management"])
 async def get_skill_file_api(
     skill_id: str,
     path: str,
@@ -244,7 +244,7 @@ async def get_skill_file_api(
         }
 
 
-@router.post("/dag/skill/saveSkillFile")
+@router.post("/dag/skill/saveSkillFile", tags=["Skill Management"])
 async def save_skill_file_api(
     skill_id: str = Body(..., description="dag_skills表中的skill_id"),
     path: str = Body(..., description="基于工作区目录的相对文件路径"),
@@ -272,7 +272,7 @@ async def save_skill_file_api(
         }
 
 
-@router.get("/dag/skill/listSkills")
+@router.get("/dag/skill/listSkills", tags=["Skill Management"])
 async def list_skills_api(
     current_user=Depends(get_current_user),
     page: int = None,
@@ -309,7 +309,7 @@ async def list_skills_api(
         }
 
 
-@router.get("/dag/panel/getDSLJsonByMessageId")
+@router.get("/dag/panel/getDSLJsonByMessageId", tags=["DAG Design"])
 async def get_json_by_message_id(
     message_id: str,
     current_user=Depends(get_current_user),
@@ -333,7 +333,7 @@ async def get_json_by_message_id(
         }
 
 
-@router.get("/dag/skill/getSkillTypeCounts")
+@router.get("/dag/skill/getSkillTypeCounts", tags=["Skill Management"])
 async def get_skill_type_counts_api():
     try:
         data = get_skill_type_counts()
@@ -349,7 +349,7 @@ async def get_skill_type_counts_api():
         }
 
 
-@router.post("/dag/skill/removeLocalSkill")
+@router.post("/dag/skill/removeLocalSkill", tags=["Skill Management"])
 async def remove_local_skill_api(
     skill_id: str = Body(..., description="dag_skills表中的skill_id"),
     current_user=Depends(get_current_user),
@@ -375,7 +375,7 @@ async def remove_local_skill_api(
         }
 
 
-@router.post("/dag/skill/enableLocalSkill")
+@router.post("/dag/skill/enableLocalSkill", tags=["Skill Management"])
 async def enable_local_skill_api(
     skill_id: str = Body(..., description="dag_skills表中的skill_id"),
     current_user=Depends(get_current_user),
@@ -401,7 +401,7 @@ async def enable_local_skill_api(
         }
 
 
-@router.get("/dag/skill/downloadSkillPackage")
+@router.get("/dag/skill/downloadSkillPackage", tags=["Skill Management"])
 async def download_skill_package_api(
     skill_id: str,
     current_user=Depends(get_current_user),
@@ -427,7 +427,7 @@ async def download_skill_package_api(
         }
 
 
-@router.post("/dag/skill/uploadPackage")
+@router.post("/dag/skill/uploadPackage", tags=["Skill Management"])
 async def upload_skill_package_api(
     file: UploadFile = File(..., description="skill zip压缩包"),
     current_user=Depends(get_current_user),
@@ -454,7 +454,7 @@ async def upload_skill_package_api(
         }
 
 
-@router.post("/dag/panel/toDSLJson")
+@router.post("/dag/panel/toDSLJson", tags=["DAG Design"])
 async def to_dsl_json_api(
     dag_json: dict = Body(..., description="简易版 DAG JSON"),
     message_id: str = Body(None, description="消息id，可为空"),
@@ -476,7 +476,7 @@ async def to_dsl_json_api(
         }
 
 
-@router.post("/dag/panel/toDagJson")
+@router.post("/dag/panel/toDagJson", tags=["DAG Design"])
 async def to_dag_json_api(
     dsl_json: dict = Body(..., description="画板 DSL JSON"),
     current_user=Depends(get_current_user),

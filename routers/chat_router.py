@@ -16,7 +16,7 @@ from runtime.planner_engine import PlannerEngine
 from runtime.workspace_manager import WorkspaceManager
 from services.dataspace_source_service import check_dataspace_source_file
 
-router = APIRouter()
+router = APIRouter(tags=["Chat & Sessions"])
 log = logging.getLogger("flow.api")
 
 class ChatRequest(BaseModel):

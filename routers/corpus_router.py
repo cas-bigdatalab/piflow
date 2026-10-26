@@ -98,7 +98,7 @@ class RustFSMountInfoRequest(BaseModel):
     fileName: str
 
 
-@router.post("/corpus/connector/list")
+@router.post("/corpus/connector/list", tags=["Corpus Connectors"])
 async def list_corpus_connectors_api(req: CorpusConnectorListRequest):
     try:
         result = list_connector_details(
@@ -122,7 +122,7 @@ async def list_corpus_connectors_api(req: CorpusConnectorListRequest):
     }
 
 
-@router.post("/corpus/dataset/list")
+@router.post("/corpus/dataset/list", tags=["Corpus Datasets"])
 async def list_corpus_datasets_api(req: CorpusDatasetListRequest):
     try:
         result = list_dataset_details(
@@ -146,7 +146,7 @@ async def list_corpus_datasets_api(req: CorpusDatasetListRequest):
     }
 
 
-@router.post("/corpus/dataset/detail")
+@router.post("/corpus/dataset/detail", tags=["Corpus Datasets"])
 async def get_corpus_dataset_detail_api(req: CorpusDatasetDetailRequest):
     try:
         result = get_dataset_detail(req.datasetId)
@@ -164,7 +164,7 @@ async def get_corpus_dataset_detail_api(req: CorpusDatasetDetailRequest):
     }
 
 
-@router.post("/corpus/rustfs/service-account")
+@router.post("/corpus/rustfs/service-account", tags=["Corpus Storage"])
 async def create_rustfs_service_account_api(req: RustFSServiceAccountRequest):
     try:
         result = create_rustfs_temporary_credentials(
@@ -184,7 +184,7 @@ async def create_rustfs_service_account_api(req: RustFSServiceAccountRequest):
     }
 
 
-@router.post("/corpus/rustfs/mount-info")
+@router.post("/corpus/rustfs/mount-info", tags=["Corpus Storage"])
 async def get_rustfs_mount_info_api(req: RustFSMountInfoRequest):
     try:
         result = build_rustfs_mount_info(req.fileName)
@@ -201,7 +201,7 @@ async def get_rustfs_mount_info_api(req: RustFSMountInfoRequest):
 
 
 @router.get("/dataset/downloadDatasetFileAsJsonl/{cstr}", include_in_schema=False)
-@router.get("/corpus/dataset/download-file-jsonl/{cstr}")
+@router.get("/corpus/dataset/download-file-jsonl/{cstr}", tags=["Corpus Datasets"])
 async def get_corpus_dataset_file_jsonl_api(cstr: str):
     try:
         result = get_dataset_file_jsonl(cstr)
@@ -214,7 +214,7 @@ async def get_corpus_dataset_file_jsonl_api(cstr: str):
     return {"code": 200, "result": result}
 
 
-@router.post("/corpus/connector/save")
+@router.post("/corpus/connector/save", tags=["Corpus Connectors"])
 @router.post("/dataset.connector.save", include_in_schema=False)
 async def save_corpus_connector_api(payload: dict[str, Any] = Body(...)):
     try:
@@ -227,7 +227,7 @@ async def save_corpus_connector_api(payload: dict[str, Any] = Body(...)):
     return {"code": 200, "result": result}
 
 
-@router.post("/corpus/connector/update")
+@router.post("/corpus/connector/update", tags=["Corpus Connectors"])
 @router.post("/dataset.connector.update", include_in_schema=False)
 async def update_corpus_connector_api(payload: dict[str, Any] = Body(...)):
     try:
@@ -240,7 +240,7 @@ async def update_corpus_connector_api(payload: dict[str, Any] = Body(...)):
     return {"code": 200, "result": result}
 
 
-@router.get("/corpus/connector/delete")
+@router.get("/corpus/connector/delete", tags=["Corpus Connectors"])
 @router.get("/dataset.connector.delete", include_in_schema=False)
 async def delete_corpus_connector_api(id: str = Query(...)):
     try:
@@ -253,7 +253,7 @@ async def delete_corpus_connector_api(id: str = Query(...)):
     return {"code": 200, "result": result}
 
 
-@router.get("/corpus/connector/disable")
+@router.get("/corpus/connector/disable", tags=["Corpus Connectors"])
 @router.get("/dataset.connector.disable", include_in_schema=False)
 async def disable_corpus_connector_api(id: str = Query(...)):
     try:
@@ -266,7 +266,7 @@ async def disable_corpus_connector_api(id: str = Query(...)):
     return {"code": 200, "result": result}
 
 
-@router.get("/corpus/connector/detail")
+@router.get("/corpus/connector/detail", tags=["Corpus Connectors"])
 @router.get("/dataset.connector.detail", include_in_schema=False)
 async def get_corpus_connector_detail_api(id: str = Query(...)):
     try:
@@ -279,7 +279,7 @@ async def get_corpus_connector_detail_api(id: str = Query(...)):
     return {"code": 200, "result": result}
 
 
-@router.get("/corpus/connector/latency")
+@router.get("/corpus/connector/latency", tags=["Corpus Connectors"])
 @router.get("/dataset.connector.latency", include_in_schema=False)
 async def get_corpus_connector_latency_api(id: str = Query(...)):
     try:
@@ -292,7 +292,7 @@ async def get_corpus_connector_latency_api(id: str = Query(...)):
     return {"code": 200, "result": result}
 
 
-@router.get("/corpus/connector/enable")
+@router.get("/corpus/connector/enable", tags=["Corpus Connectors"])
 @router.get("/dataset.connector.enable", include_in_schema=False)
 async def enable_corpus_connector_api(id: str = Query(...)):
     try:
@@ -305,7 +305,7 @@ async def enable_corpus_connector_api(id: str = Query(...)):
     return {"code": 200, "result": result}
 
 
-@router.get("/corpus/connector/tree")
+@router.get("/corpus/connector/tree", tags=["Corpus Connectors"])
 @router.get("/dataset.connector.tree", include_in_schema=False)
 async def get_corpus_connector_tree_api():
     try:

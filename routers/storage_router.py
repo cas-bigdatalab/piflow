@@ -32,7 +32,7 @@ class CreateJuicefsDirectoryRequest(BaseModel):
     dir_path: str
 
 log = logging.getLogger("flow.api")
-router = APIRouter()
+router = APIRouter(tags=["Object Storage"])
 
 @router.post("/storage/save")
 async def save_storage_file(req: SaveStorageFileRequest):

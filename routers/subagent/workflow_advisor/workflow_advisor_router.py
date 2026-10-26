@@ -14,7 +14,7 @@ from runtime.skill_manage import get_generating_skill_by_thread_id
 from security.auth_dependency import get_current_user
 from services.dag_panel_service import get_dag_skills_by_condition
 
-router = APIRouter(prefix="/workflow-advisor", tags=["workflow-advisor"])
+router = APIRouter(prefix="/workflow-advisor", tags=["Workflow Advisor"])
 
 
 def _encode_sse(data: dict, event: str | None = None) -> str:

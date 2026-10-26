@@ -5,7 +5,7 @@ from schemas.auth_schema import LoginRequest
 
 from services.auth_service import login
 
-router = APIRouter()
+router = APIRouter(tags=["Authentication"])
 
 
 @router.post("/login")

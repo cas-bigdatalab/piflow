@@ -10,7 +10,7 @@ from services.community_service import (
     upload_community_skill,
 )
 
-router = APIRouter()
+router = APIRouter(tags=["Community Skills"])
 
 
 @router.get("/community/skills/list")
