@@ -46,12 +46,16 @@ def get_user_dag_tasks(
     page_size: int = 20,
     keyword: str = None,
 ) -> dict:
-    result = list_dag_tasks(
-        create_user_id=create_user_id,
-        page=page,
-        page_size=page_size,
-        keyword=keyword,
-    )
+    try:
+        result = list_dag_tasks(
+            create_user_id=create_user_id,
+            page=page,
+            page_size=page_size,
+            keyword=keyword,
+        )
+    except Exception as e:
+        log.exception("get_user_dag_tasks failed: %s", e)
+        return {"success": False, "message": str(e)}
     return result
 
 

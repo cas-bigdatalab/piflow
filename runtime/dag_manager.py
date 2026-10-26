@@ -13,7 +13,7 @@ from schemas.dag.dag_node_schema import DagNode
 from schemas.dag.dag_obs import DagObs
 from schemas.dag.dag_param_binding_schema import DagParamBinding
 from schemas.dag.dag_skill_schema import DagSkill
-from schemas.dag.dag_task_schema import DagTask
+from schemas.dag.dag_task_schema import DagTask, TaskStatus
 
 
 def init_dag_db():
@@ -417,17 +417,17 @@ def list_dag_tasks(
     try:
         with closing(get_connection()) as conn:
             with conn.cursor(cursor_factory=RealDictCursor) as cursor:
-                conditions = ["is_deleted = 0", "create_user_id = %s"]
+                conditions = ["dt.is_deleted = 0", "dt.create_user_id = %s"]
                 params = [create_user_id]
 
                 if keyword:
-                    conditions.append("dag_task_name LIKE %s")
+                    conditions.append("dt.dag_task_name LIKE %s")
                     params.append(f"%{keyword}%")
 
                 where = " AND ".join(conditions)
 
                 cursor.execute(
-                    f"SELECT COUNT(*) AS total FROM dag_task WHERE {where}",
+                    f"SELECT COUNT(*) AS total FROM dag_task dt WHERE {where}",
                     params,
                 )
                 total = cursor.fetchone()["total"]
@@ -435,10 +435,10 @@ def list_dag_tasks(
                 offset = (page - 1) * page_size
                 cursor.execute(
                     f"""
-                    SELECT id, dag_task_id, dag_task_name, message_id,
-                           description, create_user_id, is_deleted,
-                           dag_task_type, create_time, update_time
-                    FROM dag_task
+                    SELECT dt.id, dt.dag_task_id, dt.dag_task_name, dt.message_id,
+                           dt.description, dt.create_user_id, dt.is_deleted,
+                           dt.dag_task_type, dt.create_time, dt.update_time, pfr.status, pfr.finished_at
+                    FROM dag_task dt left join piflow_flow_run pfr on dt.dag_task_id = pfr.flow_uuid
                     WHERE {where}
                     ORDER BY update_time DESC
                     LIMIT %s OFFSET %s
@@ -459,6 +459,7 @@ def list_dag_tasks(
                         dag_task_type=row.get("dag_task_type", 0),
                         create_time=row.get("create_time"),
                         update_time=row.get("update_time"),
+                        task_status=TaskStatus(row.get("status"),row.get("finished_at"))
                     )
                     for row in rows
                 ]
