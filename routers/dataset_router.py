@@ -1,4 +1,5 @@
 import logging
+from datetime import datetime
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 
@@ -6,12 +7,34 @@ from security.auth_dependency import get_current_user
 from services.dataset_service import (
     get_dataset_detail,
     list_dataset_files,
+    list_dataset_files_by_cstr,
     list_datasets,
     preview_dataset_file,
 )
 
 log = logging.getLogger("flow.api")
 router = APIRouter(tags=["Datasets"])
+
+
+@router.get("/dataset.files", tags=["Dataset Files"])
+async def get_dataset_files_api(
+    cstr: str = Query(..., description="数据集 CSTR"),
+    current_user=Depends(get_current_user),
+):
+    try:
+        data = list_dataset_files_by_cstr(cstr)
+    except ValueError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except Exception:
+        log.exception("failed to list RustFS dataset files cstr=%s", cstr)
+        raise HTTPException(status_code=500, detail="failed to list dataset files")
+
+    return {
+        "code": 200,
+        "message": "OK",
+        "data": data,
+        "timestamp": int(datetime.now().timestamp() * 1000),
+    }
 
 
 @router.get("/datasets/list")

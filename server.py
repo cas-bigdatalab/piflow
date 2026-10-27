@@ -102,6 +102,7 @@ app = FastAPI(
         {"name": "Workflow Advisor", "description": "工作流顾问对话及技能生成状态接口。"},
         {"name": "Community Skills", "description": "社区技能的查询、上传、安装和移除接口。"},
         {"name": "Datasets", "description": "数据集列表、详情、文件和预览接口。"},
+        {"name": "Dataset Files", "description": "RustFS 数据集实体文件列表接口。"},
         {"name": "Corpus Connectors", "description": "语料连接器的查询、配置、状态和连通性接口。"},
         {"name": "Corpus Datasets", "description": "语料数据集的查询、详情和文件下载接口。"},
         {"name": "Corpus Storage", "description": "语料对象存储临时凭证与挂载信息接口。"},

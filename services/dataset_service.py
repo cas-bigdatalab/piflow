@@ -3,14 +3,18 @@
 from __future__ import annotations
 
 import json
+import hashlib
 import logging
 import tarfile
 from datetime import date, datetime
 from pathlib import Path
 from typing import Any, Optional
+from urllib.parse import urlparse
 
+from minio import Minio
 from openpyxl import load_workbook
 
+from infra.config_loader import get_settings
 from runtime.dataset_manager import (
     DATASET_FILE_ABS_DIR,
     DATASET_FILE_REL_DIR,
@@ -20,6 +24,91 @@ from runtime.dataset_manager import (
 )
 
 log = logging.getLogger("flow.dataset_service")
+
+
+def list_dataset_files_by_cstr(cstr: str) -> list[dict[str, Any]]:
+    """List RustFS files for a dataset using only its CSTR identifier."""
+    normalized_cstr = (cstr or "").strip()
+    if not normalized_cstr:
+        raise ValueError("cstr is required")
+
+    dataset = get_dataset_by_cstr(normalized_cstr) or {}
+    storage = _RustFsDatasetStorage()
+    objects = storage.list_dataset_objects(normalized_cstr)
+    if not objects:
+        raise ValueError(f"dataset file not found for cstr={normalized_cstr}")
+
+    files = []
+    for object_name, object_info in objects:
+        if object_name.endswith(".sha512"):
+            continue
+        file_name = Path(object_name).name
+        hash_key = f"{object_name}.sha512"
+        hash_exists = storage.object_exists(hash_key)
+        download_url = storage.object_url(object_name)
+        hash_url = storage.object_url(hash_key) if hash_exists else None
+        files.append({
+            "algorithm": "SHA512",
+            "cstr": normalized_cstr,
+            "datasetId": None,
+            "downloadHashUrl": None,
+            "downloadUrl": None,
+            "fileName": file_name,
+            "from": None,
+            "hash": hash_url,
+            "id": dataset.get("_id"),
+            "path": normalized_cstr,
+            "requestTime": None,
+            "s3Path": object_name,
+            "size": str(getattr(object_info, "size", 0)),
+            "status": str(dataset.get("status")) if dataset.get("status") is not None else None,
+            "title": dataset.get("title"),
+            "type": dataset.get("type"),
+            "updateTime": _format_dataset_datetime(dataset.get("update_at")),
+            "url": download_url,
+        })
+    return files
+
+
+class _RustFsDatasetStorage:
+    bucket = "dataset-files"
+
+    def __init__(self):
+        config = get_settings().rustfs_admin
+        parsed = urlparse(str(config.base_url or "").strip())
+        if not parsed.hostname:
+            raise ValueError("rustfs_admin.base_url is required")
+        self.endpoint = parsed.netloc
+        self.scheme = parsed.scheme or "http"
+        self.client = Minio(
+            self.endpoint,
+            access_key=config.access_key,
+            secret_key=config.secret_key,
+            secure=self.scheme == "https",
+        )
+
+    def list_dataset_objects(self, cstr: str):
+        prefixes = [f"datasets/{cstr}/", f"{cstr}/"]
+        result = []
+        seen = set()
+        for prefix in prefixes:
+            for item in self.client.list_objects(self.bucket, prefix=prefix, recursive=True):
+                name = str(getattr(item, "object_name", "") or "")
+                if not name or name in seen or getattr(item, "is_dir", False):
+                    continue
+                seen.add(name)
+                result.append((name, item))
+        return sorted(result, key=lambda entry: entry[0])
+
+    def object_exists(self, object_name: str) -> bool:
+        try:
+            self.client.stat_object(self.bucket, object_name)
+            return True
+        except Exception:
+            return False
+
+    def object_url(self, object_name: str) -> str:
+        return f"{self.scheme}://{self.endpoint}/{self.bucket}/{object_name}"
 
 
 def list_dataset_files(dir_path: str = "") -> dict:
