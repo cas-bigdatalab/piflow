@@ -34,7 +34,9 @@ def list_dataset_files_by_cstr(cstr: str) -> list[dict[str, Any]]:
 
     dataset = get_dataset_by_cstr(normalized_cstr) or {}
     storage = _RustFsDatasetStorage()
-    objects = storage.list_dataset_objects(normalized_cstr)
+    # RustFS object keys are case-sensitive; uploaded dataset prefixes use
+    # lowercase while the public cstr may be uppercase.
+    objects = storage.list_dataset_objects(normalized_cstr.lower())
     if not objects:
         raise ValueError(f"dataset file not found for cstr={normalized_cstr}")
 
