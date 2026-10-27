@@ -85,7 +85,7 @@ def list_datasets(
     dataset_type: str = "",
 ) -> dict:
     """分页查询数据集列表，download_path 非空的优先排前。"""
-    return list_datasets_by_condition(
+    result = list_datasets_by_condition(
         page=page,
         page_size=page_size,
         title=title or None,
@@ -93,6 +93,8 @@ def list_datasets(
         source=source or None,
         dataset_type=dataset_type or None,
     )
+    result["data"] = [serialize_dataset(row) for row in result["data"]]
+    return result
 
 
 def get_dataset_detail(cstr: str) -> dict:
@@ -100,7 +102,81 @@ def get_dataset_detail(cstr: str) -> dict:
     dataset = get_dataset_by_cstr(cstr)
     if not dataset:
         raise ValueError(f"dataset not found or deleted: cstr={cstr}")
-    return dataset
+    return serialize_dataset(dataset)
+
+
+def serialize_dataset(row: dict[str, Any]) -> dict[str, Any]:
+    """Convert an internal dataset row to the public dataset contract.
+
+    The database schema intentionally remains unchanged. Fields not currently
+    persisted by the local dataset source are exposed as ``None`` so list and
+    detail responses have the same shape as the upstream dataset object.
+    ``size`` is stored and exposed in KB for this API contract.
+    """
+    return {
+        "author": row.get("author"),
+        "connectorId": row.get("connector_id"),
+        "copyRight": row.get("copy_right"),
+        "corpusType": row.get("corpus_type"),
+        "cover": row.get("cover"),
+        "cstr": row.get("cstr"),
+        "dataSetId": row.get("data_set_id"),
+        "description": row.get("description"),
+        "descriptionEn": row.get("description_en"),
+        "doi": row.get("doi"),
+        "downloads": row.get("downloads"),
+        "field": row.get("field"),
+        "fileNumber": row.get("file_number"),
+        "from": row.get("from_id"),
+        "fromList": row.get("from_list"),
+        "fromName": row.get("from_name"),
+        "fundingProject": row.get("funding_project"),
+        "geographicCoverage": row.get("geographic_coverage"),
+        "id": row.get("_id"),
+        "keywords": row.get("keywords"),
+        "keywordsEn": row.get("keywords_en"),
+        "language": row.get("language"),
+        "number": row.get("number"),
+        "publishAt": _format_dataset_datetime(row.get("publish_at")),
+        "publisher": row.get("publisher"),
+        "pushAt": _format_dataset_datetime(row.get("push_at")),
+        "rawFormat": row.get("raw_format"),
+        "receiveAt": _format_dataset_datetime(row.get("receive_at")),
+        "sharingMethods": row.get("sharing_methods"),
+        "size": _format_size_kb(row.get("size")),
+        "source": row.get("source"),
+        "sources": row.get("sources"),
+        "status": row.get("status"),
+        "subject": row.get("subject"),
+        "temporal": row.get("temporal"),
+        "title": row.get("title"),
+        "titleEn": row.get("title_en"),
+        "trendingScore": row.get("trending_score"),
+        "type": row.get("type"),
+        "unit": "KB",
+        "updateAt": _format_dataset_datetime(row.get("update_at")),
+        "usage": row.get("usage"),
+        "version": row.get("version"),
+    }
+
+
+def _format_dataset_datetime(value: Any) -> str | None:
+    if value is None:
+        return None
+    if isinstance(value, datetime):
+        return value.strftime("%Y-%m-%d %H:%M:%S")
+    if isinstance(value, date):
+        return value.isoformat()
+    return str(value)
+
+
+def _format_size_kb(value: Any) -> str | None:
+    if value is None or value == "":
+        return None
+    try:
+        return f"{float(value):.2f}"
+    except (TypeError, ValueError):
+        return str(value)
 
 
 def preview_dataset_file(cstr: str) -> dict:
