@@ -319,6 +319,9 @@ def init_dataset_from_csv(csv_path: Optional[str] = None) -> int:
 def list_datasets_by_condition(
     page: int = 1,
     page_size: int = 20,
+    keyword: Optional[str] = None,
+    field: Optional[str] = None,
+    corpus_type: Optional[str] = None,
     title: Optional[str] = None,
     publisher: Optional[str] = None,
     source: Optional[str] = None,
@@ -326,7 +329,8 @@ def list_datasets_by_condition(
 ) -> dict:
     """分页查询未被删除的 dataset。
 
-    筛选条件：title 模糊匹配，publisher / source / type 精确匹配，均可为空。
+    筛选条件：keyword 模糊匹配 title/cstr/source；field、corpus_type、
+    publisher、source、type 精确匹配，均可为空。title 作为旧参数保留。
     排序：download_path 非空的记录优先排在前面，其余按 id 升序稳定排序。
 
     Returns:
@@ -335,6 +339,16 @@ def list_datasets_by_condition(
     conditions = ["is_deleted = 0"]
     params: list = []
 
+    if keyword:
+        conditions.append("(title ILIKE %s OR cstr ILIKE %s OR source ILIKE %s)")
+        keyword_pattern = f"%{keyword}%"
+        params.extend([keyword_pattern, keyword_pattern, keyword_pattern])
+    if field:
+        conditions.append("field = %s")
+        params.append(field)
+    if corpus_type:
+        conditions.append("corpus_type = %s")
+        params.append(corpus_type)
     if title:
         conditions.append("title ILIKE %s")
         params.append(f"%{title}%")

@@ -170,6 +170,9 @@ def list_dataset_files(dir_path: str = "") -> dict:
 def list_datasets(
     page: int = 1,
     page_size: int = 20,
+    keyword: str = "",
+    field: str = "",
+    corpus_type: str = "",
     title: str = "",
     publisher: str = "",
     source: str = "",
@@ -179,6 +182,9 @@ def list_datasets(
     result = list_datasets_by_condition(
         page=page,
         page_size=page_size,
+        keyword=keyword or None,
+        field=field or None,
+        corpus_type=corpus_type or None,
         title=title or None,
         publisher=publisher or None,
         source=source or None,
