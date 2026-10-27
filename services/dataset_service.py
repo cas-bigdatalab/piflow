@@ -2,17 +2,15 @@
 
 from __future__ import annotations
 
-import json
 import hashlib
 import logging
 import tarfile
 from datetime import date, datetime
 from pathlib import Path
-from typing import Any, Optional
+from typing import Any
 from urllib.parse import urlparse
 
 from minio import Minio
-from openpyxl import load_workbook
 
 from infra.config_loader import get_settings
 from runtime.dataset_manager import (
@@ -276,13 +274,22 @@ def _format_size_kb(value: Any) -> str | None:
         return str(value)
 
 
-def preview_dataset_file(cstr: str) -> dict:
-    """预览数据集实体文件内容，返回 {"mode": "preview", "data": ...}。
+def preview_dataset_file(
+    cstr: str,
+    fileld: str | None = None,
+    page: int = 1,
+    page_size: int = 20,
+) -> dict:
+    """Return a directory-style view of a local XLSX or TAR dataset file.
 
-    - tar 包：解析 tar 包，返回其中一个 json 文件的解析内容
-    - xlsx：解析表格，返回结构化内容
-    其余类型暂不支持。
+    ``fileld`` is deliberately kept with the public API's spelling. For an
+    archive it is the virtual member path returned in a directory node.
     """
+    if page < 1:
+        raise ValueError("page must be positive")
+    if page_size < 1:
+        raise ValueError("page_size must be positive")
+
     dataset = get_dataset_by_cstr(cstr)
     if not dataset:
         raise ValueError(f"dataset not found or deleted: cstr={cstr}")
@@ -296,14 +303,27 @@ def preview_dataset_file(cstr: str) -> dict:
         raise ValueError(f"dataset file not found on disk: {download_path}")
 
     suffix = file_path.suffix.lower()
-    if suffix == ".tar":
-        data = _parse_tar_preview(file_path)
+    if suffix in {".tar", ".gz", ".tgz", ".bz2", ".xz", ".zst"}:
+        nodes = _list_tar_nodes(file_path, cstr, fileld)
     elif suffix == ".xlsx":
-        data = _parse_xlsx_preview(file_path)
+        if fileld:
+            raise ValueError("xlsx preview has no child directories")
+        nodes = [_local_file_node(file_path, cstr)]
     else:
         raise ValueError(f"preview only supports tar and xlsx files, got: {suffix or 'unknown'}")
 
-    return {"mode": "preview", "data": data}
+    start = (page - 1) * page_size
+    nodes = nodes[start:start + page_size]
+
+    return {
+        "mode": "directory",
+        "data": {
+            "code": 200,
+            "message": "OK",
+            "data": nodes,
+            "timestamp": int(datetime.now().timestamp() * 1000),
+        },
+    }
 
 
 def _resolve_dataset_file_path(download_path: str) -> Path:
@@ -325,83 +345,101 @@ def _resolve_dataset_file_path(download_path: str) -> Path:
     return path
 
 
-def _parse_tar_preview(file_path: Path) -> Any:
-    """解析 tar 包，返回其中一个 json 文件的解析内容（按成员名排序取第一个）。"""
-    with tarfile.open(file_path, mode="r:*") as archive:
-        json_members = sorted(
-            (m for m in archive.getmembers() if m.isfile() and m.name.lower().endswith(".json")),
-            key=lambda m: m.name,
-        )
-        if not json_members:
-            raise ValueError(f"no json file found inside tar: {file_path.name}")
-
-        extracted = archive.extractfile(json_members[0])
-        if extracted is None:
-            raise ValueError(f"failed to read json member from tar: {json_members[0].name}")
-        payload = extracted.read()
-
-    parsed = _try_parse_json_or_jsonl(payload)
-    if parsed is None:
-        raise ValueError(f"invalid json content in tar member: {json_members[0].name}")
-    return parsed
-
-
-def _try_parse_json_or_jsonl(payload: bytes) -> Any:
-    """解析 json 内容；整体解析失败时退化为逐行 jsonl 解析。"""
-    try:
-        text = payload.decode("utf-8").strip()
-    except UnicodeDecodeError:
-        return None
-    if not text:
-        return None
-
-    try:
-        return json.loads(text)
-    except json.JSONDecodeError:
-        lines: list[Any] = []
-        try:
-            for line in text.splitlines():
-                stripped = line.strip()
-                if stripped:
-                    lines.append(json.loads(stripped))
-        except json.JSONDecodeError:
-            return None
-        return lines or None
-
-
-def _parse_xlsx_preview(file_path: Path) -> dict:
-    """解析 xlsx，返回结构化内容（每个 sheet 的表头 + 数据行）。"""
-    workbook = load_workbook(file_path, read_only=True, data_only=True)
-    try:
-        sheets = []
-        for worksheet in workbook.worksheets:
-            headers: list = []
-            rows: list[list] = []
-            for index, row in enumerate(worksheet.iter_rows(values_only=True)):
-                cells = [_normalize_cell_value(cell) for cell in row]
-                if index == 0:
-                    headers = cells
-                else:
-                    rows.append(cells)
-            sheets.append(
-                {
-                    "sheet_name": worksheet.title,
-                    "headers": headers,
-                    "rows": rows,
-                }
-            )
-    finally:
-        workbook.close()
-
+def _node_base(cstr: str, *, file_id: str, name: str, parent_id: str | None,
+               path: str, is_file: bool, size: int | None) -> dict[str, Any]:
+    suffix = Path(name).suffix.lower().lstrip(".") if is_file else None
     return {
-        "file_type": "xlsx",
-        "file_name": file_path.name,
-        "sheets": sheets,
+        "datasetId": cstr,
+        "downloadUrl": None,
+        "fileId": file_id,
+        "id": None,
+        "isFile": is_file,
+        "name": name,
+        "parentId": parent_id,
+        "path": path,
+        "size": size,
+        "suffix": suffix,
+        "syncTime": None,
+        "time": None,
+        "type": None,
     }
 
 
-def _normalize_cell_value(value: Any) -> Any:
-    """把 openpyxl 单元格值转换为 JSON 可序列化的值。"""
-    if isinstance(value, (datetime, date)):
-        return value.isoformat()
-    return value
+def _local_file_node(file_path: Path, cstr: str) -> dict[str, Any]:
+    resolved = str(file_path.resolve())
+    return _node_base(
+        cstr,
+        file_id=resolved,
+        name=file_path.name,
+        parent_id=str(file_path.parent.resolve()),
+        path=resolved,
+        is_file=True,
+        size=file_path.stat().st_size,
+    )
+
+
+def _list_tar_nodes(file_path: Path, cstr: str, fileld: str | None) -> list[dict[str, Any]]:
+    """List immediate children of a virtual TAR directory without extracting it."""
+    requested = _normalize_member_path(fileld or "")
+    with tarfile.open(file_path, mode="r:*") as archive:
+        members = [m for m in archive.getmembers() if _normalize_member_path(m.name)]
+        member_paths = {_normalize_member_path(m.name): m for m in members}
+        directories = {path.rstrip("/") for path, member in member_paths.items() if member.isdir()}
+        for path in list(member_paths):
+            parts = path.split("/")
+            directories.update("/".join(parts[:index]) for index in range(1, len(parts)) if "/".join(parts[:index]))
+
+        if requested and requested not in directories:
+            if requested in member_paths and member_paths[requested].isfile():
+                raise ValueError("fileld points to a file and cannot be expanded")
+            raise ValueError(f"archive directory not found: {fileld}")
+
+        children: dict[str, tuple[bool, Any]] = {}
+        prefix = f"{requested}/" if requested else ""
+        for path, member in member_paths.items():
+            if not path.startswith(prefix):
+                continue
+            remainder = path[len(prefix):]
+            if not remainder:
+                continue
+            name = remainder.split("/", 1)[0]
+            child_path = f"{prefix}{name}".rstrip("/")
+            is_file = "/" not in remainder and member.isfile()
+            if child_path in children:
+                continue
+            children[child_path] = (is_file, member if is_file else None)
+
+        for directory in directories:
+            if not directory.startswith(prefix):
+                continue
+            remainder = directory[len(prefix):]
+            if not remainder:
+                continue
+            name = remainder.split("/", 1)[0]
+            child_path = f"{prefix}{name}".rstrip("/")
+            children.setdefault(child_path, (False, None))
+
+        archive_root = str(file_path.resolve())
+        result = []
+        for child_path in sorted(children, key=lambda value: ("/" in value[len(prefix):], value.lower())):
+            is_file, member = children[child_path]
+            result.append(_node_base(
+                cstr,
+                file_id=child_path,
+                name=Path(child_path).name,
+                parent_id=requested or archive_root,
+                path=child_path,
+                is_file=is_file,
+                size=int(member.size) if is_file and member is not None else None,
+            ))
+        return result
+
+
+def _normalize_member_path(value: str) -> str:
+    normalized = str(value or "").replace("\\", "/").strip("/")
+    if not normalized or normalized == ".":
+        return ""
+    parts = [part for part in normalized.split("/") if part not in {"", "."}]
+    if any(part == ".." for part in parts):
+        raise ValueError("fileld contains an invalid archive path")
+    return "/".join(parts)
