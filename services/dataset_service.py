@@ -274,12 +274,22 @@ def _format_size_kb(value: Any) -> str | None:
         return str(value)
 
 
-def preview_dataset_file(cstr: str, fileld: str | None = None) -> dict:
+def preview_dataset_file(
+    cstr: str,
+    fileld: str | None = None,
+    page: int = 1,
+    page_size: int = 20,
+) -> dict:
     """Return a directory-style view of a local XLSX or TAR dataset file.
 
     ``fileld`` is deliberately kept with the public API's spelling. For an
     archive it is the virtual member path returned in a directory node.
     """
+    if page < 1:
+        raise ValueError("page must be positive")
+    if page_size < 1:
+        raise ValueError("page_size must be positive")
+
     dataset = get_dataset_by_cstr(cstr)
     if not dataset:
         raise ValueError(f"dataset not found or deleted: cstr={cstr}")
@@ -301,6 +311,9 @@ def preview_dataset_file(cstr: str, fileld: str | None = None) -> dict:
         nodes = [_local_file_node(file_path, cstr)]
     else:
         raise ValueError(f"preview only supports tar and xlsx files, got: {suffix or 'unknown'}")
+
+    start = (page - 1) * page_size
+    nodes = nodes[start:start + page_size]
 
     return {
         "mode": "directory",

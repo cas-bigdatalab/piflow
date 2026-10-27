@@ -110,10 +110,12 @@ async def preview_dataset_api(
         default=None,
         description="目录节点 fileId；为空时查询数据集文件根目录",
     ),
+    page: int = Query(1, ge=1, description="页码，从 1 开始"),
+    page_size: int = Query(20, ge=1, le=100, description="每页节点数"),
     current_user=Depends(get_current_user),
 ):
     try:
-        result = preview_dataset_file(cstr, fileld=fileld)
+        result = preview_dataset_file(cstr, fileld=fileld, page=page, page_size=page_size)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     except Exception:
