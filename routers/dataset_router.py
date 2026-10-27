@@ -19,7 +19,6 @@ router = APIRouter(tags=["Datasets"])
 @router.get("/dataset.files", tags=["Dataset Files"])
 async def get_dataset_files_api(
     cstr: str = Query(..., description="数据集 CSTR"),
-    current_user=Depends(get_current_user),
 ):
     try:
         data = list_dataset_files_by_cstr(cstr)
