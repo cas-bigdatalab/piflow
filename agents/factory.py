@@ -15,6 +15,7 @@ from runtime.workspace_manager import WorkspaceManager
 from deepagents.backends.filesystem import FilesystemBackend
 from agents.subagent.skill_creator.factory import override_factory_prompt
 from agents.subagent.skill_creator.prompt import build_skill_creator_route_prompt_block
+from agents.subagent.dataset_assistant.prompt import build_dataset_assistant_route_prompt_block
 
 from langgraph.checkpoint.memory import MemorySaver
 from langgraph.store.memory import InMemoryStore
@@ -123,7 +124,10 @@ class AgentFactory:
 
         # 把工具能力注入 system prompt
         system_prompt = build_system_prompt(
-            extra_sections=[build_skill_creator_route_prompt_block()]
+            extra_sections=[
+                build_skill_creator_route_prompt_block(),
+                build_dataset_assistant_route_prompt_block(),
+            ]
         )
 
         # -----------------------------

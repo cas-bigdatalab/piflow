@@ -719,7 +719,7 @@ def list_dag_skills_by_type(
                 if is_type_filter:
                     order_by = "ORDER BY skill_type, skill_name"
                 else:
-                    order_by = "ORDER BY CASE WHEN disciplinary_field = '生态' THEN 0 ELSE 1 END, skill_name"
+                    order_by = "ORDER BY CASE WHEN disciplinary_field = '化工' THEN 0 ELSE 1 END, skill_name"
 
                 select_cols = """
                     SELECT id, skill_id, skill_name, name_zh, description, skill_path, file_path,

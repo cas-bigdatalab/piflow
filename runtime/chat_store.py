@@ -320,7 +320,15 @@ def get_messages(thread_id: str, limit: int = 50) -> List[Dict]:
     cursor = conn.cursor(cursor_factory=RealDictCursor)
 
     cursor.execute(
-        "SELECT id, role, content FROM messages WHERE thread_id=%s ORDER BY id ASC LIMIT %s",
+        """
+        SELECT id, role, content FROM (
+            SELECT id, role, content FROM messages
+            WHERE thread_id=%s
+            ORDER BY id DESC
+            LIMIT %s
+        ) AS recent
+        ORDER BY id ASC
+        """,
         (thread_id, limit),
     )
 
@@ -335,7 +343,15 @@ def get_content_messages(thread_id: str, limit: int = 50) -> List[Dict]:
     cursor = conn.cursor(cursor_factory=RealDictCursor)
 
     cursor.execute(
-        "SELECT id, role, content FROM messages WHERE thread_id=%s AND role != 'system' ORDER BY id ASC LIMIT %s",
+        """
+        SELECT id, role, content FROM (
+            SELECT id, role, content FROM messages
+            WHERE thread_id=%s AND role != 'system'
+            ORDER BY id DESC
+            LIMIT %s
+        ) AS recent
+        ORDER BY id ASC
+        """,
         (thread_id, limit),
     )
 
