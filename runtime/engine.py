@@ -10,6 +10,11 @@ from agents.factory import AgentFactory
 from agents.skill_planner.factory import SkillPlannerAgentFactory
 from agents.subagent.skill_creator.factory import SkillCreatorAgentFactory
 from agents.subagent.skill_creator.prompt import is_skill_creator_route_marker, strip_route_marker
+from agents.subagent.dataset_assistant.factory import DatasetAssistantAgentFactory
+from agents.subagent.dataset_assistant.prompt import (
+    is_dataset_assistant_route_marker,
+    strip_dataset_route_marker,
+)
 from agents.subagent.workflow_advisor.factory import AdvisorAgentFactory
 from infra.config_loader import get_settings
 from infra.env_loader import load_dotenv_file
@@ -18,6 +23,7 @@ from mcp_runtime.mcp_runtime import MCPRuntime
 from runtime.chat_store import ensure_thread_access, save_message, update_thread_time, init_db, \
     get_content_messages, get_chat_files_by_message
 from runtime.dag_manager import init_dag_db
+from runtime.dag_validation import build_pipeline_correction_message, validate_pipeline_answer
 from runtime.piflow_adapter import init_piflow_run_tracking_db
 from runtime.schedule.repository import init_schedule_tables
 from runtime.skill_manage import init_dag_skills_to_database
@@ -37,6 +43,18 @@ from services.subagent.skill_creator.handoff import (
     resolve_handoff_final_answer,
 )
 from services.subagent.skill_creator.service import SKILL_CREATOR_TASK, SkillCreatorService
+from services.subagent.dataset_assistant.handoff import (
+    DATASET_ASSISTANT_ROUTE_MARKER,
+    build_dataset_assistant_handoff_message,
+    build_dataset_preview_reply,
+    is_dataset_assistant_route_prefix,
+    resolve_dataset_handoff_final_answer,
+    should_pre_route_dataset_intent,
+)
+from services.subagent.dataset_assistant.service import (
+    DATASET_ASSISTANT_TASK,
+    DatasetAssistantService,
+)
 from services.subagent.workflow_advisor.advisor_service import WorkflowAdvisorService
 from services.user_service import init_default_user
 from tools.core.registry import registry
@@ -171,9 +189,13 @@ def _normalize_pipeline_answer_for_ui(text: str) -> str:
     return "\n\n".join(part for part in [prefix, fenced, suffix] if part)
 
 
+def _strip_all_route_markers(text: str) -> str:
+    return strip_dataset_route_marker(strip_route_marker(text))
+
+
 def _normalized_stream_delta(previous_text: str, current_text: str) -> tuple[str, str]:
-    previous_visible = strip_route_marker(_normalize_pipeline_answer_for_ui(previous_text))
-    current_visible = strip_route_marker(_normalize_pipeline_answer_for_ui(current_text))
+    previous_visible = _strip_all_route_markers(_normalize_pipeline_answer_for_ui(previous_text))
+    current_visible = _strip_all_route_markers(_normalize_pipeline_answer_for_ui(current_text))
 
     if current_visible.startswith(previous_visible):
         return current_visible[len(previous_visible):], current_visible
@@ -471,13 +493,37 @@ def _summarize_event(event: Any) -> dict[str, Any]:
 
 
 def _copy_messages(messages: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    return [
-        {
+    copied: list[dict[str, Any]] = []
+    for item in messages:
+        message: dict[str, Any] = {
             "role": item.get("role", ""),
             "content": item.get("content", ""),
         }
-        for item in messages
-    ]
+        # 保留消息 id，让 LangGraph 的 add_messages 按 id 覆盖而不是重复追加
+        if item.get("id"):
+            message["id"] = item["id"]
+        copied.append(message)
+    return copied
+
+
+async def _iter_agent_stream(
+    agent: Any,
+    input_message: dict[str, Any],
+    config: dict[str, Any],
+    *,
+    skip: bool = False,
+    stream_mode: Any = None,
+):
+    """代理 agent.astream，skip=True 时不产生任何事件（用于确定性预路由）。"""
+    if skip:
+        return
+
+    kwargs: dict[str, Any] = {"config": config}
+    if stream_mode is not None:
+        kwargs["stream_mode"] = stream_mode
+
+    async for stream_part in agent.astream(input_message, **kwargs):
+        yield stream_part
 
 
 class AgentEngine:
@@ -489,6 +535,8 @@ class AgentEngine:
         self.mcp_runtime = MCPRuntime(self.settings.mcp)
         self.skill_creator_agent = None
         self.skill_creator_service = None
+        self.dataset_assistant_agent = None
+        self.dataset_assistant_service = None
         self.workflow_advisor_agent = None
         self.workflow_advisor_service = None
 
@@ -521,6 +569,22 @@ class AgentEngine:
         self.skill_creator_agent = SkillCreatorAgentFactory.create_agent()
         self.skill_creator_service = SkillCreatorService(
             skill_creator_agent=self.skill_creator_agent,
+            emit_subagent_progress=self.emit_subagent_progress,
+            spawn_background_subagent=self.spawn_background_subagent,
+            log_stream_event=self._log_stream_event,
+            split_stream_part=_split_stream_part,
+            is_ai_message=_is_ai_message,
+            extract_reasoning_text=_extract_reasoning_text,
+            merge_text_delta=_merge_text_delta,
+            message_content_text=_message_content_text,
+            extract_reasoning_from_event=_extract_reasoning_from_event,
+            extract_final_response=_extract_final_response,
+            preview_text=_preview_text,
+        )
+
+        self.dataset_assistant_agent = DatasetAssistantAgentFactory.create_agent()
+        self.dataset_assistant_service = DatasetAssistantService(
+            dataset_assistant_agent=self.dataset_assistant_agent,
             emit_subagent_progress=self.emit_subagent_progress,
             spawn_background_subagent=self.spawn_background_subagent,
             log_stream_event=self._log_stream_event,
@@ -615,14 +679,18 @@ class AgentEngine:
             messages.append({
                 "role": item["role"],
                 "content": content,
+                # 稳定 id：同一历史消息在多轮/多次 astream 中只保留一份
+                "id": f"db-{item['id']}",
             })
 
         if not injected:
+            saved = save_message(user_id, thread_id, "user", message)
+            saved_id = saved.get("id") if isinstance(saved, dict) else None
             messages.append({
                 "role": "user",
                 "content": input_content,
+                "id": f"db-{saved_id}" if saved_id is not None else f"live-{request_id}",
             })
-            save_message(user_id, thread_id, "user", message)
 
         before_outputs = workspace.snapshot_downloadables()
 
@@ -694,6 +762,97 @@ class AgentEngine:
 
     def _is_skill_creator_route_stream_artifact(self, content: Any) -> bool:
         return is_skill_creator_route_prefix(_message_content_text(content))
+
+    def _is_dataset_route_response(self, content: Any) -> bool:
+        return is_dataset_assistant_route_marker(_message_content_text(content))
+
+    def _is_dataset_route_stream_artifact(self, content: Any) -> bool:
+        return is_dataset_assistant_route_prefix(_message_content_text(content))
+
+    def _is_route_stream_artifact(self, content: Any) -> bool:
+        return (
+            self._is_skill_creator_route_stream_artifact(content)
+            or self._is_dataset_route_stream_artifact(content)
+        )
+
+    def _reset_checkpoint(self, thread_id: str) -> None:
+        """清空上一轮 checkpoint。
+
+        历史上下文统一由数据库消息提供（最近 N 条），checkpoint 若继续跨轮累积，
+        会与数据库历史重复叠加，导致上下文无界增长并稀释 DAG 规划的约束。
+        """
+        agent = self.agent
+        checkpointer = getattr(agent, "checkpointer", None) if agent is not None else None
+        delete_thread = getattr(checkpointer, "delete_thread", None)
+        if not callable(delete_thread):
+            return
+        try:
+            delete_thread(thread_id)
+            log.info("checkpoint reset thread_id=%s", thread_id)
+        except Exception:
+            log.warning("checkpoint reset failed thread_id=%s", thread_id, exc_info=True)
+
+    async def _validate_and_repair_pipeline(
+        self,
+        agent: Any,
+        config: dict[str, Any],
+        base_messages: list[dict[str, Any]],
+        answer: str,
+        token_usage: dict[str, Any] | None,
+        request_id: str,
+    ) -> tuple[str, dict[str, Any] | None]:
+        """对最终答复做 DAG 参数校验，不通过时做一次确定性修正重试。
+
+        只校验 workspace 内已收录算子；内置/未收录算子直接跳过，避免误报干扰规划。
+        重试只收集事件、不产生流式增量，调用方通过 message 事件整体替换内容。
+        """
+        issues = validate_pipeline_answer(answer)
+        if not issues:
+            return answer, token_usage
+
+        log.warning(
+            "pipeline param validation failed request_id=%s issues=%s",
+            request_id,
+            " | ".join(issues),
+        )
+
+        repair_messages = _copy_messages(base_messages)
+        repair_messages.insert(0, build_pipeline_correction_message(issues))
+
+        repair_events: list[Any] = []
+        try:
+            async for event in agent.astream({"messages": repair_messages}, config=config):
+                repair_events.append(event)
+                self._log_stream_event(request_id, len(repair_events), event)
+        except Exception:
+            log.exception(
+                "pipeline param repair failed request_id=%s thread_id=%s",
+                request_id,
+                config.get("configurable", {}).get("thread_id", "-"),
+            )
+            return answer, token_usage
+
+        repaired, repaired_usage = _extract_final_response(repair_events)
+        repaired = _normalize_pipeline_answer_for_ui(repaired)
+        if not repaired:
+            return answer, token_usage
+
+        remaining = validate_pipeline_answer(repaired)
+        if remaining:
+            log.error(
+                "pipeline param validation still failed request_id=%s issues=%s",
+                request_id,
+                " | ".join(remaining),
+            )
+            if len(remaining) >= len(issues):
+                return answer, token_usage
+
+        log.info(
+            "pipeline param repaired request_id=%s remaining_issues=%s",
+            request_id,
+            len(remaining),
+        )
+        return repaired, repaired_usage or token_usage
 
     async def spawn_background_subagent(
         self,
@@ -773,12 +932,28 @@ class AgentEngine:
         agent = self.agent
         assert agent is not None
 
+        # 清理上一轮 checkpoint：历史只以数据库消息为准，避免重复叠加
+        self._reset_checkpoint(thread_id)
+
         events = []
         start_stream = time.time()
         event_count = 0
+        pre_route_dataset = should_pre_route_dataset_intent(message)
+        if pre_route_dataset:
+            log.info(
+                "dataset intent pre-routed request_id=%s thread_id=%s user_id=%s",
+                request_id,
+                thread_id,
+                user_id,
+            )
 
         try:
-            async for event in agent.astream(input_message, config=config):
+            async for event in _iter_agent_stream(
+                agent,
+                input_message,
+                config,
+                skip=pre_route_dataset,
+            ):
                 events.append(event)
                 event_count += 1
                 self._log_stream_event(request_id, event_count, event)
@@ -811,6 +986,79 @@ class AgentEngine:
             )
 
         final_answer, token_usage = _extract_final_response(events)
+        if pre_route_dataset:
+            final_answer = DATASET_ASSISTANT_ROUTE_MARKER
+        elif not (
+            self._is_dataset_route_response(final_answer)
+            or self._is_skill_creator_route_response(final_answer)
+        ):
+            final_answer, token_usage = await self._validate_and_repair_pipeline(
+                agent,
+                config,
+                input_message["messages"],
+                final_answer,
+                token_usage,
+                request_id,
+            )
+        if self._is_dataset_route_response(final_answer):
+            log.info(
+                "subagent route selected request_id=%s thread_id=%s user_id=%s task=%s",
+                request_id,
+                thread_id,
+                user_id,
+                DATASET_ASSISTANT_TASK,
+            )
+            assert self.dataset_assistant_service is not None
+            dataset_text, dataset_token_usage = await self.dataset_assistant_service.run(
+                parent_thread_id=thread_id,
+                user_id=user_id,
+                request_id=request_id,
+                messages=input_message["messages"],
+            )
+            if pre_route_dataset:
+                # 纯数据集信息提问：预览结果直接作为最终答复，不再调用主 Agent，
+                # 避免其 DAG 规划倾向把预览请求变成流水线编排
+                final_answer = build_dataset_preview_reply(dataset_text)
+                token_usage = dataset_token_usage
+            else:
+                handoff_messages = _copy_messages(input_message["messages"])
+                handoff_messages.insert(0, build_dataset_assistant_handoff_message(dataset_text))
+                handoff_input = {"messages": handoff_messages}
+                events = []
+                event_count = 0
+                start_stream = time.time()
+                try:
+                    async for event in agent.astream(handoff_input, config=config):
+                        events.append(event)
+                        event_count += 1
+                        self._log_stream_event(request_id, event_count, event)
+                except Exception:
+                    log.exception(
+                        "agent dataset handoff stream failed request_id=%s thread_id=%s user_id=%s",
+                        request_id,
+                        thread_id,
+                        user_id,
+                    )
+                    raise
+
+                log.info(
+                    "agent dataset handoff stream finished request_id=%s cost=%.2fs event_count=%s",
+                    request_id,
+                    time.time() - start_stream,
+                    event_count,
+                )
+                final_answer, token_usage = _extract_final_response(events)
+                final_answer = resolve_dataset_handoff_final_answer(final_answer, dataset_text)
+                if not token_usage:
+                    token_usage = dataset_token_usage
+                final_answer, token_usage = await self._validate_and_repair_pipeline(
+                    agent,
+                    config,
+                    input_message["messages"],
+                    final_answer,
+                    token_usage,
+                    request_id,
+                )
         if self._is_skill_creator_route_response(final_answer):
             log.info(
                 "subagent route selected request_id=%s thread_id=%s user_id=%s task=%s",
@@ -856,6 +1104,14 @@ class AgentEngine:
             final_answer = resolve_handoff_final_answer(final_answer, skill_creator_text)
             if not token_usage:
                 token_usage = skill_creator_token_usage
+            final_answer, token_usage = await self._validate_and_repair_pipeline(
+                agent,
+                config,
+                input_message["messages"],
+                final_answer,
+                token_usage,
+                request_id,
+            )
         save_message(user_id, thread_id, "assistant", final_answer)
 
         latency = time.time() - start_total
@@ -892,6 +1148,9 @@ class AgentEngine:
         agent = self.agent
         assert agent is not None
 
+        # 清理上一轮 checkpoint：历史只以数据库消息为准，避免重复叠加
+        self._reset_checkpoint(thread_id)
+
         yield {
             "type": "status",
             "stage": "started",
@@ -906,11 +1165,21 @@ class AgentEngine:
         latest_reasoning = ""
         token_usage = None
         update_events: list[Any] = []
+        pre_route_dataset = should_pre_route_dataset_intent(message)
+        if pre_route_dataset:
+            log.info(
+                "dataset intent pre-routed request_id=%s thread_id=%s user_id=%s",
+                request_id,
+                thread_id,
+                user_id,
+            )
 
         try:
-            async for stream_part in agent.astream(
+            async for stream_part in _iter_agent_stream(
+                agent,
                 input_message,
-                config=config,
+                config,
+                skip=pre_route_dataset,
                 stream_mode=["messages", "updates"],
             ):
                 mode, payload = _split_stream_part(stream_part)
@@ -968,7 +1237,7 @@ class AgentEngine:
 
                 answer_piece = _message_content_text(getattr(message, "content", ""))
                 answer_delta, latest_answer = _merge_text_delta(latest_answer, answer_piece)
-                if answer_delta and not self._is_skill_creator_route_stream_artifact(latest_answer):
+                if answer_delta and not self._is_route_stream_artifact(latest_answer):
                     # 兜底过滤：防止路由标记泄露到用户消息中
                     previous_answer = latest_answer[:-len(answer_piece)] if answer_piece else latest_answer
                     safe_delta, safe_content = _normalized_stream_delta(previous_answer, latest_answer)
@@ -1004,6 +1273,202 @@ class AgentEngine:
                 latest_answer, update_token_usage = _extract_final_response(update_events)
                 if update_token_usage and not token_usage:
                     token_usage = update_token_usage
+
+        if pre_route_dataset:
+            latest_answer = DATASET_ASSISTANT_ROUTE_MARKER
+
+        if self._is_dataset_route_response(latest_answer):
+            log.info(
+                "subagent route selected request_id=%s thread_id=%s user_id=%s task=%s",
+                request_id,
+                thread_id,
+                user_id,
+                DATASET_ASSISTANT_TASK,
+            )
+            passthrough_events: asyncio.Queue[dict[str, Any] | None] = asyncio.Queue()
+
+            async def _push_event(event: dict[str, Any]) -> None:
+                normalized_event = coerce_subagent_event_to_agent_event(
+                    event,
+                    preview_text=_preview_text,
+                )
+                if normalized_event is not None:
+                    await passthrough_events.put(normalized_event)
+
+            dataset_task = asyncio.create_task(
+                self.dataset_assistant_service.run(
+                    parent_thread_id=thread_id,
+                    user_id=user_id,
+                    request_id=request_id,
+                    messages=input_message["messages"],
+                    on_event=_push_event,
+                )
+            )
+
+            while True:
+                if dataset_task.done() and passthrough_events.empty():
+                    break
+
+                try:
+                    event = await asyncio.wait_for(passthrough_events.get(), timeout=0.1)
+                except asyncio.TimeoutError:
+                    continue
+
+                if event is None:
+                    continue
+                yield event
+
+            dataset_text, dataset_token_usage = await dataset_task
+            if pre_route_dataset:
+                # 纯数据集信息提问：直接把预览结果返回给用户，跳过 handoff 与主 Agent 调用
+                final_answer = build_dataset_preview_reply(dataset_text)
+                if final_answer != latest_answer:
+                    yield {
+                        "type": "message",
+                        "request_id": request_id,
+                        "content": final_answer,
+                    }
+                save_message(user_id, thread_id, "assistant", final_answer)
+
+                latency = time.time() - start_total
+                self._log_request_finish(request_id, final_answer, dataset_token_usage, latency)
+                yield {
+                    "type": "done",
+                    "request_id": request_id,
+                    "content": final_answer,
+                    "token_usage": dataset_token_usage,
+                    "latency_sec": round(latency, 3),
+                }
+                return
+
+            handoff_messages = _copy_messages(input_message["messages"])
+            handoff_messages.insert(0, build_dataset_assistant_handoff_message(dataset_text))
+            handoff_input = {"messages": handoff_messages}
+            latest_answer = ""
+            latest_reasoning = ""
+            token_usage = dataset_token_usage
+            update_events = []
+            event_count = 0
+
+            try:
+                async for stream_part in agent.astream(
+                    handoff_input,
+                    config=config,
+                    stream_mode=["messages", "updates"],
+                ):
+                    mode, payload = _split_stream_part(stream_part)
+
+                    if mode == "updates":
+                        update_events.append(payload)
+                        event_count += 1
+                        summary = self._log_stream_event(request_id, event_count, payload)
+
+                        yield {
+                            "type": "agent_event",
+                            "request_id": request_id,
+                            "index": event_count,
+                            "nodes": summary["nodes"],
+                            "message_types": summary["message_types"],
+                            "tool_calls": summary["tool_calls"],
+                            "preview": summary["preview"],
+                        }
+                        continue
+
+                    if mode != "messages":
+                        continue
+
+                    if not isinstance(payload, tuple) or len(payload) != 2:
+                        continue
+
+                    message, metadata = payload
+                    if not _is_ai_message(message):
+                        continue
+
+                    response_metadata = getattr(message, "response_metadata", None) or {}
+                    current_token_usage = response_metadata.get("token_usage")
+                    if current_token_usage:
+                        token_usage = current_token_usage
+
+                    reasoning_piece = _extract_reasoning_text(message)
+                    reasoning_delta, latest_reasoning = _merge_text_delta(
+                        latest_reasoning,
+                        reasoning_piece,
+                    )
+                    if reasoning_delta:
+                        yield {
+                            "type": "reasoning_delta",
+                            "request_id": request_id,
+                            "delta": reasoning_delta,
+                            "content": latest_reasoning,
+                            "node": metadata.get("langgraph_node") if isinstance(metadata, dict) else None,
+                        }
+
+                    if getattr(message, "tool_call_chunks", None) or getattr(message, "tool_calls", None):
+                        continue
+
+                    answer_piece = _message_content_text(getattr(message, "content", ""))
+                    answer_delta, latest_answer = _merge_text_delta(latest_answer, answer_piece)
+                    if answer_delta and not self._is_route_stream_artifact(latest_answer):
+                        # 兜底过滤：防止路由标记泄露到用户消息中
+                        previous_answer = latest_answer[:-len(answer_piece)] if answer_piece else latest_answer
+                        safe_delta, safe_content = _normalized_stream_delta(previous_answer, latest_answer)
+                        if not safe_delta:
+                            continue
+                        yield {
+                            "type": "message_delta",
+                            "request_id": request_id,
+                            "delta": safe_delta,
+                            "content": safe_content,
+                            "node": metadata.get("langgraph_node") if isinstance(metadata, dict) else None,
+                        }
+            except Exception:
+                log.exception(
+                    "agent dataset handoff stream failed request_id=%s thread_id=%s user_id=%s",
+                    request_id,
+                    thread_id,
+                    user_id,
+                )
+                raise
+
+            if update_events:
+                if not latest_reasoning:
+                    latest_reasoning = _extract_reasoning_from_event(update_events[-1])
+                if not latest_answer:
+                    latest_answer, update_token_usage = _extract_final_response(update_events)
+                    if update_token_usage and not token_usage:
+                        token_usage = update_token_usage
+
+            # dataset handoff 之后主 agent 仍可能路由到 skill_creator，继续走既有分支处理
+            if not self._is_skill_creator_route_response(latest_answer):
+                final_answer = _normalize_pipeline_answer_for_ui(
+                    resolve_dataset_handoff_final_answer(latest_answer, dataset_text)
+                )
+                final_answer, token_usage = await self._validate_and_repair_pipeline(
+                    agent,
+                    config,
+                    input_message["messages"],
+                    final_answer,
+                    token_usage,
+                    request_id,
+                )
+                if final_answer != latest_answer:
+                    yield {
+                        "type": "message",
+                        "request_id": request_id,
+                        "content": final_answer,
+                    }
+                save_message(user_id, thread_id, "assistant", final_answer)
+
+                latency = time.time() - start_total
+                self._log_request_finish(request_id, final_answer, token_usage, latency)
+                yield {
+                    "type": "done",
+                    "request_id": request_id,
+                    "content": final_answer,
+                    "token_usage": token_usage,
+                    "latency_sec": round(latency, 3),
+                }
+                return
 
         if self._is_skill_creator_route_response(latest_answer):
             log.info(
@@ -1114,7 +1579,7 @@ class AgentEngine:
 
                     answer_piece = _message_content_text(getattr(message, "content", ""))
                     answer_delta, latest_answer = _merge_text_delta(latest_answer, answer_piece)
-                    if answer_delta and not self._is_skill_creator_route_stream_artifact(latest_answer):
+                    if answer_delta and not self._is_route_stream_artifact(latest_answer):
                         # 兜底过滤：防止路由标记泄露到用户消息中
                         previous_answer = latest_answer[:-len(answer_piece)] if answer_piece else latest_answer
                         safe_delta, safe_content = _normalized_stream_delta(previous_answer, latest_answer)
@@ -1146,6 +1611,14 @@ class AgentEngine:
 
             final_answer = _normalize_pipeline_answer_for_ui(
                 resolve_handoff_final_answer(latest_answer, skill_creator_text)
+            )
+            final_answer, token_usage = await self._validate_and_repair_pipeline(
+                agent,
+                config,
+                input_message["messages"],
+                final_answer,
+                token_usage,
+                request_id,
             )
             if final_answer != latest_answer:
                 yield {
@@ -1180,6 +1653,14 @@ class AgentEngine:
             }
 
         normalized_answer = _normalize_pipeline_answer_for_ui(latest_answer)
+        normalized_answer, token_usage = await self._validate_and_repair_pipeline(
+            agent,
+            config,
+            input_message["messages"],
+            normalized_answer,
+            token_usage,
+            request_id,
+        )
         if normalized_answer != latest_answer:
             yield {
                 "type": "message",
