@@ -14,7 +14,7 @@ from database.postgres import get_connection
 from infra.config_loader import resolve_workspace_root
 from runtime.dag_manager import list_dag_tasks, create_or_update_task, get_next_revision, disable_current_definition, \
     insert_dag_definition, get_dag_definition_json, get_dag_skill, list_dag_skills, delete_dag_task, list_dag_skills_by_type, \
-    get_dag_task_id_by_message_id, get_dag_skills_by_names, get_thread_id_by_dag_task
+    get_dag_task_id_by_message_id, get_dag_skills_by_names, get_thread_id_by_dag_task, get_dag_task_by_id
 from runtime.skill_manage import (
     init_skill_to_database,
 )
@@ -64,39 +64,57 @@ def save_dag_panel(
     create_user_id:str
 ):
 
-    task=definition_json["task"]
+    task = definition_json["task"]
+    dag_task_id = task.get("dag_task_id")
 
     with closing(get_connection()) as conn:
         with conn:
 
-            task_id=create_or_update_task(
-                conn,
-                task,
-                create_user_id
-            )
+            if dag_task_id:
+                # 已有 task → 只验证存在，不更新 dag_task 的任何字段（name / description / message_id 的修改走专门的 updateTask 接口）
+                existing = get_dag_task_by_id(conn, dag_task_id)
+                if existing is None:
+                    raise ValueError(f"task not found: {dag_task_id}")
+
+                # 用数据库中真实的 dag_task 元数据覆盖 definition_json.task，
+                # 确保 definition 里存的是用户 createTask 时设定的名称，而不是 LLM 返回的 task.name
+                definition_json["task"] = {
+                    "dag_task_id": existing["dag_task_id"],
+                    "dag_task_name": existing["dag_task_name"],
+                    "description": existing.get("description") or "",
+                    "message_id": existing.get("message_id") or "",
+                }
+            else:
+                # 首次新建 → 用前端传来的 task 信息创建
+                dag_task_id = create_or_update_task(
+                    conn,
+                    task,
+                    create_user_id,
+                )
+                definition_json["task"]["dag_task_id"] = dag_task_id
 
             revision=get_next_revision(
                 conn,
-                task_id,
+                dag_task_id,
                 create_user_id
             )
 
             disable_current_definition(
                 conn,
-                task_id,
+                dag_task_id,
                 create_user_id
             )
 
             definition_id=insert_dag_definition(
                 conn,
-                task_id,
+                dag_task_id,
                 create_user_id,
                 revision,
                 definition_json,
             )
 
             return {
-                "task_id":task_id,
+                "task_id":dag_task_id,
                 "definition_id":definition_id,
                 "revision":revision
             }
