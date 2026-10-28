@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import logging
 import time
 import uuid
 from typing import Any, Awaitable, Callable
@@ -10,6 +11,26 @@ from agents.subagent.dataset_assistant.factory import (
 )
 
 DATASET_ASSISTANT_TASK = "dataset_assistant"
+
+log = logging.getLogger("flow.dataset_assistant")
+
+
+def _reset_subagent_checkpoint(agent: Any, thread_id: str) -> None:
+    """清空 subagent 上一轮 checkpoint。
+
+    subagent 的历史同样由主线程数据库消息提供，checkpoint 若跨轮累积会让数据集预览
+    结果反复叠加，挤占上下文；因此每次执行前重置，只保留当次请求内的工具消息。
+    """
+    checkpointer = getattr(agent, "checkpointer", None)
+    delete_thread = getattr(checkpointer, "delete_thread", None)
+    if not callable(delete_thread):
+        return
+    try:
+        delete_thread(thread_id)
+    except Exception:
+        log.warning(
+            "dataset subagent checkpoint reset failed thread_id=%s", thread_id, exc_info=True
+        )
 
 
 class DatasetAssistantService:
@@ -86,9 +107,13 @@ class DatasetAssistantService:
         task_name = DATASET_ASSISTANT_TASK
         subagent_thread_id = str(context["context_text"]).split("Subagent thread id: ", 1)[1]
         subagent_request_id = f"{request_id}:{uuid.uuid4().hex[:8]}"
-        subagent = self.dataset_assistant_agent or DatasetAssistantAgentFactory.create_agent(
-            context_text=context["context_text"],
+        subagent = (
+            self.dataset_assistant_agent
+            or await DatasetAssistantAgentFactory.create_agent_async(
+                context_text=context["context_text"],
+            )
         )
+        _reset_subagent_checkpoint(subagent, parent_thread_id)
         subagent_input = self.build_subagent_input(messages)
         subagent_config = {
             "configurable": {

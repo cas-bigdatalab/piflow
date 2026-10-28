@@ -856,6 +856,47 @@ def _resolve_dataset_file_path(download_path: str) -> Path:
     return path
 
 
+def resolve_dataset_file(cstr: str) -> dict[str, Any]:
+    """解析 CSTR 对应实体文件在 workspace/dataset 下的真实相对路径。
+
+    下游算子（如 dataset_stop）需要真实存在的相对路径，而 CSTR 与磁盘文件名
+    的大小写可能不一致（CSV 中 CSTR 为大写、磁盘文件为小写），因此统一在这里解析。
+    """
+    normalized = (cstr or "").strip()
+    if not normalized:
+        raise ValueError("cstr is required")
+
+    dataset = get_dataset_by_cstr(normalized)
+    if not dataset:
+        raise ValueError(f"dataset not found or deleted: cstr={normalized}")
+
+    download_path = str(dataset.get("download_path") or "").strip()
+    file_path = _resolve_dataset_file_path(download_path) if download_path else None
+    exists = bool(file_path and file_path.is_file())
+
+    dataset_path = Path(download_path).as_posix() if download_path else None
+    if file_path is not None and exists:
+        try:
+            dataset_path = file_path.resolve().relative_to(
+                Path(DATASET_FILE_ABS_DIR).resolve()
+            ).as_posix()
+        except ValueError:
+            dataset_path = file_path.name
+
+    return {
+        "cstr": normalized,
+        "title": dataset.get("title"),
+        "dataset_path": dataset_path,
+        "format": file_path.suffix.lower().lstrip(".") if file_path else None,
+        "size": file_path.stat().st_size if exists else None,
+        "exists": exists,
+        "hint": None if exists else (
+            "该数据集当前没有就绪的本地实体文件，不要为它生成 dataset_stop 节点；"
+            "可提示用户先准备/上传数据，或改用其他输入节点。"
+        ),
+    }
+
+
 def _node_base(cstr: str, *, file_id: str, name: str, parent_id: str | None,
                path: str, is_file: bool, size: int | None) -> dict[str, Any]:
     suffix = Path(name).suffix.lower().lstrip(".") if is_file else None
