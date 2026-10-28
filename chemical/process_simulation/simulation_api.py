@@ -72,6 +72,17 @@ def run_simulation(simulation_id: str, current_user=Depends(get_current_user)):
         raise HTTPException(status_code=404, detail=str(exc)) from exc
 
 
+@router.delete("/{simulation_id}", status_code=204)
+def delete_simulation(simulation_id: str, current_user=Depends(get_current_user)):
+    try:
+        simulation_service.delete(
+            simulation_id=simulation_id,
+            owner_user_id=current_user["user_id"],
+        )
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+
 @router.get("/{simulation_id}/runs")
 def list_simulation_runs(
     simulation_id: str,
@@ -96,6 +107,19 @@ def get_simulation_run(simulation_id: str, run_id: str,
     if result is None:
         raise HTTPException(status_code=404, detail="simulation run not found")
     return result
+
+
+@router.delete("/{simulation_id}/runs/{run_id}", status_code=204)
+def delete_simulation_run(simulation_id: str, run_id: str,
+                          current_user=Depends(get_current_user)):
+    try:
+        simulation_service.delete_run(
+            simulation_id=simulation_id,
+            run_id=run_id,
+            owner_user_id=current_user["user_id"],
+        )
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
 
 
 @router.put("/{simulation_id}")

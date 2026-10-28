@@ -493,6 +493,57 @@ def list_simulation_runs(*, simulation_id: str, owner_user_id: str,
     return [dict(row) for row in rows]
 
 
+def delete_simulation(*, simulation_id: str, owner_user_id: str) -> bool:
+    """Soft-delete a simulation and remove all persisted run instances."""
+    with closing(get_connection()) as conn:
+        with conn:
+            with conn.cursor() as cursor:
+                cursor.execute(
+                    """
+                    DELETE FROM piflow_process_simulation_run AS r
+                    USING piflow_process_simulation AS s
+                    WHERE r.simulation_id = %s
+                      AND s.simulation_id = r.simulation_id
+                      AND s.owner_user_id = %s
+                      AND s.deleted_at IS NULL
+                    """,
+                    (simulation_id, owner_user_id),
+                )
+                cursor.execute(
+                    """
+                    UPDATE piflow_process_simulation
+                    SET deleted_at = COALESCE(deleted_at, now()),
+                        updated_at = now()
+                    WHERE simulation_id = %s
+                      AND owner_user_id = %s
+                      AND deleted_at IS NULL
+                    """,
+                    (simulation_id, owner_user_id),
+                )
+                return cursor.rowcount == 1
+
+
+def delete_simulation_run(*, simulation_id: str, run_id: str,
+                          owner_user_id: str) -> bool:
+    """Delete one run instance after checking its owning active simulation."""
+    with closing(get_connection()) as conn:
+        with conn:
+            with conn.cursor() as cursor:
+                cursor.execute(
+                    """
+                    DELETE FROM piflow_process_simulation_run AS r
+                    USING piflow_process_simulation AS s
+                    WHERE r.run_id = %s
+                      AND r.simulation_id = %s
+                      AND s.simulation_id = r.simulation_id
+                      AND s.owner_user_id = %s
+                      AND s.deleted_at IS NULL
+                    """,
+                    (run_id, simulation_id, owner_user_id),
+                )
+                return cursor.rowcount == 1
+
+
 __all__ = [
     "create_simulation",
     "get_latest_simulation",
@@ -503,4 +554,6 @@ __all__ = [
     "update_simulation_run",
     "get_simulation_run",
     "list_simulation_runs",
+    "delete_simulation",
+    "delete_simulation_run",
 ]

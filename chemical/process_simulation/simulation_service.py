@@ -107,6 +107,23 @@ def list_runs(*, simulation_id: str, owner_user_id: str, limit: int = 20) -> lis
     )
 
 
+def delete(*, simulation_id: str, owner_user_id: str) -> None:
+    if not repository.delete_simulation(
+        simulation_id=simulation_id,
+        owner_user_id=owner_user_id,
+    ):
+        raise KeyError("process simulation not found")
+
+
+def delete_run(*, simulation_id: str, run_id: str, owner_user_id: str) -> None:
+    if not repository.delete_simulation_run(
+        simulation_id=simulation_id,
+        run_id=run_id,
+        owner_user_id=owner_user_id,
+    ):
+        raise KeyError("simulation run not found")
+
+
 def save(*, simulation_id: str, owner_user_id: str, base_revision: int,
          name: str, description: str, editor_json: dict[str, Any] | None = None,
          property_config_json: dict[str, Any] | None = None,
@@ -257,4 +274,6 @@ __all__ = [
     "run_current",
     "get_run",
     "list_runs",
+    "delete",
+    "delete_run",
 ]
