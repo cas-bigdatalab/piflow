@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import uuid
 from contextlib import closing
+from datetime import date
 from math import isfinite
 from typing import Any
 
@@ -493,23 +494,51 @@ def list_simulation_runs(*, simulation_id: str, owner_user_id: str,
     return [dict(row) for row in rows]
 
 
-def list_run_history(*, owner_user_id: str, page: int, page_size: int) -> dict[str, Any]:
+def list_run_history(*, owner_user_id: str, page: int, page_size: int,
+                     keyword: str | None = None, status: str | None = None,
+                     simulation_id: str | None = None, from_date: date | None = None,
+                     to_date: date | None = None) -> dict[str, Any]:
     """Return paginated runs across the owner's simulations, newest first."""
     offset = (page - 1) * page_size
+    search = keyword.strip() if keyword else ""
+    pattern = f"%{search}%"
+    conditions = ["s.owner_user_id = %s", "s.deleted_at IS NULL"]
+    filter_params: list[Any] = [owner_user_id]
+    if search:
+        conditions.append(
+            "(r.run_id ILIKE %s OR s.name ILIKE %s OR s.description ILIKE %s "
+            "OR rev.name ILIKE %s OR rev.description ILIKE %s)"
+        )
+        filter_params.extend([pattern] * 5)
+    if status:
+        conditions.append("r.status = %s")
+        filter_params.append(status)
+    if simulation_id:
+        conditions.append("r.simulation_id = %s")
+        filter_params.append(simulation_id)
+    if from_date:
+        conditions.append("r.submitted_at >= %s")
+        filter_params.append(from_date)
+    if to_date:
+        conditions.append("r.submitted_at < %s + interval '1 day'")
+        filter_params.append(to_date)
+    where_clause = " AND ".join(conditions)
     with closing(get_connection()) as conn:
         with conn.cursor(cursor_factory=RealDictCursor) as cursor:
             cursor.execute(
-                """
+                f"""
                 SELECT COUNT(*) AS total
                 FROM piflow_process_simulation_run r
                 JOIN piflow_process_simulation s ON s.simulation_id = r.simulation_id
-                WHERE s.owner_user_id = %s AND s.deleted_at IS NULL
+                LEFT JOIN piflow_process_simulation_revision rev
+                  ON rev.simulation_id = r.simulation_id AND rev.revision = r.revision
+                WHERE {where_clause}
                 """,
-                (owner_user_id,),
+                filter_params,
             )
             total = int(cursor.fetchone()["total"])
             cursor.execute(
-                """
+                f"""
                 SELECT r.run_id, r.simulation_id, r.revision, r.status,
                        r.submitted_at, r.started_at, r.finished_at, r.updated_at,
                        r.result_json, r.error_message, r.solver_diagnostics_json,
@@ -519,11 +548,11 @@ def list_run_history(*, owner_user_id: str, page: int, page_size: int) -> dict[s
                 JOIN piflow_process_simulation s ON s.simulation_id = r.simulation_id
                 LEFT JOIN piflow_process_simulation_revision rev
                   ON rev.simulation_id = r.simulation_id AND rev.revision = r.revision
-                WHERE s.owner_user_id = %s AND s.deleted_at IS NULL
+                WHERE {where_clause}
                 ORDER BY r.submitted_at DESC, r.run_id DESC
                 LIMIT %s OFFSET %s
                 """,
-                (owner_user_id, page_size, offset),
+                [*filter_params, page_size, offset],
             )
             rows = [dict(row) for row in cursor.fetchall()]
     return {"items": rows, "page": page, "page_size": page_size, "total": total}
