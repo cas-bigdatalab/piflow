@@ -107,6 +107,13 @@ def list_runs(*, simulation_id: str, owner_user_id: str, limit: int = 20) -> lis
     )
 
 
+def list_run_history(*, owner_user_id: str, page: int = 1,
+                     page_size: int = 20) -> dict[str, Any]:
+    return repository.list_run_history(
+        owner_user_id=owner_user_id, page=page, page_size=page_size
+    )
+
+
 def delete(*, simulation_id: str, owner_user_id: str) -> None:
     if not repository.delete_simulation(
         simulation_id=simulation_id,
@@ -270,6 +277,7 @@ __all__ = [
     "initialize_schema",
     "shutdown_run_executor",
     "list_simulations",
+    "list_run_history",
     "save",
     "run_current",
     "get_run",

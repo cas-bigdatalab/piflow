@@ -493,6 +493,42 @@ def list_simulation_runs(*, simulation_id: str, owner_user_id: str,
     return [dict(row) for row in rows]
 
 
+def list_run_history(*, owner_user_id: str, page: int, page_size: int) -> dict[str, Any]:
+    """Return paginated runs across the owner's simulations, newest first."""
+    offset = (page - 1) * page_size
+    with closing(get_connection()) as conn:
+        with conn.cursor(cursor_factory=RealDictCursor) as cursor:
+            cursor.execute(
+                """
+                SELECT COUNT(*) AS total
+                FROM piflow_process_simulation_run r
+                JOIN piflow_process_simulation s ON s.simulation_id = r.simulation_id
+                WHERE s.owner_user_id = %s AND s.deleted_at IS NULL
+                """,
+                (owner_user_id,),
+            )
+            total = int(cursor.fetchone()["total"])
+            cursor.execute(
+                """
+                SELECT r.run_id, r.simulation_id, r.revision, r.status,
+                       r.submitted_at, r.started_at, r.finished_at, r.updated_at,
+                       r.result_json, r.error_message, r.solver_diagnostics_json,
+                       COALESCE(NULLIF(rev.name, ''), s.name) AS simulation_name,
+                       COALESCE(NULLIF(rev.description, ''), s.description) AS simulation_description
+                FROM piflow_process_simulation_run r
+                JOIN piflow_process_simulation s ON s.simulation_id = r.simulation_id
+                LEFT JOIN piflow_process_simulation_revision rev
+                  ON rev.simulation_id = r.simulation_id AND rev.revision = r.revision
+                WHERE s.owner_user_id = %s AND s.deleted_at IS NULL
+                ORDER BY r.submitted_at DESC, r.run_id DESC
+                LIMIT %s OFFSET %s
+                """,
+                (owner_user_id, page_size, offset),
+            )
+            rows = [dict(row) for row in cursor.fetchall()]
+    return {"items": rows, "page": page, "page_size": page_size, "total": total}
+
+
 def delete_simulation(*, simulation_id: str, owner_user_id: str) -> bool:
     """Soft-delete a simulation and remove all persisted run instances."""
     with closing(get_connection()) as conn:
@@ -554,6 +590,7 @@ __all__ = [
     "update_simulation_run",
     "get_simulation_run",
     "list_simulation_runs",
+    "list_run_history",
     "delete_simulation",
     "delete_simulation_run",
 ]

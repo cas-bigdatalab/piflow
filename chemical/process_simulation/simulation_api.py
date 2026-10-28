@@ -27,6 +27,19 @@ def list_simulations(
     )
 
 
+@router.get("/runs/history")
+def list_run_history(
+    page: int = Query(default=1, ge=1),
+    page_size: int = Query(default=20, ge=1, le=100),
+    current_user=Depends(get_current_user),
+):
+    return simulation_service.list_run_history(
+        owner_user_id=current_user["user_id"],
+        page=page,
+        page_size=page_size,
+    )
+
+
 @router.post("", status_code=201)
 def create_simulation(request: CreateSimulationRequest,
                       current_user=Depends(get_current_user)):
