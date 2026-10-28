@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import hashlib
+import io
+import json
 import logging
 import tarfile
 from datetime import date, datetime
@@ -206,7 +208,7 @@ def serialize_dataset(row: dict[str, Any]) -> dict[str, Any]:
     The database schema intentionally remains unchanged. Fields not currently
     persisted by the local dataset source are exposed as ``None`` so list and
     detail responses have the same shape as the upstream dataset object.
-    ``size`` is stored and exposed in KB for this API contract.
+    ``size`` and ``unit`` are exposed from the persisted dataset values.
     """
     return {
         "author": row.get("author"),
@@ -248,7 +250,7 @@ def serialize_dataset(row: dict[str, Any]) -> dict[str, Any]:
         "titleEn": row.get("title_en"),
         "trendingScore": row.get("trending_score"),
         "type": row.get("type"),
-        "unit": "KB",
+        "unit": row.get("unit") or "KB",
         "updateAt": _format_dataset_datetime(row.get("update_at")),
         "usage": row.get("usage"),
         "version": row.get("version"),
@@ -324,6 +326,145 @@ def preview_dataset_file(
             "timestamp": int(datetime.now().timestamp() * 1000),
         },
     }
+
+
+def sample_dataset(cstr: str, count: int = 20) -> tuple[str, bytes]:
+    """Sample a local dataset and return ``(tar_filename, tar_bytes)``.
+
+    XLSX sheets retain their headers and first ``count`` data rows. TAR inputs
+    are sampled by format: JSONL records are lines, while JSON archives use
+    individual JSON members (or array entries when there is one JSON member).
+    """
+    normalized_cstr = (cstr or "").strip()
+    if not normalized_cstr:
+        raise ValueError("cstr is required")
+    if count < 1:
+        raise ValueError("count must be positive")
+
+    dataset = get_dataset_by_cstr(normalized_cstr)
+    if not dataset:
+        raise ValueError(f"dataset not found or deleted: cstr={normalized_cstr}")
+    download_path = str(dataset.get("download_path") or "").strip()
+    if not download_path:
+        raise ValueError(f"dataset file not found for cstr={normalized_cstr}")
+    file_path = _resolve_dataset_file_path(download_path)
+    if not file_path.is_file():
+        raise ValueError(f"dataset file not found on disk: {download_path}")
+
+    output = io.BytesIO()
+    with tarfile.open(fileobj=output, mode="w") as result_tar:
+        suffix = file_path.suffix.lower()
+        if suffix == ".xlsx":
+            sampled = _sample_xlsx(file_path, count)
+            _add_bytes_to_tar(result_tar, file_path.name, sampled)
+        elif suffix in {".tar", ".gz", ".tgz", ".bz2", ".xz", ".zst"}:
+            _sample_tar_members(file_path, result_tar, count)
+        else:
+            raise ValueError(f"sampling only supports tar and xlsx files, got: {suffix or 'unknown'}")
+
+    output.seek(0)
+    return f"{file_path.stem}-sample-{count}.tar", output.getvalue()
+
+
+def _sample_xlsx(file_path: Path, count: int) -> bytes:
+    try:
+        from openpyxl import load_workbook
+        from openpyxl.workbook import Workbook
+    except ImportError as exc:
+        raise ValueError("XLSX sampling requires openpyxl") from exc
+
+    workbook = load_workbook(file_path, read_only=True, data_only=False)
+    sampled_workbook = Workbook()
+    sampled_workbook.remove(sampled_workbook.active)
+    try:
+        for source_sheet in workbook.worksheets:
+            target_sheet = sampled_workbook.create_sheet(source_sheet.title)
+            for row_index, row in enumerate(source_sheet.iter_rows(values_only=True)):
+                if row_index > count:
+                    break
+                target_sheet.append(list(row))
+    finally:
+        workbook.close()
+
+    payload = io.BytesIO()
+    sampled_workbook.save(payload)
+    return payload.getvalue()
+
+
+def _sample_tar_members(file_path: Path, result_tar: tarfile.TarFile, count: int) -> None:
+    with tarfile.open(file_path, mode="r:*") as source_tar:
+        members = [
+            member for member in source_tar.getmembers()
+            if member.isfile() and Path(member.name).suffix.lower() in {".json", ".jsonl", ".ndjson"}
+        ]
+        if not members:
+            raise ValueError(f"no JSON or JSONL files found inside tar: {file_path.name}")
+
+        jsonl_members = [m for m in members if Path(m.name).suffix.lower() in {".jsonl", ".ndjson"}]
+        json_members = [m for m in members if Path(m.name).suffix.lower() == ".json"]
+
+        if jsonl_members:
+            remaining = count
+            for member in jsonl_members:
+                if remaining <= 0:
+                    break
+                stream = source_tar.extractfile(member)
+                if stream is None:
+                    continue
+                lines = stream.read().splitlines(keepends=True)
+                sampled_lines = []
+                for line in lines:
+                    if line.strip():
+                        if remaining == 0:
+                            break
+                        remaining -= 1
+                    sampled_lines.append(line)
+                _add_bytes_to_tar(result_tar, member.name, b"".join(sampled_lines))
+            if remaining == count:
+                raise ValueError(f"no records found in JSONL files inside tar: {file_path.name}")
+            return
+
+        selected = json_members[:count]
+        if len(json_members) == 1:
+            member = json_members[0]
+            stream = source_tar.extractfile(member)
+            if stream is None:
+                raise ValueError(f"failed to read JSON member: {member.name}")
+            payload = stream.read()
+            sampled_payload = _sample_json_payload(payload, count)
+            _add_bytes_to_tar(result_tar, member.name, sampled_payload)
+            return
+
+        for member in selected:
+            stream = source_tar.extractfile(member)
+            if stream is None:
+                continue
+            _add_bytes_to_tar(result_tar, member.name, stream.read())
+        if not selected:
+            raise ValueError(f"no JSON files found inside tar: {file_path.name}")
+
+
+def _sample_json_payload(payload: bytes, count: int) -> bytes:
+    try:
+        document = json.loads(payload.decode("utf-8-sig"))
+    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+        raise ValueError("invalid JSON content in dataset archive") from exc
+
+    if isinstance(document, list):
+        document = document[:count]
+    elif isinstance(document, dict) and isinstance(document.get("record"), list):
+        document["record"] = document["record"][:count]
+    return json.dumps(document, ensure_ascii=False, indent=2).encode("utf-8")
+
+
+def _add_bytes_to_tar(archive: tarfile.TarFile, name: str, payload: bytes) -> None:
+    safe_name = _normalize_member_path(name)
+    if not safe_name:
+        raise ValueError("archive member name is invalid")
+    info = tarfile.TarInfo(name=safe_name)
+    info.size = len(payload)
+    info.mtime = int(datetime.now().timestamp())
+    archive.addfile(info, io.BytesIO(payload))
 
 
 def _resolve_dataset_file_path(download_path: str) -> Path:
