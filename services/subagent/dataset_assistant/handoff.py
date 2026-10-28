@@ -11,7 +11,12 @@ from agents.subagent.dataset_assistant.prompt import (
 from tools.dataset_tools import list_dataset_filenames
 
 # 数据集锚点：出现其中任一，才考虑路由
-_DATASET_ANCHORS = ("数据集", "dataset", "数据文件", "data set", "datafile")
+_DATASET_ANCHORS = ("数据集", "dataset", "数据文件", "data set", "datafile", "cstr")
+# 数据集标识锚点（如 CHEM-CORPUS-F068）
+_DATASET_ID_PATTERN = re.compile(
+    r"\b[a-z]{2,}-[a-z]{2,}-[a-z0-9]*\d[a-z0-9]*\b",
+    re.IGNORECASE,
+)
 # 预览类动词
 _PREVIEW_VERBS = ("预览", "展示", "看看", "查看", "看一下")
 # 预览类名词
@@ -89,8 +94,8 @@ def build_dataset_assistant_handoff_message(dataset_text: str) -> dict[str, str]
             f"{dataset_text}\n\n"
             "数据集信息收集阶段已经完成。现在你必须基于上述结果继续响应用户：\n"
             "1. 如果用户只是想了解有哪些数据集或查看数据集内容，直接用简洁的中文把结果整理回复给用户，不要输出 DAG JSON。\n"
-            "2. 如果用户想使用某个数据集进行分析/处理，则在规划 DAG 时使用 `dataset_stop` 算子作为起始输入节点，`dataset_path` 参数必须填写上述结果中确认存在的 dataset_path（相对 workspace/dataset 的路径），`output` 参数按 dataset_stop 元数据要求填写；之后按正常规则规划后续业务节点与输出节点。\n"
-            "3. 禁止把上述结果中不存在的数据集名称或路径写入 DAG。\n"
+            "2. 如果用户想使用某个数据集进行分析/处理，则在规划 DAG 时使用 `dataset_stop` 算子作为起始输入节点：`dataset_path` 必须使用上述结果中由数据集服务解析出的真实路径（原样复制，不要改写大小写或后缀），`output` 参数按 dataset_stop 元数据要求填写；之后按正常规则规划后续业务节点与输出节点。\n"
+            "3. 禁止把上述结果中不存在的数据集 cstr、名称或路径写入 DAG；不要自行拼接 `<cstr>.<后缀>` 形式的路径。\n"
             "不要再次输出数据集助手路由标记。\n"
             "不要提及 subagent、隐藏路由或内部 handoff 过程。\n"
         ),
@@ -164,8 +169,10 @@ def should_pre_route_dataset_intent(text: str | None) -> bool:
         for name in list_dataset_filenames()
         if name
     )
-    anchor_hit = filename_hit or any(
-        keyword in normalized for keyword in _DATASET_ANCHORS
+    anchor_hit = (
+        filename_hit
+        or any(keyword in normalized for keyword in _DATASET_ANCHORS)
+        or _DATASET_ID_PATTERN.search(normalized) is not None
     )
 
     # 没有数据集锚点且指向输出时，不路由

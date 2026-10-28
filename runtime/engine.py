@@ -58,6 +58,7 @@ from services.subagent.dataset_assistant.service import (
 from services.subagent.workflow_advisor.advisor_service import WorkflowAdvisorService
 from services.user_service import init_default_user
 from tools.core.registry import registry
+from tools.corpus_dataset_tools import close_corpus_mcp_client
 
 log = logging.getLogger("flow.piflow_engine")
 
@@ -582,7 +583,7 @@ class AgentEngine:
             preview_text=_preview_text,
         )
 
-        self.dataset_assistant_agent = DatasetAssistantAgentFactory.create_agent()
+        self.dataset_assistant_agent = await DatasetAssistantAgentFactory.create_agent_async()
         self.dataset_assistant_service = DatasetAssistantService(
             dataset_assistant_agent=self.dataset_assistant_agent,
             emit_subagent_progress=self.emit_subagent_progress,
@@ -1707,5 +1708,6 @@ class AgentEngine:
 
     async def shutdown(self):
         log.info("shutting down Agent Runtime")
+        await close_corpus_mcp_client()
         await self.mcp_runtime.shutdown()
         log.info("shutdown complete")

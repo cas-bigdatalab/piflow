@@ -1,11 +1,15 @@
 """Dataset Assistant subagent factory。
 
 独立于主 AgentFactory 实现：
-- tools 只挂载 dataset_search / dataset_preview（不挂 exec_shell，保持只读语义）
-- 不注册进全局 registry，不影响主 agent 工具列表
-- 不加载 skills 目录（数据集检索不依赖 SKILL.md）
+- tools 通过进程内 MCP 客户端挂载（search_corpus_datasets /
+  resolve_corpus_dataset_file / preview_corpus_dataset_records），保持只读语义；
+- 不注册进全局 registry，不影响主 agent 工具列表；
+- 不加载 skills 目录（数据集检索不依赖 SKILL.md）。
 """
+import asyncio
+import logging
 import os
+from typing import Any
 
 from deepagents import create_deep_agent
 from deepagents.backends.filesystem import FilesystemBackend
@@ -14,9 +18,11 @@ from langgraph.checkpoint.memory import MemorySaver
 
 from infra.config_loader import get_settings
 from runtime.workspace_manager import WorkspaceManager
-from tools.dataset_tools import dataset_preview, dataset_search
+from tools.corpus_dataset_tools import build_corpus_dataset_tools
 
 from .prompt import build_dataset_assistant_system_prompt
+
+log = logging.getLogger("flow.dataset_assistant")
 
 
 def build_transient_thread_id(prefix: str = "tmp") -> str:
@@ -26,8 +32,21 @@ def build_transient_thread_id(prefix: str = "tmp") -> str:
 
 class DatasetAssistantAgentFactory:
     @staticmethod
-    def create_agent(
+    async def build_tools() -> list[Any]:
+        """按 MCP Server 的真实定义构建工具；不可用时降级为空列表。"""
+        try:
+            tools = await build_corpus_dataset_tools()
+        except Exception:
+            log.exception("dataset assistant mcp tools unavailable")
+            return []
+        if not tools:
+            log.warning("dataset assistant has no available mcp tools")
+        return tools
+
+    @staticmethod
+    def _create_agent(
         *,
+        tools: list[Any],
         system_prompt_override: str | None = None,
         context_text: str | None = None,
     ):
@@ -74,9 +93,48 @@ class DatasetAssistantAgentFactory:
 
         return create_deep_agent(
             model=llm,
-            tools=[dataset_search, dataset_preview],
+            tools=tools,
             system_prompt=system_prompt,
             backend=backend,
             checkpointer=MemorySaver(),
             debug=False,
+        )
+
+    @classmethod
+    async def create_agent_async(
+        cls,
+        *,
+        system_prompt_override: str | None = None,
+        context_text: str | None = None,
+        tools: list[Any] | None = None,
+    ):
+        """异步构建 subagent（MCP 工具需要事件循环，引擎初始化与运行时都用这个入口）。"""
+        resolved_tools = tools if tools is not None else await cls.build_tools()
+        return cls._create_agent(
+            tools=resolved_tools,
+            system_prompt_override=system_prompt_override,
+            context_text=context_text,
+        )
+
+    @classmethod
+    def create_agent(
+        cls,
+        *,
+        system_prompt_override: str | None = None,
+        context_text: str | None = None,
+        tools: list[Any] | None = None,
+    ):
+        """同步兼容入口：仅在没有运行中事件循环时使用。"""
+        if tools is None:
+            try:
+                tools = asyncio.run(cls.build_tools())
+            except RuntimeError:
+                log.warning(
+                    "create_agent called inside a running loop; use create_agent_async instead"
+                )
+                tools = []
+        return cls._create_agent(
+            tools=tools,
+            system_prompt_override=system_prompt_override,
+            context_text=context_text,
         )

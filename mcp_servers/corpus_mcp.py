@@ -16,6 +16,7 @@ from services.dataset_service import (
     list_datasets,
     preview_dataset_file,
     preview_dataset_records,
+    resolve_dataset_file,
 )
 
 PUBLIC_DOWNLOAD_BASE_URL = "http://10.0.87.111:8082"
@@ -102,6 +103,20 @@ async def main():
         result = await client.call_tool(
             "preview_corpus_dataset_records",
             {{"cstr": "dataset_001", "count": 20}},
+        )
+        print(result)
+'''
+
+_RESOLVE_FILE_USAGE_EXAMPLE = f'''from fastmcp import Client
+
+MCP_ENDPOINT = "{_MCP_ENDPOINT_EXAMPLE}"
+
+
+async def main():
+    async with Client(MCP_ENDPOINT) as client:
+        result = await client.call_tool(
+            "resolve_corpus_dataset_file",
+            {{"cstr": "dataset_001"}},
         )
         print(result)
 '''
@@ -265,6 +280,40 @@ async def get_corpus_dataset_detail(
     文件和文件夹列表、目录结构及子目录展开由目录工具提供。
     """
     return await _call_dataset_service(get_dataset_detail, cstr)
+
+
+@mcp.tool(
+    annotations={
+        "title": "数据集实体路径",
+        "readOnlyHint": True,
+        "destructiveHint": False,
+        "idempotentHint": True,
+        "openWorldHint": False,
+    },
+    meta={
+        "piflow": {
+            "displayName": "数据集实体路径",
+            "category": "数据集访问",
+            "icon": "database-file",
+            "view_type": "path",
+            "riskLevel": "low",
+            "version": "1.0.0",
+            "tags": ["corpus", "dataset", "path"],
+            "usageExample": _RESOLVE_FILE_USAGE_EXAMPLE,
+        }
+    },
+)
+async def resolve_corpus_dataset_file(
+    cstr: Annotated[str, Field(description="数据集 CSTR 标识")],
+) -> dict[str, Any]:
+    """把数据集 CSTR 解析为服务内可直接引用的实体文件相对路径。
+
+    在 DAG 中把数据集作为输入时使用：返回值中的 `dataset_path` 可直接填入
+    `dataset_stop` 的 `dataset_path` 参数；`format` / `size` 用于确认格式与大小。
+    `exists=false` 表示本地实体文件尚未就绪，此时不要生成 `dataset_stop` 节点。
+    路径大小写以磁盘实际文件为准，禁止自行拼接或改写返回值。
+    """
+    return await _call_dataset_service(resolve_dataset_file, cstr)
 
 
 @mcp.tool(
