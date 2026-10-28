@@ -20,7 +20,7 @@ from infra.config_loader import get_settings
 from infra.env_loader import load_dotenv_file
 from infra.logging import init_logging
 from mcp_runtime.mcp_runtime import MCPRuntime
-from runtime.chat_store import ensure_thread_access, save_message, update_thread_time, init_db, \
+from runtime.chat_store import ensure_thread_access, save_message, save_message_payload, update_thread_time, init_db, \
     get_content_messages, get_chat_files_by_message
 from runtime.dag_manager import init_dag_db
 from runtime.dag_validation import build_pipeline_correction_message, validate_pipeline_answer
@@ -1000,6 +1000,7 @@ class AgentEngine:
                 token_usage,
                 request_id,
             )
+        structured_payload: dict[str, Any] | None = None
         if self._is_dataset_route_response(final_answer):
             log.info(
                 "subagent route selected request_id=%s thread_id=%s user_id=%s task=%s",
@@ -1009,7 +1010,7 @@ class AgentEngine:
                 DATASET_ASSISTANT_TASK,
             )
             assert self.dataset_assistant_service is not None
-            dataset_text, dataset_token_usage = await self.dataset_assistant_service.run(
+            dataset_text, dataset_token_usage, _dataset_payload = await self.dataset_assistant_service.run(
                 parent_thread_id=thread_id,
                 user_id=user_id,
                 request_id=request_id,
@@ -1020,6 +1021,7 @@ class AgentEngine:
                 # 避免其 DAG 规划倾向把预览请求变成流水线编排
                 final_answer = build_dataset_preview_reply(dataset_text)
                 token_usage = dataset_token_usage
+                structured_payload = _dataset_payload
             else:
                 handoff_messages = _copy_messages(input_message["messages"])
                 handoff_messages.insert(0, build_dataset_assistant_handoff_message(dataset_text))
@@ -1112,7 +1114,21 @@ class AgentEngine:
                 token_usage,
                 request_id,
             )
-        save_message(user_id, thread_id, "assistant", final_answer)
+        saved_message = save_message(user_id, thread_id, "assistant", final_answer)
+        if structured_payload:
+            try:
+                save_message_payload(
+                    (saved_message or {}).get("id"),
+                    thread_id,
+                    structured_payload,
+                )
+            except Exception:
+                log.warning(
+                    "dataset payload persist failed request_id=%s thread_id=%s",
+                    request_id,
+                    thread_id,
+                    exc_info=True,
+                )
 
         latency = time.time() - start_total
         self._log_request_finish(request_id, final_answer, token_usage, latency)
@@ -1318,27 +1334,50 @@ class AgentEngine:
                     continue
                 yield event
 
-            dataset_text, dataset_token_usage = await dataset_task
+            dataset_text, dataset_token_usage, dataset_payload = await dataset_task
             if pre_route_dataset:
                 # 纯数据集信息提问：直接把预览结果返回给用户，跳过 handoff 与主 Agent 调用
                 final_answer = build_dataset_preview_reply(dataset_text)
+                # 结构化数据由后端从 MCP 工具返回体生成，只随数据集答复下发；
+                # 其它答复不带 dataset 字段，保持既有前端逻辑不变。
+                dataset_event = dataset_payload if dataset_payload else None
                 if final_answer != latest_answer:
-                    yield {
+                    message_event: dict[str, Any] = {
                         "type": "message",
                         "request_id": request_id,
                         "content": final_answer,
                     }
-                save_message(user_id, thread_id, "assistant", final_answer)
+                    if dataset_event:
+                        message_event["dataset"] = dataset_event
+                    yield message_event
+                saved_message = save_message(user_id, thread_id, "assistant", final_answer)
+                if dataset_event:
+                    try:
+                        save_message_payload(
+                            (saved_message or {}).get("id"),
+                            thread_id,
+                            dataset_event,
+                        )
+                    except Exception:
+                        log.warning(
+                            "dataset payload persist failed request_id=%s thread_id=%s",
+                            request_id,
+                            thread_id,
+                            exc_info=True,
+                        )
 
                 latency = time.time() - start_total
                 self._log_request_finish(request_id, final_answer, dataset_token_usage, latency)
-                yield {
+                done_event: dict[str, Any] = {
                     "type": "done",
                     "request_id": request_id,
                     "content": final_answer,
                     "token_usage": dataset_token_usage,
                     "latency_sec": round(latency, 3),
                 }
+                if dataset_event:
+                    done_event["dataset"] = dataset_event
+                yield done_event
                 return
 
             handoff_messages = _copy_messages(input_message["messages"])

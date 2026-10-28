@@ -3,7 +3,7 @@ import uuid
 from typing import List, Dict
 
 import psycopg2
-from psycopg2.extras import RealDictCursor
+from psycopg2.extras import Json, RealDictCursor
 
 from infra.config_loader import get_settings
 from runtime.skill_manage import init_skills_to_database
@@ -77,6 +77,18 @@ def init_db():
         "CREATE INDEX IF NOT EXISTS idx_messages_thread_id ON messages(thread_id)",
         "CREATE INDEX IF NOT EXISTS idx_messages_user_id ON messages(user_id)",
         "CREATE INDEX IF NOT EXISTS idx_chat_threads_user_id ON chat_threads(user_id)",
+        """
+        CREATE TABLE IF NOT EXISTS chat_message_payloads (
+            message_id INTEGER PRIMARY KEY,
+            thread_id TEXT NOT NULL,
+            schema_version TEXT NOT NULL,
+            kind TEXT NOT NULL,
+            payload JSONB NOT NULL,
+            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+        )
+        """,
+        "CREATE INDEX IF NOT EXISTS idx_chat_message_payloads_thread_id "
+        "ON chat_message_payloads(thread_id)",
         # "CREATE INDEX IF NOT EXISTS idx_skills_name ON skills(name)",
         "CREATE INDEX IF NOT EXISTS idx_chat_files_user_id ON chat_files(user_id)",
         "CREATE INDEX IF NOT EXISTS idx_chat_files_thread_id ON chat_files(thread_id)",
@@ -404,6 +416,76 @@ def get_chat_files_by_message(thread_id: str, message_id: str) -> List[Dict]:
     conn.close()
 
     return [dict(r) for r in rows]
+
+
+def save_message_payload(
+    message_id: int | str | None,
+    thread_id: str,
+    payload: Dict | None,
+) -> None:
+    """把结构化 payload（如数据集卡片）挂到指定助手消息上。
+
+    payload 为空或消息 id 不可用时直接返回，调用方无需额外判断。
+    """
+    if not isinstance(payload, dict) or not payload:
+        return
+    try:
+        normalized_message_id = int(message_id)  # type: ignore[arg-type]
+    except (TypeError, ValueError):
+        return
+
+    schema_version = str(payload.get("schema") or "unknown")
+    kind = str(payload.get("kind") or "unknown")
+
+    conn = _get_connection()
+    cursor = conn.cursor()
+    cursor.execute(
+        """
+        INSERT INTO chat_message_payloads (message_id, thread_id, schema_version, kind, payload)
+        VALUES (%s, %s, %s, %s, %s)
+        ON CONFLICT (message_id) DO UPDATE
+        SET thread_id = EXCLUDED.thread_id,
+            schema_version = EXCLUDED.schema_version,
+            kind = EXCLUDED.kind,
+            payload = EXCLUDED.payload
+        """,
+        (normalized_message_id, thread_id, schema_version, kind, Json(payload)),
+    )
+
+    conn.commit()
+    cursor.close()
+    conn.close()
+
+
+def get_message_payloads(thread_id: str) -> Dict[int, Dict]:
+    """按消息 id 返回该会话的结构化 payload。"""
+    conn = _get_connection()
+    cursor = conn.cursor(cursor_factory=RealDictCursor)
+
+    cursor.execute(
+        """
+        SELECT message_id, payload
+        FROM chat_message_payloads
+        WHERE thread_id = %s
+        ORDER BY message_id ASC
+        """,
+        (thread_id,),
+    )
+
+    rows = cursor.fetchall()
+    cursor.close()
+    conn.close()
+
+    payloads: Dict[int, Dict] = {}
+    for row in rows:
+        payload = row.get("payload")
+        if not isinstance(payload, dict) or not payload:
+            continue
+        try:
+            payloads[int(row.get("message_id"))] = payload
+        except (TypeError, ValueError):
+            continue
+    return payloads
 
 
 def search_threads(user_id: str, limit: int = 5) -> List[str]:
