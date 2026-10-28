@@ -36,10 +36,21 @@ def _collect_tool_activity(
     for update in payload.values():
         if not isinstance(update, dict):
             continue
-        for message in update.get("messages") or []:
+        # 中间件（如 PatchToolCallsMiddleware）会用 langgraph 的 Overwrite 覆盖
+        # messages，这种值不可迭代，必须跳过。
+        messages = update.get("messages")
+        if not isinstance(messages, (list, tuple)):
+            continue
+
+        for message in messages:
             message_type = getattr(message, "type", "")
             if message_type == "ai":
-                for tool_call in getattr(message, "tool_calls", None) or []:
+                tool_calls = getattr(message, "tool_calls", None)
+                if not isinstance(tool_calls, (list, tuple)):
+                    continue
+                for tool_call in tool_calls:
+                    if not isinstance(tool_call, dict):
+                        continue
                     name = str(tool_call.get("name") or "")
                     if name not in DATASET_TOOL_NAMES:
                         continue
