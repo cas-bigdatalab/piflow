@@ -1490,23 +1490,49 @@ class AgentEngine:
                     token_usage,
                     request_id,
                 )
+                # 结构化数据只跟随"数据集答复"；若最终答复是 DAG，则不带 dataset
+                dataset_event = (
+                    dataset_payload
+                    if dataset_payload and not _try_extract_pipeline_json_object(final_answer)
+                    else None
+                )
                 if final_answer != latest_answer:
-                    yield {
+                    message_event: dict[str, Any] = {
                         "type": "message",
                         "request_id": request_id,
                         "content": final_answer,
                     }
-                save_message(user_id, thread_id, "assistant", final_answer)
+                    if dataset_event:
+                        message_event["dataset"] = dataset_event
+                    yield message_event
+                saved_message = save_message(user_id, thread_id, "assistant", final_answer)
+                if dataset_event:
+                    try:
+                        save_message_payload(
+                            (saved_message or {}).get("id"),
+                            thread_id,
+                            dataset_event,
+                        )
+                    except Exception:
+                        log.warning(
+                            "dataset payload persist failed request_id=%s thread_id=%s",
+                            request_id,
+                            thread_id,
+                            exc_info=True,
+                        )
 
                 latency = time.time() - start_total
                 self._log_request_finish(request_id, final_answer, token_usage, latency)
-                yield {
+                done_event: dict[str, Any] = {
                     "type": "done",
                     "request_id": request_id,
                     "content": final_answer,
                     "token_usage": token_usage,
                     "latency_sec": round(latency, 3),
                 }
+                if dataset_event:
+                    done_event["dataset"] = dataset_event
+                yield done_event
                 return
 
         if self._is_skill_creator_route_response(latest_answer):

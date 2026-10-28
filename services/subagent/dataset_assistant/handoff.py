@@ -33,6 +33,18 @@ _INFO_PHRASES = (
     "结构是什么",
     "有哪些数据集",
 )
+# 疑问词与“数据集”之间允许插入修饰语：
+# “目前都有哪些可用的化工数据集”“有哪些化学化工数据集”这类问句用连续子串匹配会漏报，
+# 这里用有限窗口的正则兜底（窗口收紧，避免误吞 DAG 提问）。
+_INFO_DATASET_PATTERNS = (
+    re.compile(
+        r"(有哪些|哪些|都有哪些|都有什么|有什么|有多少|多少个|列出|罗列|列一下)"
+        r".{0,12}(数据集|数据文件)"
+    ),
+    re.compile(
+        r"(数据集|数据文件).{0,12}(有哪些|哪些|都有什么|有什么|是什么|多少个)"
+    ),
+)
 # 处理类动作：出现即视为任务，不路由（DAG 规划优先）
 _TASK_VETO = (
     "提取",
@@ -187,6 +199,7 @@ def should_pre_route_dataset_intent(text: str | None) -> bool:
         any(phrase in normalized for phrase in _INFO_PHRASES)
         or ("有没有" in normalized and anchor_hit)
         or re.search(r"找.{0,8}数据集", normalized) is not None
+        or any(pattern.search(normalized) for pattern in _INFO_DATASET_PATTERNS)
     )
 
     if preview_hit and (
