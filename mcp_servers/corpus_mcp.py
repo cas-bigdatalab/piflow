@@ -15,6 +15,7 @@ from services.dataset_service import (
     get_dataset_detail,
     list_datasets,
     preview_dataset_file,
+    preview_dataset_records,
 )
 
 PUBLIC_DOWNLOAD_BASE_URL = "http://10.0.87.111:8082"
@@ -91,6 +92,20 @@ async def main():
         print(result)
 '''
 
+_CONTENT_PREVIEW_USAGE_EXAMPLE = f'''from fastmcp import Client
+
+MCP_ENDPOINT = "{_MCP_ENDPOINT_EXAMPLE}"
+
+
+async def main():
+    async with Client(MCP_ENDPOINT) as client:
+        result = await client.call_tool(
+            "preview_corpus_dataset_records",
+            {{"cstr": "dataset_001", "count": 20}},
+        )
+        print(result)
+'''
+
 
 def _drop_none(values: dict[str, Any]) -> dict[str, Any]:
     return {key: value for key, value in values.items() if value is not None}
@@ -99,6 +114,8 @@ def _drop_none(values: dict[str, Any]) -> dict[str, Any]:
 async def _call_dataset_service(function, *args, **kwargs):
     try:
         return await anyio.to_thread.run_sync(partial(function, *args, **kwargs))
+    except FileNotFoundError as exc:
+        raise ToolError(str(exc)) from exc
     except ValueError as exc:
         raise ToolError(str(exc)) from exc
 
@@ -290,6 +307,18 @@ async def get_corpus_dataset_directory(
         page=page,
         page_size=page_size,
     )
+
+
+@mcp.tool(
+    annotations={"title": "读取数据集样例记录", "readOnlyHint": True, "destructiveHint": False, "idempotentHint": True, "openWorldHint": False},
+    meta={"piflow": {"displayName": "数据集 JSON 记录预览", "category": "数据内容查看", "icon": "database-preview", "view_type": "data", "riskLevel": "low", "version": "1.0.0", "tags": ["corpus", "dataset", "preview", "json"], "usageExample": _CONTENT_PREVIEW_USAGE_EXAMPLE}},
+)
+async def preview_corpus_dataset_records(
+    cstr: Annotated[str, Field(description="数据集 CSTR 标识")],
+    count: Annotated[int, Field(description="返回记录条数，范围 1 到 100", ge=1, le=100)] = 20,
+) -> dict[str, Any]:
+    """自动选择数据集中的 JSON、JSONL 或 XLSX 文件，按指定条数返回 JSON 记录。"""
+    return await _call_dataset_service(preview_dataset_records, cstr, limit=count)
 
 
 def create_mcp_app():

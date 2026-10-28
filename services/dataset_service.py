@@ -38,6 +38,7 @@ DATASET_PREVIEW_MAX_SHEETS = 10
 DATASET_PREVIEW_MAX_COLUMNS = 20
 DATASET_PREVIEW_MAX_CELL_CHARS = 1000
 DATASET_PREVIEW_MAX_RECORD_CHARS = 16 * 1024
+DATASET_PREVIEW_MAX_RESPONSE_BYTES = 256 * 1024
 
 
 class DatasetPreviewTooLargeError(ValueError):
@@ -405,6 +406,102 @@ def preview_dataset_file_content(
             payload = _read_limited(stream, DATASET_PREVIEW_MAX_BYTES)
         return _json_file_preview(target_path.name, payload, suffix, limit)
     raise DatasetPreviewUnsupportedError("preview supports XLSX, JSON, and JSONL files only")
+
+
+def preview_dataset_records(cstr: str, limit: int = DATASET_PREVIEW_DEFAULT_LIMIT) -> dict[str, Any]:
+    """Select a supported dataset file and return a bounded JSON record sample."""
+    normalized_cstr = (cstr or "").strip()
+    if not normalized_cstr:
+        raise ValueError("cstr is required")
+    if limit < 1 or limit > DATASET_PREVIEW_MAX_LIMIT:
+        raise ValueError(f"limit must be between 1 and {DATASET_PREVIEW_MAX_LIMIT}")
+
+    dataset = get_dataset_by_cstr(normalized_cstr)
+    if not dataset:
+        raise FileNotFoundError(f"dataset not found or deleted: cstr={normalized_cstr}")
+    download_path = str(dataset.get("download_path") or "").strip()
+    if not download_path:
+        raise FileNotFoundError(f"dataset file not found for cstr={normalized_cstr}")
+    dataset_path = _resolve_dataset_file_path(download_path).resolve()
+    if not dataset_path.is_file():
+        raise FileNotFoundError(f"dataset file not found for cstr={normalized_cstr}")
+
+    if dataset_path.suffix.lower() in {".tar", ".gz", ".tgz", ".bz2", ".xz", ".zst"}:
+        member_name = None
+        with tarfile.open(dataset_path, mode="r:*") as archive:
+            for member in archive:
+                if not member.isfile():
+                    continue
+                suffix = Path(member.name).suffix.lower()
+                if suffix in {".json", ".jsonl", ".ndjson"}:
+                    member_name = _normalize_member_path(member.name)
+                    break
+        if not member_name:
+            raise DatasetPreviewUnsupportedError("dataset archive contains no JSON or JSONL file")
+        preview = preview_dataset_file_content(normalized_cstr, member_name, limit=limit)
+    else:
+        preview = preview_dataset_file_content(normalized_cstr, str(dataset_path), limit=limit)
+
+    records, truncated = _preview_to_records(preview, limit)
+    bounded_records, response_truncated = _bound_preview_records(records)
+    return {
+        "cstr": normalized_cstr,
+        "fileName": preview["fileName"],
+        "format": preview["format"],
+        "count": len(bounded_records),
+        "records": bounded_records,
+        "truncated": bool(preview.get("truncated") or truncated or response_truncated),
+    }
+
+
+def _preview_to_records(preview: dict[str, Any], limit: int) -> tuple[list[Any], bool]:
+    if preview["format"] == "xlsx":
+        records = []
+        for sheet in preview["data"].get("sheets", []):
+            columns = [str(value) if value not in (None, "") else f"column_{index + 1}"
+                       for index, value in enumerate(sheet.get("columns", []))]
+            for row in sheet.get("rows", []):
+                records.append({
+                    columns[index] if index < len(columns) else f"column_{index + 1}": value
+                    for index, value in enumerate(row)
+                })
+                if len(records) >= limit:
+                    return records, True
+        return records, bool(preview.get("truncated"))
+
+    data = preview.get("data")
+    if isinstance(data, list):
+        records = data
+        truncated = len(records) > limit
+    elif isinstance(data, dict) and isinstance(data.get("record"), list):
+        records = data["record"]
+        truncated = len(records) > limit
+    else:
+        records = [data]
+        truncated = False
+    return records[:limit], truncated
+
+
+def _bound_preview_records(records: list[Any]) -> tuple[list[Any], bool]:
+    bounded = []
+    used_bytes = 2
+    truncated = False
+    for record in records:
+        serialized = json.dumps(record, ensure_ascii=False, separators=(",", ":"))
+        record_bytes = len(serialized.encode("utf-8"))
+        if record_bytes > DATASET_PREVIEW_MAX_RECORD_CHARS:
+            record = {"_previewError": "record exceeds the 16 KB preview limit"}
+            serialized = json.dumps(record, ensure_ascii=False, separators=(",", ":"))
+            record_bytes = len(serialized.encode("utf-8"))
+        separator_bytes = 1 if bounded else 0
+        if used_bytes + separator_bytes + record_bytes > DATASET_PREVIEW_MAX_RESPONSE_BYTES:
+            truncated = True
+            break
+        bounded.append(record)
+        used_bytes += separator_bytes + record_bytes
+    if len(bounded) < len(records):
+        truncated = True
+    return bounded, truncated
 
 
 def _resolve_standalone_preview_file(dataset_path: Path, file_id: str) -> Path:
