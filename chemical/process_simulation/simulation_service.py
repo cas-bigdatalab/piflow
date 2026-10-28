@@ -1,6 +1,7 @@
 """Application service for process-simulation draft lifecycle."""
 from __future__ import annotations
 
+from datetime import date
 from typing import Any
 
 from . import simulation_repository as repository
@@ -107,10 +108,19 @@ def list_runs(*, simulation_id: str, owner_user_id: str, limit: int = 20) -> lis
     )
 
 
-def list_run_history(*, owner_user_id: str, page: int = 1,
-                     page_size: int = 20) -> dict[str, Any]:
+def list_run_history(*, owner_user_id: str, page: int = 1, page_size: int = 20,
+                     keyword: str | None = None, status: str | None = None,
+                     simulation_id: str | None = None, from_date: date | None = None,
+                     to_date: date | None = None) -> dict[str, Any]:
     return repository.list_run_history(
-        owner_user_id=owner_user_id, page=page, page_size=page_size
+        owner_user_id=owner_user_id,
+        keyword=keyword,
+        status=status,
+        simulation_id=simulation_id,
+        from_date=from_date,
+        to_date=to_date,
+        page=page,
+        page_size=page_size,
     )
 
 

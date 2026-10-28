@@ -1,6 +1,8 @@
 """HTTP routes for creating and saving process-simulation drafts."""
 from __future__ import annotations
 
+from datetime import date
+
 from fastapi import APIRouter, Depends, HTTPException, Query
 
 from security.auth_dependency import get_current_user
@@ -29,12 +31,28 @@ def list_simulations(
 
 @router.get("/runs/history")
 def list_run_history(
+    q: str | None = Query(default=None, description="按运行编号、流程名称或描述搜索"),
+    status: str | None = Query(
+        default=None,
+        pattern="^(all|queued|running|succeeded|failed|cancelled)$",
+        description="运行状态",
+    ),
+    simulation_id: str | None = Query(default=None, description="模拟任务 ID"),
+    from_date: date | None = Query(default=None, description="提交日期起始，包含当天"),
+    to_date: date | None = Query(default=None, description="提交日期结束，包含当天"),
     page: int = Query(default=1, ge=1),
     page_size: int = Query(default=20, ge=1, le=100),
     current_user=Depends(get_current_user),
 ):
+    if from_date and to_date and from_date > to_date:
+        raise HTTPException(status_code=422, detail="from_date must not be after to_date")
     return simulation_service.list_run_history(
         owner_user_id=current_user["user_id"],
+        keyword=q,
+        status=None if status == "all" else status,
+        simulation_id=simulation_id,
+        from_date=from_date,
+        to_date=to_date,
         page=page,
         page_size=page_size,
     )
