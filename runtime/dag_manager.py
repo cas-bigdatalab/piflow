@@ -972,6 +972,23 @@ def disable_current_definition(
         )
 
 
+def get_dag_task_by_id(
+    conn,
+    dag_task_id: str,
+) -> Optional[dict]:
+    """根据 dag_task_id 查询 dag_task 元数据，用于 save 时把 definition_json.task 纠正为数据库真实值。"""
+    with conn.cursor(cursor_factory=RealDictCursor) as cursor:
+        cursor.execute(
+            """
+            SELECT dag_task_id, dag_task_name, message_id, description, thread_id
+            FROM dag_task
+            WHERE dag_task_id = %s AND is_deleted = 0
+            """,
+            (dag_task_id,),
+        )
+        return cursor.fetchone()
+
+
 def delete_dag_task(
     conn,
     dag_task_id: str,
