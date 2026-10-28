@@ -11,6 +11,7 @@ from pydantic import BaseModel
 
 from runtime.chat_store import save_chat_file
 from runtime.workspace_manager import WorkspaceManager
+from services.dataset_service import is_expired_dataset_sample
 from fastapi.responses import FileResponse
 
 router = APIRouter(tags=["Workspace Files"])
@@ -547,7 +548,6 @@ async def download_workspace_file(user_id: str, path: str):
 
     if not source.exists() or not source.is_file():
         raise HTTPException(status_code=404, detail="file not found")
-
     return FileResponse(
         path=source,
         filename=source.name,
@@ -566,6 +566,9 @@ async def download_workspace_root_file(path: str):
 
     if not source.exists() or not source.is_file():
         raise HTTPException(status_code=404, detail="file not found")
+    if is_expired_dataset_sample(source):
+        source.unlink(missing_ok=True)
+        raise HTTPException(status_code=404, detail="dataset sample download has expired")
 
     return FileResponse(
         path=source,

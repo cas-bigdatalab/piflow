@@ -6,15 +6,17 @@ import hashlib
 import io
 import json
 import logging
+import re
 import tarfile
-from datetime import date, datetime
+import uuid
+from datetime import date, datetime, timezone
 from pathlib import Path
 from typing import Any
-from urllib.parse import urlparse
+from urllib.parse import urlencode, urlparse
 
 from minio import Minio
 
-from infra.config_loader import get_settings
+from infra.config_loader import get_settings, resolve_workspace_root
 from runtime.dataset_manager import (
     DATASET_FILE_ABS_DIR,
     DATASET_FILE_REL_DIR,
@@ -24,6 +26,7 @@ from runtime.dataset_manager import (
 )
 
 log = logging.getLogger("flow.dataset_service")
+DATASET_SAMPLE_RETENTION_HOURS = 24
 
 
 def list_dataset_files_by_cstr(cstr: str) -> list[dict[str, Any]]:
@@ -364,6 +367,80 @@ def sample_dataset(cstr: str, count: int = 20) -> tuple[str, bytes]:
 
     output.seek(0)
     return f"{file_path.stem}-sample-{count}.tar", output.getvalue()
+
+
+def create_dataset_sample_download(
+    cstr: str,
+    count: int = 20,
+    *,
+    public_base_url: str,
+) -> dict[str, Any]:
+    """Create a temporary TAR artifact and return its public download URL."""
+    public_base_url = str(public_base_url or "").strip().rstrip("/")
+    parsed_url = urlparse(public_base_url)
+    if parsed_url.scheme not in {"http", "https"} or not parsed_url.netloc:
+        raise ValueError("dataset_sample_download.public_base_url must be an absolute HTTP(S) URL")
+
+    retention_hours = DATASET_SAMPLE_RETENTION_HOURS
+    if retention_hours <= 0:
+        raise ValueError("dataset_sample_download.retention_hours must be positive")
+
+    _, payload = sample_dataset(cstr, count=count)
+    sample_dir = Path(DATASET_FILE_ABS_DIR) / "temp"
+    workspace_root = resolve_workspace_root().resolve()
+    sample_dir_resolved = sample_dir.resolve()
+    try:
+        sample_dir_resolved.relative_to(workspace_root)
+    except ValueError as exc:
+        raise ValueError("dataset sample directory must be inside the configured workspace root") from exc
+
+    sample_dir_resolved.mkdir(parents=True, exist_ok=True)
+    _cleanup_expired_dataset_samples(sample_dir_resolved, retention_hours)
+
+    cstr_slug = re.sub(r"[^A-Za-z0-9_.-]+", "-", str(cstr).strip()).strip(".-") or "dataset"
+    artifact_name = f"dataset-sample-{cstr_slug}-{count}-{uuid.uuid4().hex}.tar"
+    artifact_path = sample_dir_resolved / artifact_name
+    artifact_path.write_bytes(payload)
+
+    workspace_relative_path = artifact_path.relative_to(workspace_root).as_posix()
+    download_path = f"{public_base_url}/api/piflow/v1/workspace/download/root?{urlencode({'path': workspace_relative_path})}"
+    expires_at = datetime.fromtimestamp(
+        artifact_path.stat().st_mtime + retention_hours * 3600,
+        tz=timezone.utc,
+    ).isoformat()
+    return {
+        "cstr": cstr,
+        "fileName": artifact_name,
+        "downloadUrl": download_path,
+        "expiresAt": expires_at,
+    }
+
+
+def _cleanup_expired_dataset_samples(sample_dir: Path, retention_hours: int) -> None:
+    cutoff = datetime.now().timestamp() - retention_hours * 3600
+    for artifact_path in sample_dir.glob("dataset-sample-*.tar"):
+        if artifact_path.is_symlink() or not artifact_path.is_file():
+            continue
+        try:
+            if artifact_path.stat().st_mtime < cutoff:
+                artifact_path.unlink()
+        except FileNotFoundError:
+            continue
+
+
+def is_expired_dataset_sample(path: Path) -> bool:
+    """Check the configured retention window for files in the sample directory."""
+    expected_dir = (Path(DATASET_FILE_ABS_DIR) / "temp").resolve()
+    try:
+        resolved = path.resolve(strict=True)
+        if resolved.parent != expected_dir or not resolved.name.startswith("dataset-sample-") or resolved.suffix != ".tar":
+            return False
+        return (
+            datetime.now().timestamp() - resolved.stat().st_mtime
+            > DATASET_SAMPLE_RETENTION_HOURS * 3600
+        )
+    except FileNotFoundError:
+        return False
 
 
 def _sample_xlsx(file_path: Path, count: int) -> bytes:

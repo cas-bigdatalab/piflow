@@ -103,7 +103,8 @@ async def get_dataset_detail_api(
     return {"code": 200, "result": {"dataset": result}}
 
 
-@router.get("/datasets/preview/{cstr}")
+@router.get("/datasets/preview/{cstr}", include_in_schema=False)
+@router.get("/datasets/preview/cstr={cstr}")
 async def preview_dataset_api(
     cstr: str,
     fileld: str | None = Query(
