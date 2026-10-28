@@ -9,6 +9,7 @@ import logging
 import re
 import tarfile
 import uuid
+import zipfile
 from datetime import date, datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -27,6 +28,24 @@ from runtime.dataset_manager import (
 
 log = logging.getLogger("flow.dataset_service")
 DATASET_SAMPLE_RETENTION_HOURS = 24
+DATASET_PREVIEW_DEFAULT_LIMIT = 20
+DATASET_PREVIEW_MAX_LIMIT = 100
+DATASET_PREVIEW_MAX_BYTES = 5 * 1024 * 1024
+DATASET_PREVIEW_MAX_XLSX_BYTES = 20 * 1024 * 1024
+DATASET_PREVIEW_MAX_XLSX_UNCOMPRESSED_BYTES = 100 * 1024 * 1024
+DATASET_PREVIEW_MAX_XLSX_RATIO = 100
+DATASET_PREVIEW_MAX_SHEETS = 10
+DATASET_PREVIEW_MAX_COLUMNS = 20
+DATASET_PREVIEW_MAX_CELL_CHARS = 1000
+DATASET_PREVIEW_MAX_RECORD_CHARS = 16 * 1024
+
+
+class DatasetPreviewTooLargeError(ValueError):
+    """Raised when preview limits are exceeded."""
+
+
+class DatasetPreviewUnsupportedError(ValueError):
+    """Raised when a file format cannot be previewed."""
 
 
 def list_dataset_files_by_cstr(cstr: str) -> list[dict[str, Any]]:
@@ -329,6 +348,183 @@ def preview_dataset_file(
             "timestamp": int(datetime.now().timestamp() * 1000),
         },
     }
+
+
+def preview_dataset_file_content(
+    cstr: str,
+    fileld: str,
+    limit: int = DATASET_PREVIEW_DEFAULT_LIMIT,
+) -> dict[str, Any]:
+    """Read a bounded content preview from a local XLSX or JSON/TAR member."""
+    normalized_cstr = (cstr or "").strip()
+    if not normalized_cstr:
+        raise ValueError("cstr is required")
+    if not fileld:
+        raise ValueError("fileld is required")
+    if limit < 1 or limit > DATASET_PREVIEW_MAX_LIMIT:
+        raise ValueError(f"limit must be between 1 and {DATASET_PREVIEW_MAX_LIMIT}")
+
+    dataset = get_dataset_by_cstr(normalized_cstr)
+    if not dataset:
+        raise FileNotFoundError(f"dataset not found or deleted: cstr={normalized_cstr}")
+    download_path = str(dataset.get("download_path") or "").strip()
+    if not download_path:
+        raise FileNotFoundError(f"dataset file not found for cstr={normalized_cstr}")
+    dataset_path = _resolve_dataset_file_path(download_path).resolve()
+    if not dataset_path.is_file():
+        raise FileNotFoundError(f"dataset file not found for cstr={normalized_cstr}")
+
+    file_id = str(fileld).strip()
+    if dataset_path.suffix.lower() in {".tar", ".gz", ".tgz", ".bz2", ".xz", ".zst"}:
+        member_name = _normalize_member_path(file_id)
+        if not member_name:
+            raise ValueError("fileld must identify a file inside the archive")
+        with tarfile.open(dataset_path, mode="r:*") as archive:
+            member = next((m for m in archive if _normalize_member_path(m.name) == member_name), None)
+            if member is None or not member.isfile():
+                raise FileNotFoundError("archive file not found")
+            suffix = Path(member_name).suffix.lower()
+            if suffix not in {".json", ".jsonl", ".ndjson"}:
+                raise DatasetPreviewUnsupportedError("preview supports JSON and JSONL files only")
+            if member.size > DATASET_PREVIEW_MAX_BYTES:
+                raise DatasetPreviewTooLargeError("file exceeds the 5 MB preview limit")
+            stream = archive.extractfile(member)
+            if stream is None:
+                raise FileNotFoundError("archive file could not be read")
+            payload = _read_limited(stream, DATASET_PREVIEW_MAX_BYTES)
+        return _json_file_preview(member_name, payload, suffix, limit)
+
+    target_path = _resolve_standalone_preview_file(dataset_path, file_id)
+    suffix = target_path.suffix.lower()
+    if suffix == ".xlsx":
+        return _xlsx_file_preview(target_path, limit)
+    if suffix in {".json", ".jsonl", ".ndjson"}:
+        if target_path.stat().st_size > DATASET_PREVIEW_MAX_BYTES:
+            raise DatasetPreviewTooLargeError("file exceeds the 5 MB preview limit")
+        with target_path.open("rb") as stream:
+            payload = _read_limited(stream, DATASET_PREVIEW_MAX_BYTES)
+        return _json_file_preview(target_path.name, payload, suffix, limit)
+    raise DatasetPreviewUnsupportedError("preview supports XLSX, JSON, and JSONL files only")
+
+
+def _resolve_standalone_preview_file(dataset_path: Path, file_id: str) -> Path:
+    supplied = Path(file_id)
+    candidate = supplied.resolve() if supplied.is_absolute() else (dataset_path.parent / supplied).resolve()
+    if candidate != dataset_path:
+        raise ValueError("fileld does not belong to this dataset")
+    return dataset_path
+
+
+def _read_limited(stream, limit: int) -> bytes:
+    payload = stream.read(limit + 1)
+    if len(payload) > limit:
+        raise DatasetPreviewTooLargeError(f"file exceeds the {limit // (1024 * 1024)} MB preview limit")
+    return payload
+
+
+def _json_file_preview(file_name: str, payload: bytes, suffix: str, limit: int) -> dict[str, Any]:
+    try:
+        text = payload.decode("utf-8-sig")
+    except UnicodeDecodeError as exc:
+        raise ValueError("JSON preview requires UTF-8 content") from exc
+
+    if suffix in {".jsonl", ".ndjson"}:
+        records = []
+        truncated = False
+        for line_number, line in enumerate(text.splitlines(), start=1):
+            if not line.strip():
+                continue
+            if len(records) >= limit:
+                truncated = True
+                break
+            if len(line) > DATASET_PREVIEW_MAX_RECORD_CHARS:
+                records.append({"_previewError": f"line {line_number} exceeds the record size limit"})
+                continue
+            try:
+                records.append(json.loads(line))
+            except json.JSONDecodeError as exc:
+                raise ValueError(f"invalid JSONL at line {line_number}") from exc
+        return {
+            "mode": "file", "format": "jsonl", "fileName": file_name,
+            "truncated": truncated, "data": records,
+        }
+
+    try:
+        document = json.loads(text)
+    except json.JSONDecodeError as exc:
+        raise ValueError(f"invalid JSON content at line {exc.lineno}, column {exc.colno}") from exc
+    truncated = False
+    if isinstance(document, list):
+        truncated = len(document) > limit
+        document = document[:limit]
+    elif isinstance(document, dict) and isinstance(document.get("record"), list):
+        records = document["record"]
+        truncated = len(records) > limit
+        document = dict(document)
+        document["record"] = records[:limit]
+    if len(json.dumps(document, ensure_ascii=False)) > DATASET_PREVIEW_MAX_RECORD_CHARS * limit:
+        raise DatasetPreviewTooLargeError("JSON preview result exceeds the response size limit")
+    return {
+        "mode": "file", "format": "json", "fileName": file_name,
+        "truncated": truncated, "data": document,
+    }
+
+
+def _xlsx_file_preview(file_path: Path, limit: int) -> dict[str, Any]:
+    if file_path.stat().st_size > DATASET_PREVIEW_MAX_XLSX_BYTES:
+        raise DatasetPreviewTooLargeError("XLSX exceeds the 20 MB preview limit")
+    try:
+        with zipfile.ZipFile(file_path) as zipped:
+            infos = zipped.infolist()
+            total_size = sum(info.file_size for info in infos)
+            compressed_size = max(sum(info.compress_size for info in infos), 1)
+            if total_size > DATASET_PREVIEW_MAX_XLSX_UNCOMPRESSED_BYTES:
+                raise DatasetPreviewTooLargeError("XLSX expands beyond the 100 MB preview limit")
+            if total_size / compressed_size > DATASET_PREVIEW_MAX_XLSX_RATIO:
+                raise DatasetPreviewTooLargeError("XLSX compression ratio exceeds the preview limit")
+    except zipfile.BadZipFile as exc:
+        raise ValueError("invalid XLSX file") from exc
+
+    try:
+        from openpyxl import load_workbook
+    except ImportError as exc:
+        raise DatasetPreviewUnsupportedError("XLSX preview requires openpyxl") from exc
+    workbook = load_workbook(file_path, read_only=True, data_only=True)
+    sheets = []
+    truncated = False
+    try:
+        if len(workbook.worksheets) > DATASET_PREVIEW_MAX_SHEETS:
+            raise DatasetPreviewTooLargeError("XLSX contains more than 10 worksheets")
+        for sheet in workbook.worksheets:
+            iterator = sheet.iter_rows(values_only=True)
+            first_row = next(iterator, ())
+            columns = [
+                _preview_cell(value)
+                for value in list(first_row)[:DATASET_PREVIEW_MAX_COLUMNS]
+            ]
+            rows = []
+            for row in iterator:
+                if len(rows) >= limit:
+                    truncated = True
+                    break
+                rows.append([_preview_cell(value) for value in list(row)[:DATASET_PREVIEW_MAX_COLUMNS]])
+            if len(first_row) > DATASET_PREVIEW_MAX_COLUMNS or any(
+                len(row) > DATASET_PREVIEW_MAX_COLUMNS for row in rows
+            ):
+                truncated = True
+            sheets.append({"name": sheet.title, "columns": columns, "rows": rows})
+    finally:
+        workbook.close()
+    return {
+        "mode": "file", "format": "xlsx", "fileName": file_path.name,
+        "truncated": truncated, "data": {"sheets": sheets},
+    }
+
+
+def _preview_cell(value: Any) -> Any:
+    if isinstance(value, str) and len(value) > DATASET_PREVIEW_MAX_CELL_CHARS:
+        return value[:DATASET_PREVIEW_MAX_CELL_CHARS] + "..."
+    return value
 
 
 def sample_dataset(cstr: str, count: int = 20) -> tuple[str, bytes]:

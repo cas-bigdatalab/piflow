@@ -10,6 +10,9 @@ from services.dataset_service import (
     list_dataset_files_by_cstr,
     list_datasets,
     preview_dataset_file,
+    preview_dataset_file_content,
+    DatasetPreviewTooLargeError,
+    DatasetPreviewUnsupportedError,
 )
 
 log = logging.getLogger("flow.api")
@@ -122,5 +125,30 @@ async def preview_dataset_api(
     except Exception:
         log.exception("failed to preview dataset file cstr=%s", cstr)
         raise HTTPException(status_code=500, detail="failed to preview dataset file")
+
+    return {"code": 200, "result": result}
+
+
+@router.get("/datasets/preview/{cstr}/file", include_in_schema=False)
+@router.get("/datasets/preview/cstr={cstr}/file")
+async def preview_dataset_file_content_api(
+    cstr: str,
+    fileld: str = Query(..., description="目录预览返回的文件节点 fileId"),
+    limit: int = Query(20, ge=1, le=100, description="最大预览记录数，默认 20，最大 100"),
+    current_user=Depends(get_current_user),
+):
+    try:
+        result = preview_dataset_file_content(cstr, fileld=fileld, limit=limit)
+    except DatasetPreviewTooLargeError as exc:
+        raise HTTPException(status_code=413, detail=str(exc)) from exc
+    except DatasetPreviewUnsupportedError as exc:
+        raise HTTPException(status_code=415, detail=str(exc)) from exc
+    except FileNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except Exception:
+        log.exception("failed to preview dataset file content cstr=%s", cstr)
+        raise HTTPException(status_code=500, detail="failed to preview dataset file content")
 
     return {"code": 200, "result": result}
