@@ -42,7 +42,7 @@ from chemical.process_simulation.simulation_service import (
 )
 from runtime.schedule.daemon import ScheduleDaemon
 from mcp_servers.corpus_mcp import create_mcp_app
-# from scientific_agents.integration import install_scientific_agents
+from scientific_agents.integration import install_scientific_agents
 
 log = logging.getLogger("flow.api")
 PROJECT_ROOT = Path(__file__).resolve().parent
@@ -151,7 +151,7 @@ app.mount("/api/piflow/v1/mcp", create_mcp_app())
 # Register the migrated scientific agents in this host application. This adds
 # forecast routes and the unified agent/session API, and starts dataset QA in
 # the host lifespan so it can use the MCP endpoint above.
-# install_scientific_agents(app)
+install_scientific_agents(app)
 
 STORAGE_DIR.mkdir(parents=True, exist_ok=True)
 
