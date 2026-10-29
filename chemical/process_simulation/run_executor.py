@@ -51,9 +51,11 @@ class DatabaseSimulationRunListener:
 
     def on_run_completed(self, context: SimulationRunContext, result: dict[str, Any]) -> None:
         non_finite = _non_finite_paths(result)
-        audit_non_finite = result.get("audit", {}).get("non_finite_values", [])
-        if non_finite or audit_non_finite:
-            paths = sorted(set(non_finite + list(audit_non_finite)))
+        # Audit paths describe expressions that could not be evaluated during
+        # diagnostics; they are not non-finite JSON values by themselves. Keep
+        # them in result_json as warnings, but do not override a solved status.
+        if non_finite:
+            paths = sorted(set(non_finite))
             message = "non-finite values in solver result: " + ", ".join(paths[:20])
             repository.update_simulation_run(
                 run_id=context.run_id,
