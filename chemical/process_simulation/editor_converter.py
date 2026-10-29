@@ -20,6 +20,7 @@ _KIND_TO_TYPE = {
     "valve": "Valve",
     "pump": "Pump",
 }
+_EDITOR_ONLY_KINDS = {"product"}
 
 
 class EditorConversionError(ValueError):
@@ -63,16 +64,22 @@ def convert_editor_to_v5(editor_json: dict[str, Any], property_config_json: dict
     package_id = "process_properties"
     units: list[dict[str, Any]] = []
     editor_to_unit: dict[str, tuple[str, str, Any]] = {}
+    editor_only_nodes: dict[str, str] = {}
+    editor_node_ids: set[str] = set()
     for index, raw_node in enumerate(nodes):
         node = _object(raw_node, f"editor_json.canvas.nodes[{index}]")
         node_id = node.get("id")
         if not isinstance(node_id, str) or not node_id:
             raise EditorConversionError("node id must be a non-empty string",
                                         path=f"editor_json.canvas.nodes[{index}].id")
-        if node_id in editor_to_unit:
+        if node_id in editor_node_ids:
             raise EditorConversionError("node ids must be unique", code="duplicate_node_id",
                                         path=f"editor_json.canvas.nodes[{index}].id")
+        editor_node_ids.add(node_id)
         kind = str(node.get("kind") or node.get("modelId") or "").lower()
+        if kind in _EDITOR_ONLY_KINDS:
+            editor_only_nodes[node_id] = kind
+            continue
         operator_type = _KIND_TO_TYPE.get(kind)
         if operator_type is None:
             raise EditorConversionError(f"unsupported editor node kind: {kind!r}",
@@ -197,9 +204,33 @@ def convert_editor_to_v5(editor_json: dict[str, Any], property_config_json: dict
         if edge.get("terminal") is True:
             raise EditorConversionError("a terminal stream cannot also target a unit",
                                         code="invalid_connection", path=edge_path)
-        if source_id not in editor_to_unit or target_id not in editor_to_unit:
+        if source_id not in editor_to_unit or (target_id not in editor_to_unit and target_id not in editor_only_nodes):
             raise EditorConversionError("connection refers to a missing node", code="invalid_connection",
                                         path=edge_path)
+        if target_id in editor_only_nodes:
+            if editor_only_nodes[target_id] != "product":
+                raise EditorConversionError("unsupported editor-only target", code="unsupported_operator",
+                                            path=f"{edge_path}.to")
+            if str(edge.get("toPort") or "in") not in {"in", "inlet"}:
+                raise EditorConversionError("Product only has an inlet port", code="invalid_port",
+                                            path=f"{edge_path}.toPort")
+            source_unit, source_type, source_instance = editor_to_unit[source_id]
+            source_port = _map_port(source_type, edge.get("port"), output=True)
+            source_ports = source_instance.port_schema()
+            if source_port not in source_ports or source_ports[source_port].direction.value != "output":
+                raise EditorConversionError(f"{source_type} has no output port {source_port!r}",
+                                            code="invalid_port", path=f"{edge_path}.port")
+            output_key = (source_unit, source_port)
+            if output_key in covered_outputs:
+                raise EditorConversionError("output port has more than one outgoing stream",
+                                            code="duplicate_output_connection", path=edge_path)
+            target_key = (target_id, "inlet")
+            if target_key in connected_inputs:
+                raise EditorConversionError("Product inlet has more than one incoming stream",
+                                            code="duplicate_input_connection", path=edge_path)
+            covered_outputs.add(output_key)
+            connected_inputs.add(target_key)
+            continue
         source_unit, source_type, source_instance = editor_to_unit[source_id]
         target_unit, target_type, target_instance = editor_to_unit[target_id]
         source_port = _map_port(source_type, edge.get("port"), output=True)
@@ -225,6 +256,11 @@ def convert_editor_to_v5(editor_json: dict[str, Any], property_config_json: dict
         connected_inputs.add(target_key)
         connection_id = f"connection_{index + 1}"
         connections[connection_id] = [f"{source_unit}.{source_port}", f"{target_unit}.{target_port}"]
+
+    for node_id in editor_only_nodes:
+        if (node_id, "inlet") not in connected_inputs:
+            raise EditorConversionError("Product input port is not connected", code="unconnected_input",
+                                        path=f"editor_json.canvas.nodes.{node_id}")
 
     for node_id, (unit_id, operator_type, instance) in editor_to_unit.items():
         for port_name, port in instance.port_schema().items():

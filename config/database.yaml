@@ -2,4 +2,4 @@ host: "10.0.87.112"
 port: 5432
 user: "admin"
 password: "123456"
-name: "mydb"
+name: "mydb-chemdc"
