@@ -360,7 +360,7 @@ async def get_corpus_dataset_directory(
 
 @mcp.tool(
     annotations={"title": "读取数据集样例记录", "readOnlyHint": True, "destructiveHint": False, "idempotentHint": True, "openWorldHint": False},
-    meta={"piflow": {"displayName": "数据集 JSON 记录预览", "category": "数据内容查看", "icon": "database-preview", "view_type": "data", "riskLevel": "low", "version": "1.0.0", "tags": ["corpus", "dataset", "preview", "json"], "usageExample": _CONTENT_PREVIEW_USAGE_EXAMPLE}},
+    meta={"piflow": {"displayName": "数据集 JSON 记录预览", "category": "数据内容查看", "icon": "database-preview", "view_type": "table", "riskLevel": "low", "version": "1.0.0", "tags": ["corpus", "dataset", "preview", "json"], "usageExample": _CONTENT_PREVIEW_USAGE_EXAMPLE}},
 )
 async def preview_corpus_dataset_records(
     cstr: Annotated[str, Field(description="数据集 CSTR 标识")],
