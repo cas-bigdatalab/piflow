@@ -325,7 +325,6 @@ def list_simulations(*, owner_user_id: str, keyword: str | None,
                     SELECT run_id, status, submitted_at
                     FROM piflow_process_simulation_run
                     WHERE simulation_id = s.simulation_id
-                      AND revision = s.current_revision
                     ORDER BY submitted_at DESC, run_id DESC
                     LIMIT 1
                 ) latest_run ON TRUE
