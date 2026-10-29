@@ -342,12 +342,10 @@ def preview_dataset_file(
 
     return {
         "mode": "directory",
-        "data": {
-            "code": 200,
-            "message": "OK",
-            "data": nodes,
-            "timestamp": int(datetime.now().timestamp() * 1000),
-        },
+        "code": 200,
+        "message": "OK",
+        "data": nodes,
+        "timestamp": int(datetime.now().timestamp() * 1000),
     }
 
 
