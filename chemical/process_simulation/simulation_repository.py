@@ -314,6 +314,7 @@ def list_simulations(*, owner_user_id: str, keyword: str | None,
                 """
                 SELECT s.simulation_id, s.name, s.description, s.current_revision,
                        s.created_at, s.updated_at, r.conversion_status,
+                       r.editor_json, r.property_config_json,
                        COALESCE(latest_run.status, 'not_run') AS run_status,
                        latest_run.run_id AS last_run_id,
                        latest_run.submitted_at AS last_run_at
