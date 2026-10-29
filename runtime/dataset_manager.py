@@ -198,6 +198,8 @@ def init_dataset_table() -> None:
                     cursor.execute(ddl)
     log.info("dataset table initialized (dropped if existed, recreated with snake_case columns)")
 
+    init_dataset_from_csv()
+
 
 def _resolve_csv_path(csv_path: Optional[str]) -> str:
     """解析 CSV 路径：优先使用传入参数，否则回退到默认 workspace/menu/化学化工.csv。"""

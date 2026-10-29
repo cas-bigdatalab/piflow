@@ -442,21 +442,42 @@ def preview_dataset_records(cstr: str, limit: int = DATASET_PREVIEW_DEFAULT_LIMI
     else:
         preview = preview_dataset_file_content(normalized_cstr, str(dataset_path), limit=limit)
 
-    records, truncated = _preview_to_records(preview, limit)
+    records, has_more_from_file, clipped_from_file = _preview_to_records(preview, limit)
     bounded_records, response_truncated = _bound_preview_records(records)
+    record_truncated = bool(
+        clipped_from_file
+        or response_truncated
+        or any(
+            isinstance(record, dict) and "_previewError" in record
+            for record in bounded_records
+        )
+    )
+    has_more_records = bool(has_more_from_file or response_truncated)
     return {
         "cstr": normalized_cstr,
         "fileName": preview["fileName"],
         "format": preview["format"],
         "count": len(bounded_records),
         "records": bounded_records,
-        "truncated": bool(preview.get("truncated") or truncated or response_truncated),
+        # truncated 保留旧语义（任一为真），hasMoreRecords/recordTruncated 供前端区分
+        "truncated": bool(has_more_records or record_truncated),
+        "hasMoreRecords": has_more_records,
+        "recordTruncated": record_truncated,
     }
 
 
-def _preview_to_records(preview: dict[str, Any], limit: int) -> tuple[list[Any], bool]:
+def _preview_to_records(
+    preview: dict[str, Any],
+    limit: int,
+) -> tuple[list[Any], bool, bool]:
+    """把预览结果展开成记录列表，返回 ``(records, has_more, record_clipped)``。
+
+    has_more 表示文件里还有未展示的记录；record_clipped 表示记录内容或列被裁剪。
+    两者语义不同，前端展示时需要区分。
+    """
     if preview["format"] == "xlsx":
         records = []
+        has_more = bool(preview.get("hasMoreRows"))
         for sheet in preview["data"].get("sheets", []):
             columns = [str(value) if value not in (None, "") else f"column_{index + 1}"
                        for index, value in enumerate(sheet.get("columns", []))]
@@ -466,20 +487,23 @@ def _preview_to_records(preview: dict[str, Any], limit: int) -> tuple[list[Any],
                     for index, value in enumerate(row)
                 })
                 if len(records) >= limit:
-                    return records, True
-        return records, bool(preview.get("truncated"))
+                    has_more = True
+                    break
+            if len(records) >= limit:
+                break
+        return records, has_more, bool(preview.get("recordClipped"))
 
     data = preview.get("data")
     if isinstance(data, list):
         records = data
-        truncated = len(records) > limit
+        has_more = len(records) > limit or bool(preview.get("hasMoreRows"))
     elif isinstance(data, dict) and isinstance(data.get("record"), list):
         records = data["record"]
-        truncated = len(records) > limit
+        has_more = len(records) > limit or bool(preview.get("hasMoreRows"))
     else:
         records = [data]
-        truncated = False
-    return records[:limit], truncated
+        has_more = bool(preview.get("hasMoreRows"))
+    return records[:limit], has_more, bool(preview.get("recordClipped"))
 
 
 def _bound_preview_records(records: list[Any]) -> tuple[list[Any], bool]:
@@ -527,15 +551,17 @@ def _json_file_preview(file_name: str, payload: bytes, suffix: str, limit: int) 
 
     if suffix in {".jsonl", ".ndjson"}:
         records = []
-        truncated = False
+        has_more = False
+        record_clipped = False
         for line_number, line in enumerate(text.splitlines(), start=1):
             if not line.strip():
                 continue
             if len(records) >= limit:
-                truncated = True
+                has_more = True
                 break
             if len(line) > DATASET_PREVIEW_MAX_RECORD_CHARS:
                 records.append({"_previewError": f"line {line_number} exceeds the record size limit"})
+                record_clipped = True
                 continue
             try:
                 records.append(json.loads(line))
@@ -543,7 +569,9 @@ def _json_file_preview(file_name: str, payload: bytes, suffix: str, limit: int) 
                 raise ValueError(f"invalid JSONL at line {line_number}") from exc
         return {
             "mode": "file", "format": "jsonl", "fileName": file_name,
-            "truncated": truncated, "data": records,
+            "truncated": has_more or record_clipped,
+            "hasMoreRows": has_more, "recordClipped": record_clipped,
+            "data": records,
         }
 
     try:
@@ -563,7 +591,9 @@ def _json_file_preview(file_name: str, payload: bytes, suffix: str, limit: int) 
         raise DatasetPreviewTooLargeError("JSON preview result exceeds the response size limit")
     return {
         "mode": "file", "format": "json", "fileName": file_name,
-        "truncated": truncated, "data": document,
+        "truncated": truncated,
+        "hasMoreRows": truncated, "recordClipped": False,
+        "data": document,
     }
 
 
@@ -588,40 +618,50 @@ def _xlsx_file_preview(file_path: Path, limit: int) -> dict[str, Any]:
         raise DatasetPreviewUnsupportedError("XLSX preview requires openpyxl") from exc
     workbook = load_workbook(file_path, read_only=True, data_only=True)
     sheets = []
-    truncated = False
+    has_more_rows = False
+    record_clipped = False
     try:
         if len(workbook.worksheets) > DATASET_PREVIEW_MAX_SHEETS:
             raise DatasetPreviewTooLargeError("XLSX contains more than 10 worksheets")
         for sheet in workbook.worksheets:
             iterator = sheet.iter_rows(values_only=True)
             first_row = next(iterator, ())
-            columns = [
-                _preview_cell(value)
-                for value in list(first_row)[:DATASET_PREVIEW_MAX_COLUMNS]
-            ]
+            header_cells = list(first_row)[:DATASET_PREVIEW_MAX_COLUMNS]
+            columns = []
+            for value in header_cells:
+                cell, clipped = _preview_cell(value)
+                columns.append(cell)
+                record_clipped = record_clipped or clipped
+            if len(first_row) > DATASET_PREVIEW_MAX_COLUMNS:
+                record_clipped = True
             rows = []
             for row in iterator:
                 if len(rows) >= limit:
-                    truncated = True
+                    has_more_rows = True
                     break
-                rows.append([_preview_cell(value) for value in list(row)[:DATASET_PREVIEW_MAX_COLUMNS]])
-            if len(first_row) > DATASET_PREVIEW_MAX_COLUMNS or any(
-                len(row) > DATASET_PREVIEW_MAX_COLUMNS for row in rows
-            ):
-                truncated = True
+                cells = []
+                for value in list(row)[:DATASET_PREVIEW_MAX_COLUMNS]:
+                    cell, clipped = _preview_cell(value)
+                    cells.append(cell)
+                    record_clipped = record_clipped or clipped
+                if len(row) > DATASET_PREVIEW_MAX_COLUMNS:
+                    record_clipped = True
+                rows.append(cells)
             sheets.append({"name": sheet.title, "columns": columns, "rows": rows})
     finally:
         workbook.close()
     return {
         "mode": "file", "format": "xlsx", "fileName": file_path.name,
-        "truncated": truncated, "data": {"sheets": sheets},
+        "truncated": has_more_rows or record_clipped,
+        "hasMoreRows": has_more_rows, "recordClipped": record_clipped,
+        "data": {"sheets": sheets},
     }
 
 
-def _preview_cell(value: Any) -> Any:
+def _preview_cell(value: Any) -> tuple[Any, bool]:
     if isinstance(value, str) and len(value) > DATASET_PREVIEW_MAX_CELL_CHARS:
-        return value[:DATASET_PREVIEW_MAX_CELL_CHARS] + "..."
-    return value
+        return value[:DATASET_PREVIEW_MAX_CELL_CHARS] + "...", True
+    return value, False
 
 
 def sample_dataset(cstr: str, count: int = 20) -> tuple[str, bytes]:

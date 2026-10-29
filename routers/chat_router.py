@@ -9,7 +9,7 @@ from starlette.responses import StreamingResponse
 
 from piflow_engine.cn.piflow.engine.datasource import DataspaceError
 from runtime.chat_store import get_user_threads, delete_thread, get_messages, get_chat_files, ensure_thread_access, \
-    update_thread_time, save_message, save_chat_file, create_thread
+    update_thread_time, save_message, save_chat_file, create_thread, get_message_payloads
 from runtime.dag_manager import bind_thread_to_task
 from runtime.engine import AgentEngine
 from runtime.planner_engine import PlannerEngine
@@ -407,6 +407,14 @@ async def thread_messages(req: ThreadMessagesRequest):
 
     for message in messages:
         message["attachments"] = attachments_by_message.get(message["id"], [])
+
+    # 结构化 payload（目前仅数据集检索/预览）：只有存在时才注入，
+    # 其它消息保持原样，避免影响既有前端逻辑。
+    payloads_by_message = get_message_payloads(req.thread_id)
+    for message in messages:
+        payload = payloads_by_message.get(message["id"])
+        if payload:
+            message["dataset"] = payload
 
     return {"messages": messages}
 

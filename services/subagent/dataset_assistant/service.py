@@ -9,10 +9,81 @@ from agents.subagent.dataset_assistant.factory import (
     DatasetAssistantAgentFactory,
     build_transient_thread_id,
 )
+from services.subagent.dataset_assistant.payload import (
+    DATASET_TOOL_NAMES,
+    build_dataset_payload,
+    parse_tool_result,
+)
 
 DATASET_ASSISTANT_TASK = "dataset_assistant"
 
 log = logging.getLogger("flow.dataset_assistant")
+
+
+def _collect_tool_activity(
+    payload: Any,
+    entries_by_call_id: dict[str, dict[str, Any]],
+    ordered_entries: list[dict[str, Any]],
+) -> None:
+    """从 subagent 的 updates 中提取数据集工具调用与返回体。
+
+    返回体是 MCP 工具的 JSON 文本，后续由 payload 层转换为前端契约，
+    不再依赖 LLM 转述。
+    """
+    if not isinstance(payload, dict):
+        return
+
+    for update in payload.values():
+        if not isinstance(update, dict):
+            continue
+        # 中间件（如 PatchToolCallsMiddleware）会用 langgraph 的 Overwrite 覆盖
+        # messages，这种值不可迭代，必须跳过。
+        messages = update.get("messages")
+        if not isinstance(messages, (list, tuple)):
+            continue
+
+        for message in messages:
+            message_type = getattr(message, "type", "")
+            if message_type == "ai":
+                tool_calls = getattr(message, "tool_calls", None)
+                if not isinstance(tool_calls, (list, tuple)):
+                    continue
+                for tool_call in tool_calls:
+                    if not isinstance(tool_call, dict):
+                        continue
+                    name = str(tool_call.get("name") or "")
+                    if name not in DATASET_TOOL_NAMES:
+                        continue
+                    entry = {
+                        "name": name,
+                        "args": tool_call.get("args") or {},
+                        "result": None,
+                        "error": None,
+                    }
+                    ordered_entries.append(entry)
+                    call_id = str(tool_call.get("id") or "")
+                    if call_id:
+                        entries_by_call_id[call_id] = entry
+                continue
+
+            if message_type != "tool":
+                continue
+
+            name = str(getattr(message, "name", "") or "")
+            if name not in DATASET_TOOL_NAMES:
+                continue
+
+            call_id = str(getattr(message, "tool_call_id", "") or "")
+            entry = entries_by_call_id.get(call_id)
+            if entry is None:
+                entry = {"name": name, "args": {}, "result": None, "error": None}
+                ordered_entries.append(entry)
+                if call_id:
+                    entries_by_call_id[call_id] = entry
+
+            result, error = parse_tool_result(getattr(message, "content", ""))
+            entry["result"] = result
+            entry["error"] = error
 
 
 def _reset_subagent_checkpoint(agent: Any, thread_id: str) -> None:
@@ -98,7 +169,12 @@ class DatasetAssistantService:
         request_id: str,
         messages: list[dict[str, Any]],
         on_event: Callable[[dict[str, Any]], Awaitable[None]] | None = None,
-    ) -> tuple[str, dict[str, Any] | None]:
+    ) -> tuple[str, dict[str, Any] | None, dict[str, Any] | None]:
+        """运行数据集子 agent。
+
+        返回 ``(答案文本, token 用量, 数据集 payload)``；没有数据集工具调用时
+        payload 为 None，前端不应收到 ``dataset`` 字段。
+        """
         context = self.build_context(
             parent_thread_id=parent_thread_id,
             user_id=user_id,
@@ -127,6 +203,8 @@ class DatasetAssistantService:
         update_events: list[Any] = []
         event_count = 0
         start_stream = time.time()
+        tool_entries: list[dict[str, Any]] = []
+        entries_by_call_id: dict[str, dict[str, Any]] = {}
 
         async def _emit(event: dict[str, Any]) -> None:
             if on_event is not None:
@@ -150,7 +228,7 @@ class DatasetAssistantService:
             }
         )
 
-        async def _runner() -> tuple[str, dict[str, Any] | None]:
+        async def _runner() -> tuple[str, dict[str, Any] | None, dict[str, Any] | None]:
             nonlocal latest_answer, latest_reasoning, token_usage, event_count
 
             self._emit_subagent_progress(
@@ -180,6 +258,7 @@ class DatasetAssistantService:
 
                 if mode == "updates":
                     update_events.append(payload)
+                    _collect_tool_activity(payload, entries_by_call_id, tool_entries)
                     event_count += 1
                     summary = self._log_stream_event(subagent_request_id, event_count, payload)
                     self._emit_subagent_progress(
@@ -303,7 +382,7 @@ class DatasetAssistantService:
                     "answer_chars": len(latest_answer),
                 }
             )
-            return latest_answer, token_usage
+            return latest_answer, token_usage, build_dataset_payload(tool_entries)
 
         task = await self._spawn_background_subagent(
             task_name,
