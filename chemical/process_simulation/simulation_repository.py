@@ -461,9 +461,12 @@ def get_simulation_run(*, run_id: str, simulation_id: str,
                 """
                 SELECT r.run_id, r.simulation_id, r.revision, r.status,
                        r.submitted_at, r.started_at, r.finished_at, r.updated_at,
-                       r.result_json, r.error_message, r.solver_diagnostics_json
+                       r.result_json, r.error_message, r.solver_diagnostics_json,
+                       rev.name, rev.description, rev.editor_json, rev.property_config_json
                 FROM piflow_process_simulation_run r
                 JOIN piflow_process_simulation s ON s.simulation_id = r.simulation_id
+                JOIN piflow_process_simulation_revision rev
+                  ON rev.simulation_id = r.simulation_id AND rev.revision = r.revision
                 WHERE r.run_id = %s AND r.simulation_id = %s
                   AND s.owner_user_id = %s AND s.deleted_at IS NULL
                 """,
