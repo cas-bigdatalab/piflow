@@ -8,6 +8,7 @@ import agents.factory as factory_module
 from tools import ToolSpec
 from tools.core.registry import registry
 from infra.config_loader import get_settings
+from infra.non_thinking import non_thinking_options
 from .prompts import build_system_prompt
 from .middleware import install_registry_hooks
 
@@ -98,6 +99,12 @@ class AgentFactory:
         if provider_cfg.parallel_tool_calls is not None:
             model_kwargs["parallel_tool_calls"] = provider_cfg.parallel_tool_calls
 
+        non_thinking = non_thinking_options(
+            provider=provider_name,
+            model=llm_cfg.model,
+            base_url=provider_cfg.base_url,
+        )
+
         llm = ChatOpenAI(
             model=llm_cfg.model,
             temperature=llm_cfg.temperature,
@@ -105,6 +112,7 @@ class AgentFactory:
             base_url=provider_cfg.base_url,
             max_retries=5,
             model_kwargs=model_kwargs,
+            **non_thinking,
         )
 
         # -----------------------------

@@ -17,6 +17,7 @@ from langchain_openai import ChatOpenAI
 from langgraph.checkpoint.memory import MemorySaver
 
 from infra.config_loader import get_settings
+from infra.non_thinking import non_thinking_options
 from runtime.workspace_manager import WorkspaceManager
 from tools.corpus_dataset_tools import build_corpus_dataset_tools
 
@@ -70,12 +71,19 @@ class DatasetAssistantAgentFactory:
                 f"Set {provider_cfg.api_key_env} or LLM_API_KEY."
             )
 
+        non_thinking = non_thinking_options(
+            provider=provider_name,
+            model=llm_cfg.model,
+            base_url=provider_cfg.base_url,
+        )
+
         llm = ChatOpenAI(
             model=llm_cfg.model,
             temperature=llm_cfg.temperature,
             api_key=api_key,
             base_url=provider_cfg.base_url,
             max_retries=5,
+            **non_thinking,
         )
 
         base_prompt = (system_prompt_override or build_dataset_assistant_system_prompt()).strip()
