@@ -1,0 +1,45 @@
+{
+  "name": "smi_file_generator",
+  "version": "1.0.0",
+  "description": "读取化学分子式中间 JSON 结果文件，按其中记录的化学式部分（SMILES 与物质名称）生成标准 .smi 文件，每行一条 \"<SMILES> <IUPAC_Name>\" 记录。当用户需要把化学式中间结果写入 .smi 文件时使用此技能。",
+  "language": "python",
+  "script_path": "scripts/run_smi_file_generator.py",
+  "entrypoint": "python scripts/run_smi_file_generator.py",
+  "input_params": [
+    {
+      "name": "input_path",
+      "name_zh": "中间JSON文件路径",
+      "role": "input_data",
+      "type": "string",
+      "required": true,
+      "description": "化学分子式中间 JSON 文件路径，即 chemical_formula_extractor 的输出文件"
+    },
+    {
+      "name": "output_path",
+      "name_zh": "smi文件输出路径",
+      "role": "output_data",
+      "type": "string",
+      "required": true,
+      "description": "smi 文件输出路径（带文件名和扩展名）；若不以 .smi 结尾则视为目录，自动追加 <名称>.smi"
+    }
+  ],
+  "output_params": [
+    {
+      "name": "output_path",
+      "name_zh": "smi文件输出路径",
+      "role": "output_data",
+      "type": "smi_file",
+      "description": "生成的 .smi 文件路径，内容为 <SMILES> <IUPAC_Name> 逐行记录"
+    }
+  ],
+  "name_zh": "SMILE文件生成器",
+  "command_template": [
+    "python",
+    "{script_path}",
+    "--input_path",
+    "{input_path}",
+    "--output_path",
+    "{output_path}"
+  ],
+  "tag": "数据转换"
+}
