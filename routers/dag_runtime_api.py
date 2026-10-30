@@ -1,16 +1,22 @@
 from __future__ import annotations
 
 from fastapi import APIRouter, Body, Depends, HTTPException, logger
+from fastapi.responses import FileResponse, PlainTextResponse
+from starlette.background import BackgroundTask
 
 from security.auth_dependency import get_current_user
 from services.dag_runtime_service import (
     get_dag_task_identity_by_process_id,
     get_dag_run_detail,
+    create_dag_run_output_archive,
     get_dag_run_executions,
     get_dag_run_progress,
     get_dag_runtime_process_status_counts,
     get_dag_runtime_processes,
     get_stop_log_paths_by_job_id,
+    get_stop_log_content_by_job_id,
+    get_dag_run_log_content,
+    get_stop_output_path_by_job_id,
     is_dag_task_owned_by_user,
     run_dag_task,
     stop_dag_run,
@@ -111,6 +117,70 @@ async def get_dag_runtime_execution_detail_api(
         raise
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
+
+
+@router.get("/dag/runtime/execution/download")
+async def download_dag_runtime_outputs_api(
+    process_id: str,
+    current_user=Depends(get_current_user),
+):
+    try:
+        identity = get_dag_task_identity_by_process_id(process_id=process_id)
+        if identity is None:
+            raise HTTPException(status_code=404, detail=f"piflow run not found: {process_id}")
+        if not is_dag_task_owned_by_user(
+            dag_task_id=identity["dag_task_id"],
+            user_id=current_user["user_id"],
+        ):
+            raise HTTPException(status_code=403, detail="no permission to download this dag run")
+
+        archive_path, download_name = create_dag_run_output_archive(process_id=process_id)
+        return FileResponse(
+            path=archive_path,
+            filename=download_name,
+            media_type="application/zip",
+            background=BackgroundTask(archive_path.unlink, missing_ok=True),
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except HTTPException:
+        raise
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=str(exc)) from exc
+
+
+@router.get("/dag/runtime/execution/log")
+async def get_dag_runtime_execution_log_api(
+    process_id: str,
+    current_user=Depends(get_current_user),
+):
+    try:
+        identity = get_dag_task_identity_by_process_id(process_id=process_id)
+        if identity is None:
+            raise HTTPException(status_code=404, detail=f"piflow run not found: {process_id}")
+        if not is_dag_task_owned_by_user(
+            dag_task_id=identity["dag_task_id"],
+            user_id=current_user["user_id"],
+        ):
+            raise HTTPException(status_code=403, detail="no permission to access this dag run log")
+
+        result = get_dag_run_log_content(process_id=process_id, max_lines=2000)
+        if result is None:
+            raise HTTPException(status_code=404, detail=f"piflow run not found: {process_id}")
+        return PlainTextResponse(
+            content=result["content"],
+            media_type="text/plain",
+            headers={
+                "Content-Disposition": 'inline; filename="flow.log"',
+                "X-Log-Line-Count": str(result["line_count"]),
+            },
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except HTTPException:
+        raise
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=str(exc)) from exc
 
 
 @router.get("/dag/runtime/execution/progress")
@@ -292,3 +362,102 @@ async def get_dag_runtime_stop_log_paths_api(
         raise
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
+
+
+@router.get("/dag/runtime/stop/output-path")
+async def get_dag_runtime_stop_output_path_api(
+    job_id: str,
+    current_user=Depends(get_current_user),
+):
+    try:
+        result = get_stop_output_path_by_job_id(job_id=job_id)
+        if result is None:
+            raise HTTPException(status_code=404, detail=f"piflow stop job not found: {job_id}")
+        if not is_dag_task_owned_by_user(
+            dag_task_id=result["dag_task_id"],
+            user_id=current_user["user_id"],
+        ):
+            raise HTTPException(status_code=403, detail="no permission to access this stop output")
+        return {
+            "message": "success",
+            "result": result,
+            "code": 200,
+        }
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except HTTPException:
+        raise
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=str(exc)) from exc
+
+
+async def _get_stop_log_content_response(
+    *,
+    job_id: str,
+    log_type: str,
+    current_user,
+):
+    try:
+        result = get_stop_log_content_by_job_id(
+            job_id=job_id,
+            log_type=log_type,
+            max_lines=2000,
+        )
+        if result is None:
+            raise HTTPException(status_code=404, detail=f"piflow stop job not found: {job_id}")
+        if not is_dag_task_owned_by_user(
+            dag_task_id=result["dag_task_id"],
+            user_id=current_user["user_id"],
+        ):
+            raise HTTPException(status_code=403, detail="no permission to access this stop log")
+
+        return PlainTextResponse(
+            content=result["content"],
+            media_type="text/plain",
+            headers={
+                "Content-Disposition": f'inline; filename="{result["file_name"]}"',
+                "X-Log-Line-Count": str(result["line_count"]),
+            },
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except HTTPException:
+        raise
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=str(exc)) from exc
+
+
+@router.get("/dag/runtime/stop/business-log")
+async def get_dag_runtime_stop_business_log_api(
+    job_id: str,
+    current_user=Depends(get_current_user),
+):
+    return await _get_stop_log_content_response(
+        job_id=job_id,
+        log_type="business",
+        current_user=current_user,
+    )
+
+
+@router.get("/dag/runtime/stop/stdout-log")
+async def get_dag_runtime_stop_stdout_log_api(
+    job_id: str,
+    current_user=Depends(get_current_user),
+):
+    return await _get_stop_log_content_response(
+        job_id=job_id,
+        log_type="stdout",
+        current_user=current_user,
+    )
+
+
+@router.get("/dag/runtime/stop/stderr-log")
+async def get_dag_runtime_stop_stderr_log_api(
+    job_id: str,
+    current_user=Depends(get_current_user),
+):
+    return await _get_stop_log_content_response(
+        job_id=job_id,
+        log_type="stderr",
+        current_user=current_user,
+    )
