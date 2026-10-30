@@ -56,6 +56,10 @@ RUN python -m pip install --upgrade pip \
         "pint>=0.24,<1" \
         "networkx>=3.4,<4" \
         "scipy>=1.10" \
+        "SQLAlchemy" \
+        "langgraph-checkpoint-postgres" \
+        "psycopg[binary,pool]" \
+        "timesfm" \
         # OpenBabel Python 绑定（预编译 wheel，自带 C++ 库）
         "openbabel-wheel"
 
