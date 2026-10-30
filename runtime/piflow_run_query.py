@@ -194,6 +194,29 @@ def get_piflow_run_detail(process_id: str) -> dict[str, Any] | None:
     }
 
 
+def get_piflow_run_output_files(process_id: str) -> list[dict[str, Any]]:
+    """Return the final output path recorded for each stop in a run."""
+    with closing(get_connection()) as conn:
+        with conn.cursor(cursor_factory=RealDictCursor) as cursor:
+            cursor.execute(
+                """
+                SELECT
+                    sjr.job_id,
+                    sjr.stop_name,
+                    sjr.final_output_path
+                FROM piflow_stop_job_run sjr
+                JOIN piflow_flow_run fr
+                  ON sjr.flow_run_id = fr.id
+                WHERE fr.process_id = %s
+                  AND sjr.final_output_path IS NOT NULL
+                  AND sjr.final_output_path <> ''
+                ORDER BY sjr.created_at ASC, sjr.id ASC
+                """,
+                (process_id,),
+            )
+            return [dict(row) for row in cursor.fetchall()]
+
+
 def get_piflow_run_progress(process_id: str) -> dict[str, Any] | None:
     with closing(get_connection()) as conn:
         with conn.cursor(cursor_factory=RealDictCursor) as cursor:
@@ -225,6 +248,29 @@ def get_piflow_run_progress(process_id: str) -> dict[str, Any] | None:
         return None
 
     return _serialize_flow_run_summary(flow_run)
+
+
+def get_piflow_flow_log_path(process_id: str) -> dict[str, Any] | None:
+    with closing(get_connection()) as conn:
+        with conn.cursor(cursor_factory=RealDictCursor) as cursor:
+            cursor.execute(
+                """
+                SELECT
+                    process_id,
+                    flow_uuid,
+                    flow_name,
+                    log_path
+                FROM piflow_flow_run
+                WHERE process_id = %s
+                """,
+                (process_id,),
+            )
+            row = cursor.fetchone()
+
+    if row is None:
+        return None
+
+    return dict(row)
 
 
 def get_piflow_stop_log_paths_by_job_id(job_id: str) -> dict[str, Any] | None:
@@ -261,6 +307,39 @@ def get_piflow_stop_log_paths_by_job_id(job_id: str) -> dict[str, Any] | None:
         "log_path": row.get("log_path"),
         "stdout_log_path": row.get("stdout_log_path"),
         "stderr_log_path": row.get("stderr_log_path"),
+    }
+
+
+def get_piflow_stop_output_path_by_job_id(job_id: str) -> dict[str, Any] | None:
+    with closing(get_connection()) as conn:
+        with conn.cursor(cursor_factory=RealDictCursor) as cursor:
+            cursor.execute(
+                """
+                SELECT
+                    fr.process_id,
+                    fr.flow_uuid,
+                    sjr.job_id,
+                    sjr.stop_name,
+                    sjr.final_output_path
+                FROM piflow_stop_job_run sjr
+                JOIN piflow_flow_run fr
+                  ON sjr.flow_run_id = fr.id
+                WHERE sjr.job_id = %s
+                """,
+                (job_id,),
+            )
+            row = cursor.fetchone()
+
+    if row is None:
+        return None
+
+    return {
+        "process_id": row.get("process_id"),
+        "dag_task_id": row.get("flow_uuid"),
+        "flow_uuid": row.get("flow_uuid"),
+        "job_id": row.get("job_id"),
+        "stop_name": row.get("stop_name"),
+        "final_output_path": row.get("final_output_path"),
     }
 
 
