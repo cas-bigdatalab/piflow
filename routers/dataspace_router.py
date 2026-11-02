@@ -6,12 +6,25 @@ from pathlib import Path
 from pydantic import BaseModel
 
 from piflow_engine.cn.piflow.engine.datasource import DataspaceError, DataspaceSource
+from piflow_engine.cn.piflow.engine.datasource.mysql_client import MysqlError
+from piflow_engine.cn.piflow.engine.datasource.mysql_source import MysqlSource
 from routers.workspace_router import resolve_user_workspace_path
 from runtime.workspace_manager import WorkspaceManager
 from services.datasource_catalog_service import list_datasource_catalog, get_datasource_catalog_detail
 from services.dataspace_source_service import create_dataspace_source, update_dataspace_source, delete_dataspace_source, \
     list_registered_dataspace_sources, get_dataspace_source, list_dataspace_source_directory, \
     validate_dataspace_source_connection, validate_registered_dataspace_source, upload_dataspace_source_file
+from services.mysql_source_service import (
+    create_mysql_source,
+    delete_mysql_source,
+    get_mysql_source,
+    list_mysql_source_columns,
+    list_mysql_source_tables,
+    list_registered_mysql_sources,
+    update_mysql_source,
+    validate_mysql_source_connection,
+    validate_registered_mysql_source,
+)
 
 log = logging.getLogger("flow.api")
 router = APIRouter(tags=["Dataspaces & Data Sources"])
@@ -71,6 +84,47 @@ class BatchUploadWorkspacePathsToDataspaceRequest(BaseModel):
     target_dir: str = ""
 
 
+class CreateMysqlSourceRequest(BaseModel):
+    name: str
+    host: str
+    port: int = 3306
+    username: str
+    password: str
+    database_name: str
+    charset: str = "utf8mb4"
+    ssl_enabled: bool = False
+    logo: str = ""
+
+
+class UpdateMysqlSourceRequest(CreateMysqlSourceRequest):
+    source_id: str
+    password: str = ""
+
+
+class MysqlSourceDetailRequest(BaseModel):
+    source_id: str
+
+
+class ValidateMysqlSourceRequest(BaseModel):
+    host: str
+    port: int = 3306
+    username: str
+    password: str
+    database_name: str
+    charset: str = "utf8mb4"
+    ssl_enabled: bool = False
+
+
+class MysqlSourceTableListRequest(BaseModel):
+    source_id: str
+    keyword: str = ""
+
+
+class MysqlSourceTableColumnsRequest(BaseModel):
+    source_id: str
+    table_name: str
+
+
 def _serialize_dataspace_source(source: DataspaceSource) -> dict[str, object]:
     return {
         "source_id": source.source_id,
@@ -107,6 +161,40 @@ def _serialize_dataspace_source_list_item(source: DataspaceSource) -> dict[str, 
         "created_at": source.created_at.isoformat() if source.created_at else None,
         "updated_at": source.updated_at.isoformat() if source.updated_at else None,
         "type_code": "dataspace",
+    }
+
+
+def _serialize_mysql_source(source: MysqlSource) -> dict[str, object]:
+    return {
+        "source_id": source.source_id,
+        "name": source.name,
+        "host": source.host,
+        "port": source.port,
+        "username": source.username,
+        "password": _mask_secret(source.password),
+        "database_name": source.database_name,
+        "charset": source.charset,
+        "ssl_enabled": source.ssl_enabled,
+        "logo": source.logo,
+        "created_at": source.created_at.isoformat() if source.created_at else None,
+        "updated_at": source.updated_at.isoformat() if source.updated_at else None,
+        "type_code": "mysql",
+    }
+
+
+def _serialize_mysql_source_list_item(source: MysqlSource) -> dict[str, object]:
+    return {
+        "source_id": source.source_id,
+        "name": source.name,
+        "host": source.host,
+        "port": source.port,
+        "database_name": source.database_name,
+        "charset": source.charset,
+        "ssl_enabled": source.ssl_enabled,
+        "logo": source.logo,
+        "created_at": source.created_at.isoformat() if source.created_at else None,
+        "updated_at": source.updated_at.isoformat() if source.updated_at else None,
+        "type_code": "mysql",
     }
 
 
@@ -351,6 +439,255 @@ async def validate_registered_dataspace_source_api(req: ValidateRegisteredDatasp
             "webdav_link": result["webdav_link"],
             "root_path": result["root_path"],
             "logo": result["logo"],
+        },
+    }
+
+
+@router.post("/dataspace/mysql/source/create")
+async def create_mysql_source_api(req: CreateMysqlSourceRequest):
+    try:
+        source = create_mysql_source(
+            name=req.name.strip(),
+            host=req.host.strip(),
+            port=req.port,
+            username=req.username.strip(),
+            password=req.password,
+            database_name=req.database_name.strip(),
+            charset=req.charset.strip() or "utf8mb4",
+            ssl_enabled=req.ssl_enabled,
+            logo=req.logo.strip(),
+        )
+    except (ValueError, MysqlError) as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except Exception:
+        log.exception(
+            "failed to create mysql source host=%s port=%s database_name=%s",
+            req.host,
+            req.port,
+            req.database_name,
+        )
+        raise HTTPException(status_code=500, detail="failed to create mysql source")
+
+    return {
+        "code": 200,
+        "result": {
+            "source": _serialize_mysql_source(source),
+        },
+    }
+
+
+@router.post("/dataspace/mysql/source/update")
+async def update_mysql_source_api(req: UpdateMysqlSourceRequest):
+    try:
+        source = update_mysql_source(
+            source_id=req.source_id.strip(),
+            name=req.name.strip(),
+            host=req.host.strip(),
+            port=req.port,
+            username=req.username.strip(),
+            password=req.password,
+            database_name=req.database_name.strip(),
+            charset=req.charset.strip() or "utf8mb4",
+            ssl_enabled=req.ssl_enabled,
+            logo=req.logo.strip(),
+        )
+    except (ValueError, MysqlError) as exc:
+        status_code = 404 if "mysql source not found" in str(exc) else 400
+        raise HTTPException(status_code=status_code, detail=str(exc)) from exc
+    except Exception:
+        log.exception(
+            "failed to update mysql source source_id=%s host=%s port=%s database_name=%s",
+            req.source_id,
+            req.host,
+            req.port,
+            req.database_name,
+        )
+        raise HTTPException(status_code=500, detail="failed to update mysql source")
+
+    return {
+        "code": 200,
+        "result": {
+            "source": _serialize_mysql_source(source),
+        },
+    }
+
+
+@router.post("/dataspace/mysql/source/delete")
+async def delete_mysql_source_api(req: MysqlSourceDetailRequest):
+    try:
+        delete_mysql_source(req.source_id.strip())
+    except MysqlError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except Exception:
+        log.exception("failed to delete mysql source source_id=%s", req.source_id)
+        raise HTTPException(status_code=500, detail="failed to delete mysql source")
+
+    return {
+        "code": 200,
+        "result": {
+            "source_id": req.source_id.strip(),
+        },
+    }
+
+
+@router.post("/dataspace/mysql/source/list")
+async def list_mysql_sources_api():
+    try:
+        items = list_registered_mysql_sources()
+    except Exception:
+        log.exception("failed to list mysql sources")
+        raise HTTPException(status_code=500, detail="failed to list mysql sources")
+
+    return {
+        "code": 200,
+        "result": {
+            "items": [_serialize_mysql_source_list_item(item) for item in items],
+        },
+    }
+
+
+@router.post("/dataspace/mysql/source/detail")
+async def get_mysql_source_detail_api(req: MysqlSourceDetailRequest):
+    try:
+        source = get_mysql_source(req.source_id.strip())
+    except (ValueError, MysqlError) as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except Exception:
+        log.exception("failed to get mysql source detail source_id=%s", req.source_id)
+        raise HTTPException(status_code=500, detail="failed to get mysql source detail")
+
+    return {
+        "code": 200,
+        "result": {
+            "source": _serialize_mysql_source(source),
+        },
+    }
+
+
+@router.post("/dataspace/mysql/source/validate")
+async def validate_mysql_source_api(req: ValidateMysqlSourceRequest):
+    try:
+        result = validate_mysql_source_connection(
+            name="mysql validation",
+            host=req.host.strip(),
+            port=req.port,
+            username=req.username.strip(),
+            password=req.password,
+            database_name=req.database_name.strip(),
+            charset=req.charset.strip() or "utf8mb4",
+            ssl_enabled=req.ssl_enabled,
+            logo="",
+        )
+    except (ValueError, MysqlError) as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except Exception:
+        log.exception(
+            "failed to validate mysql source host=%s port=%s database_name=%s",
+            req.host,
+            req.port,
+            req.database_name,
+        )
+        raise HTTPException(status_code=500, detail="failed to validate mysql source")
+
+    return {
+        "code": 200,
+        "result": {
+            "valid": True,
+            "host": result["host"],
+            "port": result["port"],
+            "database_name": result["database_name"],
+            "charset": result["charset"],
+            "ssl_enabled": result["ssl_enabled"],
+        },
+    }
+
+
+@router.post("/dataspace/mysql/source/validate/by-id")
+async def validate_registered_mysql_source_api(req: MysqlSourceDetailRequest):
+    try:
+        result = validate_registered_mysql_source(req.source_id.strip())
+    except (ValueError, MysqlError) as exc:
+        status_code = 404 if "mysql source not found" in str(exc) else 400
+        raise HTTPException(status_code=status_code, detail=str(exc)) from exc
+    except Exception:
+        log.exception(
+            "failed to validate registered mysql source source_id=%s",
+            req.source_id,
+        )
+        raise HTTPException(
+            status_code=500,
+            detail="failed to validate registered mysql source",
+        )
+
+    return {
+        "code": 200,
+        "result": {
+            "valid": True,
+            "source_id": result["source_id"],
+            "host": result["host"],
+            "port": result["port"],
+            "database_name": result["database_name"],
+            "charset": result["charset"],
+            "ssl_enabled": result["ssl_enabled"],
+        },
+    }
+
+
+@router.post("/dataspace/mysql/source/table/list")
+async def list_mysql_source_tables_api(req: MysqlSourceTableListRequest):
+    try:
+        source = get_mysql_source(req.source_id.strip())
+        tables = list_mysql_source_tables(
+            req.source_id.strip(),
+            keyword=req.keyword.strip(),
+        )
+    except (ValueError, MysqlError) as exc:
+        status_code = 404 if "mysql source not found" in str(exc) else 400
+        raise HTTPException(status_code=status_code, detail=str(exc)) from exc
+    except Exception:
+        log.exception(
+            "failed to list mysql source tables source_id=%s keyword=%s",
+            req.source_id,
+            req.keyword,
+        )
+        raise HTTPException(status_code=500, detail="failed to list mysql source tables")
+
+    return {
+        "code": 200,
+        "result": {
+            "source_id": source.source_id,
+            "database_name": source.database_name,
+            "tables": tables,
+        },
+    }
+
+
+@router.post("/dataspace/mysql/source/table/columns")
+async def list_mysql_source_columns_api(req: MysqlSourceTableColumnsRequest):
+    try:
+        source = get_mysql_source(req.source_id.strip())
+        columns = list_mysql_source_columns(
+            req.source_id.strip(),
+            table_name=req.table_name.strip(),
+        )
+    except (ValueError, MysqlError) as exc:
+        status_code = 404 if "mysql source not found" in str(exc) else 400
+        raise HTTPException(status_code=status_code, detail=str(exc)) from exc
+    except Exception:
+        log.exception(
+            "failed to list mysql source columns source_id=%s table_name=%s",
+            req.source_id,
+            req.table_name,
+        )
+        raise HTTPException(status_code=500, detail="failed to list mysql source columns")
+
+    return {
+        "code": 200,
+        "result": {
+            "source_id": source.source_id,
+            "database_name": source.database_name,
+            "table_name": req.table_name.strip(),
+            "columns": columns,
         },
     }
 

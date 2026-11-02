@@ -7,6 +7,7 @@ from piflow_engine.cn.piflow.engine.local.dataspace_file_source_stop import (
 )
 from piflow_engine.cn.piflow.engine.local.file_save_stop import FileSaveStop
 from piflow_engine.cn.piflow.engine.local.llm_file_transform_stop import LLMFileTransformStop
+from piflow_engine.cn.piflow.engine.local.mysql_source_stop import DataMysqlSourceStop
 from piflow_engine.cn.piflow.engine.local.remote_subdag_source_stop import RemoteSubDagSourceStop
 from piflow_engine.cn.piflow.engine.local.remote_source_stop import RemoteSourceStop
 from piflow_engine.cn.piflow.engine.local.resolver import BundleResolver, FileBundleResolver
@@ -30,6 +31,7 @@ __all__ = [
     "FileSaveStop",
     "FileBundleResolver",
     "LLMFileTransformStop",
+    "DataMysqlSourceStop",
     "ParameterSpec",
     "RemoteSourceStop",
     "RemoteSubDagSourceStop",
