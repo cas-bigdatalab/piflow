@@ -832,6 +832,40 @@ def list_dag_skills_by_type(
         raise RuntimeError("list_dag_skills_by_type failed") from e
 
 
+def get_thread_id_by_message_id(conn, message_id: str) -> Optional[str]:
+    """根据消息 id 反查其所属会话 thread_id，用于自动创建任务时补齐会话绑定。
+
+    消息 id 通常是 messages 表主键（数字）；附件表以字符串记录消息 id，
+    因此对非数字的前端自定义消息 id 再兜底查一次 chat_files。
+    """
+    raw = str(message_id or "").strip()
+    if not raw:
+        return None
+
+    with conn.cursor() as cursor:
+        if raw.isdigit():
+            cursor.execute(
+                "SELECT thread_id FROM messages WHERE id=%s AND thread_id IS NOT NULL",
+                (int(raw),),
+            )
+            row = cursor.fetchone()
+            if row and row[0]:
+                return row[0]
+
+        cursor.execute(
+            """
+            SELECT thread_id
+            FROM chat_files
+            WHERE message_id=%s AND deleted=FALSE
+            ORDER BY file_id DESC
+            LIMIT 1
+            """,
+            (raw,),
+        )
+        row = cursor.fetchone()
+        return row[0] if row and row[0] else None
+
+
 # 创建或更新任务信息
 def create_or_update_task(
     conn,
@@ -854,6 +888,10 @@ def create_or_update_task(
         if not dag_task_id:
 
             dag_task_id = uuid.uuid4().hex
+
+            # 自动创建任务时若未显式传入 thread_id，则按 message_id 反查会话补齐
+            if not thread_id and message_id:
+                thread_id = get_thread_id_by_message_id(conn, message_id)
 
             cursor.execute(
                 """
