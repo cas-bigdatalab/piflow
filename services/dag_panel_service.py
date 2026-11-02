@@ -14,7 +14,8 @@ from database.postgres import get_connection
 from infra.config_loader import resolve_workspace_root
 from runtime.dag_manager import list_dag_tasks, create_or_update_task, get_next_revision, disable_current_definition, \
     insert_dag_definition, get_dag_definition_json, get_dag_skill, list_dag_skills, delete_dag_task, list_dag_skills_by_type, \
-    get_dag_task_id_by_message_id, get_dag_skills_by_names, get_thread_id_by_dag_task, get_dag_task_by_id
+    get_dag_task_id_by_message_id, get_dag_skills_by_names, get_thread_id_by_dag_task, get_dag_task_by_id, \
+    get_dag_task_by_thread
 from runtime.skill_manage import (
     init_skill_to_database,
 )
@@ -319,6 +320,11 @@ def create_dag_task(
 def get_task_thread_id(dag_task_id: str) -> dict:
     """根据画板任务 id 查询其关联的智能会话 thread_id。"""
     return {"dag_task_id": dag_task_id, "thread_id": get_thread_id_by_dag_task(dag_task_id)}
+
+
+def get_task_by_thread(thread_id: str):
+    """根据智能会话 thread_id 查询其关联的画板任务全量信息，未关联返回 None。"""
+    return get_dag_task_by_thread(thread_id)
 
 
 def update_dag_task(

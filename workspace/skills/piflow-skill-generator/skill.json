@@ -50,6 +50,14 @@
       "required": false,
       "default": "",
       "description": "可选提示语；当 skill 生成完成后，如用户随后给出新的流程，可提示是否进入生成器内部改写链路继续改写"
+    },
+    {
+      "name": "thread_id",
+      "role": "data",
+      "type": "string",
+      "required": false,
+      "default": "",
+      "description": "当前对话线程 ID；传入时会同时写入 generating_skills 临时库，便于前端轮询生成状态"
     }
   ],
   "output_params": [

@@ -8,7 +8,7 @@ from security.auth_dependency import (
 from services.dag_panel_service import get_user_dag_tasks, save_dag_panel, get_panel_dag_json, \
     get_skill_info_by_id, get_skill_info_detail, get_skill_file_content, save_skill_file_content, get_dag_skills_by_condition, create_dag_task, update_dag_task, remove_dag_task, \
     get_dag_json_by_message_id, remove_local_skill, enable_local_skill, download_skill_package, upload_skill_package, \
-    dag_json_to_dsl, dsl_json_to_dag, get_task_thread_id
+    dag_json_to_dsl, dsl_json_to_dag, get_task_thread_id, get_task_by_thread
 from runtime.dag_manager import get_skill_type_counts
 
 router = APIRouter()
@@ -79,6 +79,27 @@ async def get_task_thread_id_api(
 ):
     try:
         result = get_task_thread_id(dag_task_id)
+
+        return {
+            "message": "success",
+            "result": result,
+            "code": 200,
+        }
+    except Exception as e:
+        return {
+            "message": str(e),
+            "result": None,
+            "code": 500,
+        }
+
+
+@router.get("/dag/task/getTaskByThread", tags=["DAG Tasks"])
+async def get_task_by_thread_api(
+    current_user=Depends(get_current_user),
+    thread_id: str = None,
+):
+    try:
+        result = get_task_by_thread(thread_id)
 
         return {
             "message": "success",

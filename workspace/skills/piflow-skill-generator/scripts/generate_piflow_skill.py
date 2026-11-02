@@ -4,6 +4,7 @@ import json
 import re
 import shutil
 import sys
+from contextlib import closing
 from pathlib import Path
 from typing import Iterable
 
@@ -1154,12 +1155,105 @@ def register_generated_dag_skill(skill_dir: Path) -> dict:
     }
 
 
-def generate(spec: dict, output_root: Path, overwrite: bool) -> dict:
+def get_existing_skill_publisher(skill_name: str) -> str | None:
+    """Look up an active DAG skill name without exposing this policy to runtime."""
+    project_root = Path(__file__).resolve().parents[4]
+    if str(project_root) not in sys.path:
+        sys.path.insert(0, str(project_root))
+
+    from database.postgres import get_connection
+
+    with closing(get_connection()) as conn:
+        with conn.cursor() as cursor:
+            cursor.execute(
+                """
+                SELECT publisher FROM dag_skills
+                WHERE skill_name = %s AND is_deleted = 0
+                ORDER BY CASE WHEN publisher = 'COMMUNITY' THEN 0 ELSE 1 END
+                LIMIT 1
+                """,
+                (skill_name,),
+            )
+            row = cursor.fetchone()
+    return str(row[0]).upper() if row else None
+
+
+def community_name_followup(skill_name: str) -> dict:
+    return {
+        "followup_prompt": (
+            f"DAG skills 库中已有 publisher=COMMUNITY 的 skill_name `{skill_name}`，不得覆盖或复用该名称。"
+            "请对当前待生成产物做全局改名：同时修改 name、name_zh（如需要）、目录名、script.path、"
+            "script_path、entrypoint 和所有 name 相关引用。新 name 必须是不同的安全英文名称。"
+        )
+    }
+
+
+def register_generating_skill(thread_id: str, skill_name: str, skill_dir: Path) -> dict | None:
+    project_root = Path(__file__).resolve().parents[4]
+    if str(project_root) not in sys.path:
+        sys.path.insert(0, str(project_root))
+
+    from runtime.skill_manage import upsert_generating_skill
+
+    return upsert_generating_skill(
+        skill_name,
+        workspace_relative_path(skill_dir),
+        thread_id=thread_id,
+    )
+
+
+def validate_generated_skill(skill_dir: Path) -> None:
+    """Run files-only validation on a freshly generated skill directory.
+
+    Raises RuntimeError with a human-readable message when validation fails.
+    """
+    project_root = Path(__file__).resolve().parents[4]
+    if str(project_root) not in sys.path:
+        sys.path.insert(0, str(project_root))
+
+    from validate_piflow_skill import validate
+
+    ok, message = validate(skill_dir, mode="files-only")
+    if not ok:
+        raise RuntimeError(f"skill validation failed: {message}")
+
+
+def generate(spec: dict, output_root: Path, overwrite: bool, thread_id: str | None = None) -> dict:
     spec = normalize_spec(spec)
+
+    existing_publisher = None
+    try:
+        existing_publisher = get_existing_skill_publisher(spec["name"])
+    except Exception:
+        # 数据库不可用时跳过冲突检查，不要阻塞生成
+        existing_publisher = None
+
+    if existing_publisher == "COMMUNITY":
+        return community_name_followup(spec["name"])
+    if existing_publisher == "PRIVATE":
+        overwrite = True
+
     file_result = generate_skill_files(spec, output_root, overwrite)
     skill_dir = output_root / spec["name"]
+
+    # Validate freshly generated files before touching global registries
+    try:
+        validate_generated_skill(skill_dir)
+    except Exception:
+        if skill_dir.exists():
+            shutil.rmtree(skill_dir)
+        raise
+
     registration_result = register_skill_artifacts(spec, skill_dir)
     dag_skill_result = register_generated_dag_skill(skill_dir)
+    generating_skill = None
+    if thread_id:
+        try:
+            generating_skill = register_generating_skill(thread_id, spec["name"], skill_dir)
+        except Exception:
+            # 临时库写入失败不应阻断主链路
+            generating_skill = None
+
     followup = build_rewrite_followup_suggestion(
         skill_name=spec["name"],
         skill_dir=file_result["skill_dir"],
@@ -1169,6 +1263,7 @@ def generate(spec: dict, output_root: Path, overwrite: bool) -> dict:
         **file_result,
         **registration_result,
         **dag_skill_result,
+        "generating_skill": generating_skill,
         "rewrite_followup_suggestion": followup,
     }
 
@@ -1180,6 +1275,7 @@ def main():
     parser.add_argument("--restored-spec-out", help="Optional path to write restored spec when using --flow")
     parser.add_argument("--output-root", default=DEFAULT_OUTPUT_ROOT, help="Skill output root relative to workspace")
     parser.add_argument("--overwrite", action="store_true")
+    parser.add_argument("--thread-id", help="Chat thread ID used to record the generated skill into generating_skills")
     args = parser.parse_args()
 
     spec = read_spec_input(
@@ -1187,7 +1283,7 @@ def main():
         flow_path=resolve_source_path(args.flow) if args.flow else None,
         restored_spec_path=resolve_source_path(args.restored_spec_out) if args.restored_spec_out else None,
     )
-    result = generate(spec, resolve_output_root(args.output_root), args.overwrite)
+    result = generate(spec, resolve_output_root(args.output_root), args.overwrite, args.thread_id)
     print(json.dumps(result, ensure_ascii=False, indent=2))
 
 

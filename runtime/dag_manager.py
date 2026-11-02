@@ -294,6 +294,41 @@ def get_thread_id_by_dag_task(dag_task_id: str) -> Optional[str]:
     except Exception as e:
         raise RuntimeError("get_thread_id_by_dag_task failed") from e
 
+def get_dag_task_by_thread(thread_id: str) -> Optional[dict]:
+    """根据会话 thread_id 查询其关联的画板任务全量信息，未关联返回 None。"""
+    if not thread_id:
+        return None
+
+    try:
+        with closing(get_connection()) as conn:
+            with conn.cursor(cursor_factory=RealDictCursor) as cursor:
+                cursor.execute(
+                    """
+                    SELECT dt.id, dt.dag_task_id, dt.dag_task_name, dt.message_id,
+                           dt.description, dt.create_user_id, dt.is_deleted,
+                           dt.dag_task_type, dt.create_time, dt.update_time,
+                           dt.thread_id, pfr.status, pfr.finished_at
+                    FROM dag_task dt
+                    LEFT JOIN LATERAL (
+                        SELECT status, started_at, finished_at
+                        FROM piflow_flow_run
+                        WHERE flow_uuid = dt.dag_task_id
+                        ORDER BY started_at DESC NULLS LAST
+                        LIMIT 1
+                    ) pfr ON true
+                    WHERE dt.thread_id=%s AND dt.is_deleted=0
+                    ORDER BY dt.create_time DESC
+                    LIMIT 1
+                    """,
+                    (thread_id,),
+                )
+                row = cursor.fetchone()
+                if row is None:
+                    return None
+                return dict(row)
+    except Exception as e:
+        raise RuntimeError("get_dag_task_by_thread failed") from e
+
 def insert_dag_task(
     dag_task_name: str,
     message_id: str = None,

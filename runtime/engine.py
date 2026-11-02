@@ -792,6 +792,33 @@ class AgentEngine:
         except Exception:
             log.warning("checkpoint reset failed thread_id=%s", thread_id, exc_info=True)
 
+    @staticmethod
+    def _flush_generated_skill_registration(request_id: str) -> None:
+        """Sweep the generated skills directory and upsert into dag_skills.
+
+        Called after a skill_creator handoff finishes, as a safety net in case
+        the main agent skipped ``generate_piflow_skill.py`` and hand-wrote skill
+        files. Idempotent — safe to run multiple times or when the unified
+        entrypoint already registered everything. Never raises.
+        """
+        try:
+            from runtime.skill_manage import update_generated_dag_skills_in_database
+
+            result = update_generated_dag_skills_in_database()
+            count = result.get("count", 0) if isinstance(result, dict) else 0
+            if count:
+                log.info(
+                    "fallback skill registration finished request_id=%s new_count=%s",
+                    request_id,
+                    count,
+                )
+        except Exception:
+            log.warning(
+                "fallback skill registration failed request_id=%s",
+                request_id,
+                exc_info=True,
+            )
+
     async def _validate_and_repair_pipeline(
         self,
         agent: Any,
@@ -1077,7 +1104,7 @@ class AgentEngine:
                 messages=input_message["messages"],
             )
             handoff_messages = _copy_messages(input_message["messages"])
-            handoff_messages.insert(0, build_skill_creator_handoff_message(skill_creator_text))
+            handoff_messages.insert(0, build_skill_creator_handoff_message(skill_creator_text, thread_id))
             handoff_input = {"messages": handoff_messages}
             events = []
             event_count = 0
@@ -1114,6 +1141,12 @@ class AgentEngine:
                 token_usage,
                 request_id,
             )
+
+            # Best-effort fallback registration: in case the agent hand-wrote skill files
+            # instead of calling generate_piflow_skill.py, sweep generated/ dir one more
+            # time and upsert anything that was missed. Idempotent — safe to run even
+            # when the unified entrypoint already registered everything.
+            self._flush_generated_skill_registration(request_id)
         saved_message = save_message(user_id, thread_id, "assistant", final_answer)
         if structured_payload:
             try:
@@ -1578,7 +1611,7 @@ class AgentEngine:
 
             skill_creator_text, skill_creator_token_usage = await skill_creator_task
             handoff_messages = _copy_messages(input_message["messages"])
-            handoff_messages.insert(0, build_skill_creator_handoff_message(skill_creator_text))
+            handoff_messages.insert(0, build_skill_creator_handoff_message(skill_creator_text, thread_id))
             handoff_input = {"messages": handoff_messages}
             latest_answer = ""
             latest_reasoning = ""
@@ -1685,6 +1718,9 @@ class AgentEngine:
                 token_usage,
                 request_id,
             )
+
+            # Best-effort fallback registration (same guard as run() method)
+            self._flush_generated_skill_registration(request_id)
             if final_answer != latest_answer:
                 yield {
                     "type": "message",
