@@ -1,0 +1,51 @@
+{
+  "name": "mysql_source_stop",
+  "version": "1.0.0",
+  "description": "MySQL 表输入源算子。用于根据 MySQL 数据源实例 ID 和表名读取固定数据库中的数据表，将查询结果导出为 CSV 文件并作为工作流输入提供给下游算子。该算子没有上游输入，必须作为 DAG 的起始节点使用。",
+  "language": "python",
+  "node_type": "source",
+  "script_path": "scripts/run_mysql_source_stop.py",
+  "entrypoint": "python scripts/run_mysql_source_stop.py",
+  "input_params": [
+    {
+      "name": "source_id",
+      "role": "data",
+      "type": "string",
+      "required": true,
+      "description": "MySQL 数据源实例 ID；该实例已经绑定固定数据库"
+    },
+    {
+      "name": "table_name",
+      "role": "data",
+      "type": "string",
+      "required": true,
+      "description": "固定数据库中的表名，不包含数据库名"
+    },
+    {
+      "name": "output",
+      "role": "output_data",
+      "type": "string",
+      "required": true,
+      "description": "导出的本地 CSV 文件输出路径"
+    }
+  ],
+  "output_params": [
+    {
+      "name": "output",
+      "role": "output_data",
+      "type": "string",
+      "default": "mysql_source_output",
+      "description": "导出的本地 CSV 文件引用，提供给下游算子使用"
+    }
+  ],
+  "command_template": [
+    "python",
+    "{script_path}",
+    "--source_id",
+    "{source_id}",
+    "--table_name",
+    "{table_name}",
+    "--output",
+    "{output}"
+  ]
+}
