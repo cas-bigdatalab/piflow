@@ -1097,6 +1097,34 @@ __ROUTE_TO_SKILL_CREATOR__
 
 ------
 
+## 9.5.9 缺失 Skill 已生成后的替换规则
+
+当且仅当 `skills/generated/` 目录下已经存在一个与某个 `missing_operator_stop` 的 `expected_skill` 同名的 Skill（即该 Skill 已在本轮或上一轮对话中被成功生成），**重新规划 DAG 时必须用新生成的 Skill 替换对应 `missing_operator_stop`**，禁止继续保留占位节点。
+
+### 替换步骤
+
+1. **扫目录**：读取 `skills/generated/` 下所有子目录，获取每个目录名。目录名即为 Skill 名称。
+2. **配对匹配**：遍历 DAG 中每个 `missing_operator_stop` 节点，检查其 `expected_skill` 是否等于某个已存在的 generated Skill 目录名（大小写不敏感匹配即可）。
+3. **替换节点**：对每个命中的 `missing_operator_stop`：
+   - 将 `operator` 改为新 Skill 的真实名称（即目录名）。
+   - 读取该 Skill 的 `SKILL.md` 元数据，按其真实 `input_params` 和 `output_params` 重建节点参数（上游引用保持不变）。
+   - 删除 `expected_skill`、`capability`、`reason` 三个占位字段。
+4. **更新状态**：如果所有 `missing_operator_stop` 都被替换，移除 DAG 顶层 `workflow_status`；如果还有剩余占位节点，更新 `missing_skill_count`。
+
+### 何时触发替换
+
+以下两种情况必须执行替换逻辑：
+- 用户在 Skill Creator 完成后说"重新生成 DAG""规划新 DAG""基于新算子规划"等。
+- 同一条对话内 Skill Creator 刚完成，agent 需要重新输出完整 DAG 时。
+
+### 禁止行为
+
+- 看到新 Skill 生成后仍然输出带 `missing_operator_stop` 的旧 DAG。
+- 用新 Skill 的目录名替换了 `operator`，但参数还是沿用占位节点的字段（必须重新读 SKILL.md 按真实元数据生成）。
+- 不做匹配检查、直接假设所有 `missing_operator_stop` 都已覆盖（可能有多个缺失、只生成了一个）。
+
+------
+
 # 10. 生成前最终一致性检查
 
 在输出最终 DAG JSON 前，Workflow Planner 必须逐个节点执行一致性校验。

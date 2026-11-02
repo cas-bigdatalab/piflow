@@ -1284,7 +1284,7 @@ def main():
         restored_spec_path=resolve_source_path(args.restored_spec_out) if args.restored_spec_out else None,
     )
     result = generate(spec, resolve_output_root(args.output_root), args.overwrite, args.thread_id)
-    print(json.dumps(result, ensure_ascii=False, indent=2))
+    print(json.dumps(result, ensure_ascii=False, indent=2, default=str))
 
 
 if __name__ == "__main__":
