@@ -1,22 +1,27 @@
 """DAG 输出的确定性校验。
 
-只做两件事：
-1. 校验已收录到 workspace/skills 的业务算子 params 键名是否为其声明的 input_params；
-2. 识别明显虚构的占位算子名（如 missing_operator_stop 之外的自造名字）。
+做三件事：
+1. 校验 params 键名是否为算子声明的 input_params（workspace 业务算子 + 系统节点）；
+2. 剔除未声明的 params 键（确定性修正，避免为此重跑模型）；
+3. 识别明显虚构的占位算子名（如 missing_operator_stop 之外的自造名字）。
 
-系统节点（workspace/dag_system_node）与内置/未收录算子一律跳过参数校验，
-避免误报影响正常 DAG 规划；它们只用于判定"占位算子名是否合法"。
+未收录/内置算子的参数键不做校验，避免误报影响正常 DAG 规划。
+注：`source_param` 这类参数值引用不在本模块校验范围内，由 dag_panel_service
+转画板 DSL 时做兜底修正。
 """
 
 from __future__ import annotations
 
 import json
+import logging
 import re
 from functools import lru_cache
 from pathlib import Path
 from typing import Any
 
 import yaml
+
+log = logging.getLogger("flow.dag_validation")
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 SKILL_DIRS = (
@@ -88,10 +93,9 @@ def _parse_input_params(skill_md: Path) -> tuple[str, set[str]] | None:
     return name, params
 
 
-@lru_cache(maxsize=1)
-def _load_params_cached(signature: tuple[tuple[str, float], ...]) -> dict[str, set[str]]:
+def _scan_param_dirs(base_dirs: tuple[Path, ...]) -> dict[str, set[str]]:
     params_map: dict[str, set[str]] = {}
-    for base_dir in SKILL_DIRS:
+    for base_dir in base_dirs:
         if not base_dir.exists():
             continue
         for skill_md in base_dir.glob("*/SKILL.md"):
@@ -103,9 +107,31 @@ def _load_params_cached(signature: tuple[tuple[str, float], ...]) -> dict[str, s
     return params_map
 
 
+@lru_cache(maxsize=1)
+def _load_params_cached(signature: tuple[tuple[str, float], ...]) -> dict[str, set[str]]:
+    return _scan_param_dirs(SKILL_DIRS)
+
+
+@lru_cache(maxsize=1)
+def _load_system_params_cached(signature: tuple[tuple[str, float], ...]) -> dict[str, set[str]]:
+    return _scan_param_dirs((SYSTEM_NODE_DIR,))
+
+
 def load_workspace_skill_params() -> dict[str, set[str]]:
     """加载 workspace 内已收录算子的 input_params（按 SKILL.md mtime 缓存）。"""
     return _load_params_cached(_skill_dirs_signature())
+
+
+def load_system_node_params() -> dict[str, set[str]]:
+    """加载系统节点（source_stop / sink_stop 等）的 input_params。"""
+    return _load_system_params_cached(_system_node_signature())
+
+
+def load_pipeline_param_specs() -> dict[str, set[str]]:
+    """合并 workspace 算子与系统节点的 input_params，作为 DAG 参数校验白名单。"""
+    specs = dict(load_workspace_skill_params())
+    specs.update(load_system_node_params())
+    return specs
 
 
 @lru_cache(maxsize=1)
@@ -163,9 +189,113 @@ def extract_pipeline_payload(text: str) -> dict | None:
     return None
 
 
+def _iter_pipeline_json_blocks(text: str) -> list[tuple[int, int, dict]]:
+    """定位回答文本中的 DAG JSON 片段，返回 (起始, 结束, payload)；span 含代码围栏。"""
+    content = str(text or "")
+    blocks: list[tuple[int, int, dict]] = []
+
+    for match in _FENCE_PATTERN.finditer(content):
+        payload = _try_parse_json(match.group(1))
+        if payload is not None:
+            blocks.append((match.start(), match.end(), payload))
+
+    if blocks:
+        return blocks
+
+    decoder = json.JSONDecoder()
+    for index, char in enumerate(content):
+        if char != "{":
+            continue
+        try:
+            payload, end = decoder.raw_decode(content[index:])
+        except Exception:
+            continue
+        if _looks_like_pipeline(payload):
+            blocks.append((index, index + end, payload))
+    return blocks
+
+
+def strip_undeclared_params(text: str) -> str:
+    """确定性移除 DAG JSON 中未声明的 input_params，只改动 JSON 片段。
+
+    保留前后解释文本；若某节点的参数全部未声明，则维持原样交给校验/修正流程，
+    避免把参数名写错的关键参数静默删掉后生成缺参数的 DAG。
+    """
+    specs = load_pipeline_param_specs()
+    if not specs:
+        return text
+
+    content = str(text or "")
+    blocks = _iter_pipeline_json_blocks(content)
+    if not blocks:
+        return text
+
+    removed: list[str] = []
+    for start, end, payload in reversed(blocks):
+        changed = False
+        for node in payload.get("nodes") or []:
+            if not isinstance(node, dict):
+                continue
+            skill_name = str(node.get("skill_name") or "").strip()
+            allowed = specs.get(skill_name)
+            if allowed is None:
+                continue
+            params = node.get("params")
+            if not isinstance(params, dict):
+                continue
+
+            invalid = [key for key in params if key not in allowed]
+            if not invalid or len(invalid) >= len(params):
+                continue
+
+            for key in invalid:
+                params.pop(key)
+                removed.append(f"{skill_name}.{key}")
+            changed = True
+
+        if not changed:
+            continue
+
+        block = content[start:end]
+        fenced = block.lstrip().startswith("```")
+        block_json = json.dumps(
+            payload,
+            ensure_ascii=False,
+            indent=2 if fenced else None,
+        )
+        if fenced:
+            fence = "```json" if block.lstrip().startswith("```json") else "```"
+            block_json = f"{fence}\n{block_json}\n```"
+        content = content[:start] + block_json + content[end:]
+
+    if removed:
+        log.info("pipeline params stripped: %s", ", ".join(removed))
+    return content
+
+
+def merge_pipeline_answer(original: str, replacement: str) -> str:
+    """把修正后的 DAG JSON 换回原回答，保留其解释与结尾文本。"""
+    original_blocks = _iter_pipeline_json_blocks(original)
+    replacement_blocks = _iter_pipeline_json_blocks(replacement)
+    if not original_blocks or not replacement_blocks:
+        return replacement
+
+    original_text = str(original)
+    replacement_text = str(replacement)
+
+    o_start, o_end, _ = original_blocks[0]
+    r_start, r_end, _ = replacement_blocks[0]
+    new_block = replacement_text[r_start:r_end].strip()
+
+    if original_text[o_start:o_end].lstrip().startswith("```") and not new_block.startswith("```"):
+        new_block = f"```json\n{new_block}\n```"
+
+    return original_text[:o_start] + new_block + original_text[o_end:]
+
+
 def validate_pipeline_payload(payload: dict) -> list[str]:
     """校验 DAG 的算子名与参数名，返回问题列表（空列表表示通过）。"""
-    params_map = load_workspace_skill_params()
+    params_map = load_pipeline_param_specs()
     if not params_map:
         return []
 

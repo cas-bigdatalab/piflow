@@ -23,7 +23,12 @@ from mcp_runtime.mcp_runtime import MCPRuntime
 from runtime.chat_store import ensure_thread_access, save_message, save_message_payload, update_thread_time, init_db, \
     get_content_messages, get_chat_files_by_message
 from runtime.dag_manager import init_dag_db
-from runtime.dag_validation import build_pipeline_correction_message, validate_pipeline_answer
+from runtime.dag_validation import (
+    build_pipeline_correction_message,
+    merge_pipeline_answer,
+    strip_undeclared_params,
+    validate_pipeline_answer,
+)
 from runtime.piflow_adapter import init_piflow_run_tracking_db
 from runtime.schedule.repository import init_schedule_tables
 from runtime.skill_manage import init_dag_skills_to_database
@@ -830,9 +835,12 @@ class AgentEngine:
     ) -> tuple[str, dict[str, Any] | None]:
         """对最终答复做 DAG 参数校验，不通过时做一次确定性修正重试。
 
-        只校验 workspace 内已收录算子；内置/未收录算子直接跳过，避免误报干扰规划。
+        校验范围包含 workspace 算子与系统节点（source_stop/sink_stop 等）。
+        校验前先确定性剔除未声明的参数；修正结果只替换 JSON 片段，保留原有解释文本。
         重试只收集事件、不产生流式增量，调用方通过 message 事件整体替换内容。
         """
+        answer = strip_undeclared_params(answer)
+
         issues = validate_pipeline_answer(answer)
         if not issues:
             return answer, token_usage
@@ -860,11 +868,13 @@ class AgentEngine:
             return answer, token_usage
 
         repaired, repaired_usage = _extract_final_response(repair_events)
-        repaired = _normalize_pipeline_answer_for_ui(repaired)
+        repaired = strip_undeclared_params(_normalize_pipeline_answer_for_ui(repaired))
         if not repaired:
             return answer, token_usage
 
-        remaining = validate_pipeline_answer(repaired)
+        # 只替换 JSON 片段，保留原回答里的解释与结尾提示
+        merged = merge_pipeline_answer(answer, repaired)
+        remaining = validate_pipeline_answer(merged)
         if remaining:
             log.error(
                 "pipeline param validation still failed request_id=%s issues=%s",
@@ -879,7 +889,7 @@ class AgentEngine:
             request_id,
             len(remaining),
         )
-        return repaired, repaired_usage or token_usage
+        return merged, repaired_usage or token_usage
 
     async def spawn_background_subagent(
         self,
