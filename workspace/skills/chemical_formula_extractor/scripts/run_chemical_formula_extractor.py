@@ -1,9 +1,8 @@
 #!/usr/bin/env python3
 """
-Extract SMILES and IUPAC_Name from an xlsx/csv file based on IUPAC_Name matching,
-and generate a .smi file.
-
-Output .smi content format: <SMILES> <IUPAC_Name> (one match per line).
+Extract chemical formula information (SMILES + IUPAC_Name) from an xlsx/csv
+dataset file by matching the IUPAC_Name column, and write an intermediate JSON
+result file for downstream .smi generation.
 """
 
 import argparse
@@ -92,41 +91,66 @@ def find_column(headers, *candidates):
     return None
 
 
+def resolve_output_path(output_path: Path, target_name: str) -> Path:
+    """Treat output_path as a file when it ends with .json, otherwise as a directory."""
+    if output_path.suffix.lower() == ".json":
+        return output_path
+    return output_path / f"{sanitize_filename(target_name)}.json"
+
+
+def write_json(path: Path, payload: dict) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with open(path, "w", encoding="utf-8", newline="\n") as f:
+        json.dump(payload, f, ensure_ascii=False, indent=2)
+        f.write("\n")
+
+
+def fail(final_output: Path, input_path: Path, target_name: str, message: str) -> None:
+    """Always write a minimal failure summary so the failure path stays observable."""
+    payload = {
+        "status": "failed",
+        "source_file": str(input_path),
+        "IUPAC_Name": target_name,
+        "matched_count": 0,
+        "records": [],
+        "errorMessage": message,
+    }
+    try:
+        write_json(final_output, payload)
+    except Exception as e:
+        payload["errorMessage"] = f"{message}; failed to write failure summary: {e}"
+    print(json.dumps(payload, ensure_ascii=False))
+    sys.exit(1)
+
+
 def main():
     parser = argparse.ArgumentParser(
-        description="Extract SMILES by IUPAC_Name and generate .smi file"
+        description="Extract chemical formula (SMILES + IUPAC_Name) into an intermediate JSON file"
     )
-    parser.add_argument("--input_path", required=True, help="Input xlsx or csv file path")
+    parser.add_argument("--input_path", required=True, help="Input xlsx/xls/csv dataset file path")
     parser.add_argument(
         "--IUPAC_Name", dest="IUPAC_Name", required=True, help="Target IUPAC_Name to match"
     )
     parser.add_argument(
-        "--output_path", required=True, help="Output .smi file path (with filename and extension)"
+        "--output_path", required=True, help="Output JSON file path; a directory is also accepted"
     )
     args = parser.parse_args()
 
     input_path = Path(args.input_path)
-    output_path = Path(args.output_path)
     target_name = args.IUPAC_Name
+    final_output = resolve_output_path(Path(args.output_path), target_name)
 
     if not input_path.exists():
-        result = {
-            "status": "failed",
-            "output_path": "",
-            "matched_count": 0,
-            "IUPAC_Name": target_name,
-            "errorMessage": f"Input file not found: {input_path}",
-        }
-        print(json.dumps(result, ensure_ascii=False))
-        sys.exit(1)
+        fail(final_output, input_path, target_name, f"Input file not found: {input_path}")
 
     suffix = input_path.suffix.lower()
-    if suffix in (".xlsx", ".xls"):
-        headers, data = read_xlsx(input_path)
-    elif suffix == ".csv":
-        headers, data = read_csv_file(input_path)
-    else:
-        headers, data = read_csv_file(input_path)
+    try:
+        if suffix in (".xlsx", ".xls"):
+            headers, data = read_xlsx(input_path)
+        else:
+            headers, data = read_csv_file(input_path)
+    except Exception as e:
+        fail(final_output, input_path, target_name, f"Failed to read input file: {e}")
 
     smiles_col = find_column(headers, "SMILES", "smiles", "Smiles", "SMILES Canonical")
     iupac_col = find_column(
@@ -134,25 +158,19 @@ def main():
     )
 
     if not smiles_col:
-        result = {
-            "status": "failed",
-            "output_path": "",
-            "matched_count": 0,
-            "IUPAC_Name": target_name,
-            "errorMessage": f"SMILES column not found in headers: {headers}",
-        }
-        print(json.dumps(result, ensure_ascii=False))
-        sys.exit(1)
+        fail(
+            final_output,
+            input_path,
+            target_name,
+            f"SMILES column not found in headers: {headers}",
+        )
     if not iupac_col:
-        result = {
-            "status": "failed",
-            "output_path": "",
-            "matched_count": 0,
-            "IUPAC_Name": target_name,
-            "errorMessage": f"IUPAC_Name column not found in headers: {headers}",
-        }
-        print(json.dumps(result, ensure_ascii=False))
-        sys.exit(1)
+        fail(
+            final_output,
+            input_path,
+            target_name,
+            f"IUPAC_Name column not found in headers: {headers}",
+        )
 
     matched = []
     for record in data:
@@ -160,7 +178,7 @@ def main():
         if row_name and row_name == target_name:
             smiles = record.get(smiles_col, "")
             if smiles:
-                matched.append((smiles, row_name))
+                matched.append({"name": row_name, "smiles": smiles})
 
     # Fallback: case-insensitive exact match if no exact match found
     if not matched:
@@ -170,40 +188,34 @@ def main():
             if row_name and row_name.lower() == target_lower:
                 smiles = record.get(smiles_col, "")
                 if smiles:
-                    matched.append((smiles, row_name))
+                    matched.append({"name": row_name, "smiles": smiles})
 
-    # Determine output file path
-    if output_path.suffix.lower() == ".smi":
-        final_output = output_path
-    else:
-        safe_name = sanitize_filename(target_name)
-        final_output = output_path / f"{safe_name}.smi"
-
-    final_output.parent.mkdir(parents=True, exist_ok=True)
-
-    with open(final_output, "w", encoding="utf-8", newline="\n") as f:
-        for smiles, name in matched:
-            f.write(f"{smiles} {name}\n")
-
-    if not matched:
-        # Still write an (empty) file so the output path is observable
-        result = {
-            "status": "success",
-            "output_path": str(final_output),
-            "matched_count": 0,
-            "IUPAC_Name": target_name,
-            "warning": f"No rows matched IUPAC_Name='{target_name}'; wrote empty .smi file.",
-        }
-        print(json.dumps(result, ensure_ascii=False))
-        sys.exit(0)
-
-    result = {
+    payload = {
         "status": "success",
-        "output_path": str(final_output),
-        "matched_count": len(matched),
+        "source_file": str(input_path),
+        "smiles_column": smiles_col,
+        "iupac_column": iupac_col,
         "IUPAC_Name": target_name,
+        "matched_count": len(matched),
+        "records": matched,
     }
-    print(json.dumps(result, ensure_ascii=False))
+    if not matched:
+        payload["warning"] = (
+            f"No rows matched IUPAC_Name='{target_name}'; wrote an empty records list."
+        )
+
+    write_json(final_output, payload)
+    print(
+        json.dumps(
+            {
+                "status": "success",
+                "output_path": str(final_output),
+                "matched_count": len(matched),
+                "IUPAC_Name": target_name,
+            },
+            ensure_ascii=False,
+        )
+    )
 
 
 if __name__ == "__main__":

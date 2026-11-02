@@ -1,0 +1,55 @@
+{
+  "name": "chemical_formula_extractor",
+  "version": "1.0.0",
+  "description": "从包含化学分子式信息的 xlsx、xls 或 csv 数据集中，按指定的 IUPAC_Name 匹配记录，提取化学分子式（SMILES 与 IUPAC_Name）并输出为中间 JSON 结果文件，供后续生成 .smi 文件的技能直接复用。当用户需要从化学数据集文件中提取指定物质的化学式中间结果时使用此技能。",
+  "language": "python",
+  "script_path": "scripts/run_chemical_formula_extractor.py",
+  "entrypoint": "python scripts/run_chemical_formula_extractor.py",
+  "input_params": [
+    {
+      "name": "input_path",
+      "name_zh": "数据集文件路径",
+      "role": "input_data",
+      "type": "string",
+      "required": true,
+      "description": "数据集文件路径，支持 xlsx/xls/csv 文件（csv 注意编码）"
+    },
+    {
+      "name": "IUPAC_Name",
+      "name_zh": "目标化学物质IUPAC名称",
+      "role": "data",
+      "type": "string",
+      "required": true,
+      "description": "目标化学物质 IUPAC 名称，用于匹配数据集中的 IUPAC_Name 列"
+    },
+    {
+      "name": "output_path",
+      "name_zh": "中间JSON输出路径",
+      "role": "output_data",
+      "type": "string",
+      "required": true,
+      "description": "中间 JSON 输出路径（带文件名和扩展名）；若不以 .json 结尾则视为目录，自动追加 <IUPAC_Name>.json"
+    }
+  ],
+  "output_params": [
+    {
+      "name": "output_path",
+      "name_zh": "中间JSON结果文件路径",
+      "role": "output_data",
+      "type": "json_file",
+      "description": "生成的中间 JSON 文件路径，包含 records 列表（每项含 name 与 smiles）"
+    }
+  ],
+  "name_zh": "化学分子式提取器",
+  "command_template": [
+    "python",
+    "{script_path}",
+    "--input_path",
+    "{input_path}",
+    "--IUPAC_Name",
+    "{IUPAC_Name}",
+    "--output_path",
+    "{output_path}"
+  ],
+  "tag": "数据转换"
+}
