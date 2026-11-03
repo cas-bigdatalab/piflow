@@ -14,7 +14,8 @@ from database.postgres import get_connection
 from infra.config_loader import resolve_workspace_root
 from runtime.dag_manager import list_dag_tasks, create_or_update_task, get_next_revision, disable_current_definition, \
     insert_dag_definition, get_dag_definition_json, get_dag_skill, list_dag_skills, delete_dag_task, list_dag_skills_by_type, \
-    get_dag_task_id_by_message_id, get_dag_skills_by_names, get_thread_id_by_dag_task, get_dag_task_by_id
+    get_dag_task_id_by_message_id, get_dag_skills_by_names, get_thread_id_by_dag_task, get_dag_task_by_id, \
+    get_dag_task_by_thread
 from runtime.skill_manage import (
     init_skill_to_database,
 )
@@ -319,6 +320,11 @@ def create_dag_task(
 def get_task_thread_id(dag_task_id: str) -> dict:
     """根据画板任务 id 查询其关联的智能会话 thread_id。"""
     return {"dag_task_id": dag_task_id, "thread_id": get_thread_id_by_dag_task(dag_task_id)}
+
+
+def get_task_by_thread(thread_id: str):
+    """根据智能会话 thread_id 查询其关联的画板任务全量信息，未关联返回 None。"""
+    return get_dag_task_by_thread(thread_id)
 
 
 def update_dag_task(
@@ -697,6 +703,15 @@ def dag_json_to_dsl(dag_json: dict, message_id: str = None, dag_task_id: str = N
     - 参数按数据库 skill 元数据拆分为 input_params / output_params；DAG 中未给出的参数不补齐（避免空值破坏类型），仅输出槽位缺失时按元数据补声明
     - 引用关系同时写入 binding，edges 由 binding 去重重建
     """
+    # 防御性解包：兼容前端是否多包一层 {"dag_json": {...}, "dag_task_id": "..."} 的 Body 包装
+    if dag_json.get("nodes") is None and isinstance(dag_json.get("dag_json"), dict):
+        log.warning("dag_json_to_dsl: dag_json 外层有 dag_json 包装，自动解包")
+        if dag_task_id is None:
+            dag_task_id = dag_json.get("dag_task_id")
+        if message_id is None:
+            message_id = dag_json.get("message_id")
+        dag_json = dag_json["dag_json"]
+
     task = dag_json.get("task") or {}
     nodes = dag_json.get("nodes") or []
 
@@ -708,6 +723,47 @@ def dag_json_to_dsl(dag_json: dict, message_id: str = None, dag_task_id: str = N
     skill_map = get_dag_skills_by_names(skill_names)
 
     name_to_id, id_to_name = _build_name_id_maps(nodes)
+
+    # 预先构建 "源 node_id → 有效输出参数名" 映射，供后续引用校验兜底使用。
+    # 内置节点（source_stop / sink_stop）即使 DB 里查不到 skill 元数据，也有固定的输出定义。
+    _BUILTIN_OUTPUTS = {
+        "source_stop": ["output"],
+        "sink_stop": [],       # sink_stop 是终端节点，没有输出
+    }
+    source_outputs_map = {}
+    for n in nodes:
+        nid = _normalize_node_id(n.get("node_id"))
+        sn = n.get("skill_name")
+        builtin_fallback = _BUILTIN_OUTPUTS.get(sn)
+        if builtin_fallback is not None:
+            source_outputs_map[nid] = list(builtin_fallback)
+            continue
+        skill = skill_map.get(sn)
+        output_meta = _skill_param_meta(skill, "output_params") if skill else {}
+        # 也把节点 params 里声明的 output value 算上，避免 DB 元数据缺失时校验失败
+        declared = set(output_meta.keys())
+        for k in (n.get("params") or {}).keys():
+            if k in output_meta:
+                declared.add(k)
+        source_outputs_map[nid] = list(declared)
+
+    def _resolve_source_param(src_id: str, source_param: str) -> str:
+        """校验引用的 source_param 是否为源节点合法输出，不合法则兜底修正并打 warning。"""
+        if src_id is None:
+            return source_param
+        valid = source_outputs_map.get(src_id, [])
+        if not valid:
+            log.warning("dag_json_to_dsl: 源节点 %s 没有任何输出参数，引用 %s 悬空", src_id, source_param)
+            return source_param
+        if source_param in valid:
+            return source_param
+        # 内置节点兜底：source_stop 永远兜底到 "output"
+        src_node_name = id_to_name.get(src_id, src_id)
+        log.warning(
+            "dag_json_to_dsl: 引用源节点 [%s] 的输出参数 '%s' 不在其合法输出列表 %s 中，自动修正为第一个 '%s'",
+            src_node_name, source_param, valid, valid[0],
+        )
+        return valid[0]
 
     dsl_nodes, bindings = [], []
     for n in nodes:
@@ -745,10 +801,12 @@ def dag_json_to_dsl(dag_json: dict, message_id: str = None, dag_task_id: str = N
             }
             if isinstance(val, dict) and "source_node" in val:
                 src_id = _resolve_node_id(val.get("source_node"), name_to_id, id_to_name)
+                original_source_param = val.get("source_param")
+                fixed_source_param = _resolve_source_param(src_id, original_source_param)
                 base["value_mode"] = "reference"
                 base["param_value"] = {
                     "source_node": id_to_name.get(src_id),
-                    "source_param": val.get("source_param"),
+                    "source_param": fixed_source_param,
                 }
                 base["value_source"] = value_source
                 input_list.append(base)
@@ -757,7 +815,7 @@ def dag_json_to_dsl(dag_json: dict, message_id: str = None, dag_task_id: str = N
                     "to_node_id": nid,
                     "from_node_id": src_id,
                     "to_param_name": key,
-                    "from_param_name": val.get("source_param"),
+                    "from_param_name": fixed_source_param,
                 })
             else:
                 base["value_mode"] = "manual"
@@ -827,6 +885,11 @@ def dsl_json_to_dag(dsl_json: dict) -> dict:
     - 引用关系以 bindings（node_id）为准，回填为源节点的 node_name
     - input_params / output_params 合回扁平 params，空的可选输入参数省略
     """
+    # 防御性解包：兼容前端是否多包一层 {"dsl_json": {...}} 的 Body 包装
+    if dsl_json.get("nodes") is None and isinstance(dsl_json.get("dsl_json"), dict):
+        log.warning("dsl_json_to_dag: dsl_json 外层有 dsl_json 包装，自动解包")
+        dsl_json = dsl_json["dsl_json"]
+
     task = dsl_json.get("task") or {}
     nodes = dsl_json.get("nodes") or []
     bindings = dsl_json.get("bindings") or []

@@ -294,6 +294,41 @@ def get_thread_id_by_dag_task(dag_task_id: str) -> Optional[str]:
     except Exception as e:
         raise RuntimeError("get_thread_id_by_dag_task failed") from e
 
+def get_dag_task_by_thread(thread_id: str) -> Optional[dict]:
+    """根据会话 thread_id 查询其关联的画板任务全量信息，未关联返回 None。"""
+    if not thread_id:
+        return None
+
+    try:
+        with closing(get_connection()) as conn:
+            with conn.cursor(cursor_factory=RealDictCursor) as cursor:
+                cursor.execute(
+                    """
+                    SELECT dt.id, dt.dag_task_id, dt.dag_task_name, dt.message_id,
+                           dt.description, dt.create_user_id, dt.is_deleted,
+                           dt.dag_task_type, dt.create_time, dt.update_time,
+                           dt.thread_id, pfr.status, pfr.finished_at
+                    FROM dag_task dt
+                    LEFT JOIN LATERAL (
+                        SELECT status, started_at, finished_at
+                        FROM piflow_flow_run
+                        WHERE flow_uuid = dt.dag_task_id
+                        ORDER BY started_at DESC NULLS LAST
+                        LIMIT 1
+                    ) pfr ON true
+                    WHERE dt.thread_id=%s AND dt.is_deleted=0
+                    ORDER BY dt.create_time DESC
+                    LIMIT 1
+                    """,
+                    (thread_id,),
+                )
+                row = cursor.fetchone()
+                if row is None:
+                    return None
+                return dict(row)
+    except Exception as e:
+        raise RuntimeError("get_dag_task_by_thread failed") from e
+
 def insert_dag_task(
     dag_task_name: str,
     message_id: str = None,
@@ -797,6 +832,40 @@ def list_dag_skills_by_type(
         raise RuntimeError("list_dag_skills_by_type failed") from e
 
 
+def get_thread_id_by_message_id(conn, message_id: str) -> Optional[str]:
+    """根据消息 id 反查其所属会话 thread_id，用于自动创建任务时补齐会话绑定。
+
+    消息 id 通常是 messages 表主键（数字）；附件表以字符串记录消息 id，
+    因此对非数字的前端自定义消息 id 再兜底查一次 chat_files。
+    """
+    raw = str(message_id or "").strip()
+    if not raw:
+        return None
+
+    with conn.cursor() as cursor:
+        if raw.isdigit():
+            cursor.execute(
+                "SELECT thread_id FROM messages WHERE id=%s AND thread_id IS NOT NULL",
+                (int(raw),),
+            )
+            row = cursor.fetchone()
+            if row and row[0]:
+                return row[0]
+
+        cursor.execute(
+            """
+            SELECT thread_id
+            FROM chat_files
+            WHERE message_id=%s AND deleted=FALSE
+            ORDER BY file_id DESC
+            LIMIT 1
+            """,
+            (raw,),
+        )
+        row = cursor.fetchone()
+        return row[0] if row and row[0] else None
+
+
 # 创建或更新任务信息
 def create_or_update_task(
     conn,
@@ -819,6 +888,10 @@ def create_or_update_task(
         if not dag_task_id:
 
             dag_task_id = uuid.uuid4().hex
+
+            # 自动创建任务时若未显式传入 thread_id，则按 message_id 反查会话补齐
+            if not thread_id and message_id:
+                thread_id = get_thread_id_by_message_id(conn, message_id)
 
             cursor.execute(
                 """
