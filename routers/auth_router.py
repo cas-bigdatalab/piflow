@@ -1,5 +1,6 @@
 from fastapi import APIRouter, HTTPException, Depends, Query
 from fastapi.security import OAuth2PasswordRequestForm
+from fastapi.responses import JSONResponse
 
 from schemas.auth_schema import LoginRequest
 
@@ -27,13 +28,16 @@ async def login_api(
     return result
 
 
-@router.get("/verify-token", response_model=bool)
+@router.get("/verify-token")
 async def verify_token_api(
     token: str | None = Query(default=None, description="待验证的 JWT Token"),
 ):
     """Return whether the supplied token is valid."""
     if not token:
-        return False
+        return JSONResponse(
+            status_code=401,
+            content={"code": 401, "message": "Token无效", "valid": False},
+        )
 
     try:
         payload = verify_token(token)
@@ -41,6 +45,9 @@ async def verify_token_api(
         payload["user_name"]
         payload["is_admin"]
     except Exception:
-        return False
+        return JSONResponse(
+            status_code=401,
+            content={"code": 401, "message": "Token无效", "valid": False},
+        )
 
-    return True
+    return {"code": 200, "message": "Token有效", "valid": True}
