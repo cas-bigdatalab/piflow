@@ -31,7 +31,7 @@ input_params:
     description: "Multiwfn 安装路径"
   - name: output_dir
     name_zh: 输出工作目录
-    role: output_data
+    role: data
     type: string
     required: true
     description: "输出工作目录(输出文件都生成在此路径下)"
@@ -48,11 +48,6 @@ input_params:
     required: true
     description: "其他输出文件压缩包路径"
 output_params:
-  - name: output_dir
-    name_zh: 输出工作目录
-    role: output_data
-    type: string
-    description: "输出工作目录(输出文件都生成在此路径下)"
   - name: mout_output_path
     name_zh: 主输出日志路径
     role: output_data
