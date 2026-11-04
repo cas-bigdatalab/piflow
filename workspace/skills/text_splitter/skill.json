@@ -133,13 +133,6 @@
       "type": "file",
       "default": "text_splitter_output.jsonl",
       "description": "切分后的文本文件"
-    },
-    {
-      "name": "split_count",
-      "role": "output_data",
-      "type": "integer",
-      "default": 0,
-      "description": "切分后的片段数量"
     }
   ],
   "tag": "切分与采样",

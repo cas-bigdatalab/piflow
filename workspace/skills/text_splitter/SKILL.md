@@ -120,11 +120,6 @@ output_params:
   role: output_data
   type: file
   description: 切分后的文本文件
-- name: split_count
-  name_zh: 切分后的片段数量
-  role: output_data
-  type: integer
-  description: 切分后的片段数量
 tag: 数据筛选
 publisher: COMMUNITY
 ---
