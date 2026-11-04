@@ -13,7 +13,7 @@ input_params:
     description: "输入 .gjf 文件路径"
   - name: output_dir
     name_zh: 输出工作目录
-    role: data
+    role: output_data
     type: string
     required: true
     description: "输出工作目录(输出文件都生成在此路径下)"
@@ -43,6 +43,11 @@ input_params:
     default: ""
     description: "额外参数"
 output_params:
+  - name: output_dir
+    name_zh: 输出工作目录
+    role: output_data
+    type: string
+    description: "输出工作目录(输出文件都生成在此路径下)"
   - name: log_output_path
     name_zh: 日志文件输出路径
     role: output_data

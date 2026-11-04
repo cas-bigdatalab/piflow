@@ -30,7 +30,7 @@ input_params:
 
   - name: outputDir
     name_zh: 输出工作目录
-    role: data
+    role: output_data
     type: string
     required: true
     description: 本次任务输出的工作目录(输出文件都生成在此路径下)
@@ -50,6 +50,11 @@ input_params:
     description: 其他输出文件压缩包完整路径
 
 output_params:
+  - name: outputDir
+    name_zh: 输出工作目录
+    role: output_data
+    type: string
+    description: 本次任务输出的工作目录(输出文件都生成在此路径下)
   - name: primaryOutputPath
     name_zh: 主输出文件
     role: output_data
