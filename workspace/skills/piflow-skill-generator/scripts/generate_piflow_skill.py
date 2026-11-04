@@ -39,6 +39,22 @@ PATH_LIKE_PARAM_TYPES = {
     "directory_path",
     "file_path",
 }
+# 与路径语义直接矛盾、不能用作文件/目录输出的标量类型
+NON_PATH_SCALAR_TYPES = {
+    "integer",
+    "int",
+    "number",
+    "float",
+    "double",
+    "boolean",
+    "bool",
+    "list",
+    "array",
+    "object",
+    "dict",
+    "map",
+    "tuple",
+}
 PATH_LIKE_NAME_RE = re.compile(
     r"(^|_)(path|file|dir|directory|folder|report|summary|manifest|artifact|archive|export|result)($|_)",
     re.IGNORECASE,
@@ -536,6 +552,15 @@ def validate_spec(spec: dict) -> None:
                 raise ValueError(f"spec.{field_name}[{index}] missing required")
             if param["role"] not in PARAM_ROLES:
                 raise ValueError(f"spec.{field_name}[{index}].role must be one of {sorted(PARAM_ROLES)}")
+            if not is_input and param["role"] == "output_data":
+                name = param["name"].lower()
+                param_type = param["type"].lower()
+                if name.endswith(("path", "dir", "file")) and param_type in NON_PATH_SCALAR_TYPES:
+                    raise ValueError(
+                        f"spec.{field_name}[{index}] '{param['name']}' is a path-like output parameter "
+                        f"but declares scalar type '{param['type']}'; use a file-like type "
+                        f"(e.g. text_file / json_file / directory)"
+                    )
 
 
 def normalize_spec(spec: dict) -> dict:
@@ -594,17 +619,29 @@ def command_template(spec: dict) -> list[str]:
     explicit = spec.get("command_template")
     if isinstance(explicit, list) and explicit:
         tokens = [str(item) for item in explicit]
-        validate_command_template_contract(tokens, spec.get("input_params", []))
+        validate_command_template_contract(
+            tokens,
+            spec.get("input_params", []),
+            spec.get("output_params", []),
+        )
         return tokens
     tokens = []
     if spec.get("script_path"):
         tokens = ["python", "{script_path}"]
     for param in spec.get("input_params", []):
         tokens.extend([f"--{param['name']}", f"{{{param['name']}}}"])
+    for param in spec.get("output_params", []):
+        if str(param.get("role", "")).strip().lower() != "output_data":
+            continue
+        tokens.extend([f"--{param['name']}", f"{{{param['name']}}}"])
     return tokens
 
 
-def validate_command_template_contract(tokens: list[str], input_params: list[dict]) -> None:
+def validate_command_template_contract(
+    tokens: list[str],
+    input_params: list[dict],
+    output_params: list[dict] | None = None,
+) -> None:
     token_set = set(tokens)
     for param in input_params or []:
         name = str(param.get("name", "")).strip()
@@ -615,6 +652,19 @@ def validate_command_template_contract(tokens: list[str], input_params: list[dic
         if option not in token_set or placeholder not in token_set:
             raise ValueError(
                 f"parameter '{name}' must match command_template tokens "
+                f"'{option}' and '{placeholder}'"
+            )
+    for param in output_params or []:
+        name = str(param.get("name", "")).strip()
+        if not name:
+            continue
+        if str(param.get("role", "")).strip().lower() != "output_data":
+            continue
+        option = f"--{name}"
+        placeholder = f"{{{name}}}"
+        if option not in token_set or placeholder not in token_set:
+            raise ValueError(
+                f"output parameter '{name}' must match command_template tokens "
                 f"'{option}' and '{placeholder}'"
             )
 
