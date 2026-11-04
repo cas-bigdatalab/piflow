@@ -673,6 +673,44 @@ def _skill_param_meta(skill: DagSkill, which: str) -> dict:
     return meta
 
 
+_OUTPUT_TYPE_SUFFIX = {
+    "csv_file": ".csv",
+    "csv": ".csv",
+    "json_file": ".json",
+    "json": ".json",
+    "jsonl_file": ".jsonl",
+    "jsonl": ".jsonl",
+    "txt": ".txt",
+    "text": ".txt",
+    "text_file": ".txt",
+    "xlsx": ".xlsx",
+    "xls": ".xls",
+    "excel": ".xlsx",
+    "excel_file": ".xlsx",
+    "pdf": ".pdf",
+    "pdf_file": ".pdf",
+    "markdown_file": ".md",
+    "html": ".html",
+    "html_file": ".html",
+    "xml": ".xml",
+    "xml_file": ".xml",
+    "yaml": ".yaml",
+    "yaml_file": ".yaml",
+    "yml": ".yml",
+    "parquet": ".parquet",
+    "parquet_file": ".parquet",
+}
+
+
+def _default_output_value(param_name: str, param_type) -> str:
+    """输出参数缺省值：按类型后缀生成确定性相对路径名。
+
+    无已知后缀类型（如 directory / integer）时返回空串，由运行时兜底处理。
+    """
+    suffix = _OUTPUT_TYPE_SUFFIX.get(str(param_type or "").strip().lower(), "")
+    return f"{param_name}{suffix}" if suffix else ""
+
+
 def _build_name_id_maps(nodes: list):
     """构建 node_name / node_id 双向映射（node_id 统一成 node_N）。"""
     name_to_id, id_to_name = {}, {}
@@ -782,10 +820,13 @@ def dag_json_to_dsl(dag_json: dict, message_id: str = None, dag_task_id: str = N
         for key, val in (n.get("params") or {}).items():
             if key in output_meta:
                 om = output_meta[key]
+                value = _stringify_param_value(val)
+                if not value.strip():
+                    value = _default_output_value(key, om.get("type"))
                 output_list.append({
                     "param_name": key,
                     "param_type": om.get("type", "String"),
-                    "param_value": _stringify_param_value(val),
+                    "param_value": value,
                     "role": om.get("role", ""),
                 })
                 provided_outputs.add(key)
@@ -830,7 +871,7 @@ def dag_json_to_dsl(dag_json: dict, message_id: str = None, dag_task_id: str = N
             output_list.append({
                 "param_name": pname,
                 "param_type": meta.get("type", "String"),
-                "param_value": "",
+                "param_value": _default_output_value(pname, meta.get("type")),
                 "role": meta.get("role", ""),
             })
 
