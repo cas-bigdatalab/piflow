@@ -24,12 +24,19 @@ def initialize_mysql_source_schema() -> None:
                         username TEXT NOT NULL,
                         password TEXT NOT NULL,
                         database_name TEXT NOT NULL,
+                        address TEXT NOT NULL DEFAULT '',
                         charset TEXT NOT NULL DEFAULT 'utf8mb4',
                         ssl_enabled BOOLEAN NOT NULL DEFAULT FALSE,
                         logo TEXT NOT NULL DEFAULT '',
                         created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
                         updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
                     )
+                    """
+                )
+                cursor.execute(
+                    """
+                    ALTER TABLE piflow_mysql_source
+                    ADD COLUMN IF NOT EXISTS address TEXT NOT NULL DEFAULT ''
                     """
                 )
                 cursor.execute(
@@ -48,6 +55,7 @@ def insert_mysql_source(
     username: str,
     password: str,
     database_name: str,
+    address: str,
     charset: str,
     ssl_enabled: bool,
     logo: str,
@@ -61,11 +69,11 @@ def insert_mysql_source(
                     """
                     INSERT INTO piflow_mysql_source (
                         source_id, name, host, port, username, password,
-                        database_name, charset, ssl_enabled, logo
+                        database_name, address, charset, ssl_enabled, logo
                     )
-                    VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+                    VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
                     RETURNING source_id, name, host, port, username, password,
-                              database_name, charset, ssl_enabled, logo,
+                              database_name, address, charset, ssl_enabled, logo,
                               created_at, updated_at
                     """,
                     (
@@ -76,6 +84,7 @@ def insert_mysql_source(
                         username,
                         password,
                         database_name,
+                        address,
                         charset,
                         ssl_enabled,
                         logo,
@@ -91,7 +100,7 @@ def get_mysql_source_by_id(source_id: str) -> dict[str, Any] | None:
             cursor.execute(
                 """
                 SELECT source_id, name, host, port, username, password,
-                       database_name, charset, ssl_enabled, logo,
+                       database_name, address, charset, ssl_enabled, logo,
                        created_at, updated_at
                 FROM piflow_mysql_source
                 WHERE source_id = %s
@@ -111,6 +120,7 @@ def update_mysql_source(
     username: str,
     password: str,
     database_name: str,
+    address: str,
     charset: str,
     ssl_enabled: bool,
     logo: str,
@@ -124,10 +134,10 @@ def update_mysql_source(
                     UPDATE piflow_mysql_source
                     SET name = %s, host = %s, port = %s, username = %s,
                         password = %s, database_name = %s, charset = %s,
-                        ssl_enabled = %s, logo = %s, updated_at = now()
+                        address = %s, ssl_enabled = %s, logo = %s, updated_at = now()
                     WHERE source_id = %s
                     RETURNING source_id, name, host, port, username, password,
-                              database_name, charset, ssl_enabled, logo,
+                              database_name, address, charset, ssl_enabled, logo,
                               created_at, updated_at
                     """,
                     (
@@ -138,6 +148,7 @@ def update_mysql_source(
                         password,
                         database_name,
                         charset,
+                        address,
                         ssl_enabled,
                         logo,
                         source_id,
@@ -166,7 +177,7 @@ def list_mysql_sources() -> list[dict[str, Any]]:
             cursor.execute(
                 """
                 SELECT source_id, name, host, port, username, password,
-                       database_name, charset, ssl_enabled, logo,
+                       database_name, address, charset, ssl_enabled, logo,
                        created_at, updated_at
                 FROM piflow_mysql_source
                 ORDER BY created_at DESC

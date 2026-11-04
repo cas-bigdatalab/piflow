@@ -156,11 +156,13 @@ def _serialize_dataspace_source_list_item(source: DataspaceSource) -> dict[str, 
         "source_id": source.source_id,
         "name": source.name,
         "base_url": source.base_url,
+        "address": source.base_url,
         "database_name": source.space_name,
         "logo": source.logo,
         "created_at": source.created_at.isoformat() if source.created_at else None,
         "updated_at": source.updated_at.isoformat() if source.updated_at else None,
         "type_code": "dataspace",
+        "type": "dataspace",
     }
 
 
@@ -173,12 +175,14 @@ def _serialize_mysql_source(source: MysqlSource) -> dict[str, object]:
         "username": source.username,
         "password": _mask_secret(source.password),
         "database_name": source.database_name,
+        "address": source.address,
         "charset": source.charset,
         "ssl_enabled": source.ssl_enabled,
         "logo": source.logo,
         "created_at": source.created_at.isoformat() if source.created_at else None,
         "updated_at": source.updated_at.isoformat() if source.updated_at else None,
         "type_code": "mysql",
+        "type": "mysql",
     }
 
 
@@ -189,12 +193,14 @@ def _serialize_mysql_source_list_item(source: MysqlSource) -> dict[str, object]:
         "host": source.host,
         "port": source.port,
         "database_name": source.database_name,
+        "address": source.address,
         "charset": source.charset,
         "ssl_enabled": source.ssl_enabled,
         "logo": source.logo,
         "created_at": source.created_at.isoformat() if source.created_at else None,
         "updated_at": source.updated_at.isoformat() if source.updated_at else None,
         "type_code": "mysql",
+        "type": "mysql",
     }
 
 
@@ -324,15 +330,24 @@ async def delete_dataspace_source_api(req: DataspaceSourceDetailRequest):
 @router.post("/dataspace/source/list")
 async def list_dataspace_sources_api():
     try:
-        items = list_registered_dataspace_sources()
+        dataspace_items = list_registered_dataspace_sources()
+        mysql_items = list_registered_mysql_sources()
     except Exception:
-        log.exception("failed to list dataspace sources")
-        raise HTTPException(status_code=500, detail="failed to list dataspace sources")
+        log.exception("failed to list data source instances")
+        raise HTTPException(status_code=500, detail="failed to list data source instances")
+
+    items = [
+        _serialize_dataspace_source_list_item(item)
+        for item in dataspace_items
+    ] + [
+        _serialize_mysql_source_list_item(item)
+        for item in mysql_items
+    ]
 
     return {
         "code": 200,
         "result": {
-            "items": [_serialize_dataspace_source_list_item(item) for item in items],
+            "items": items,
         },
     }
 
@@ -596,6 +611,7 @@ async def validate_mysql_source_api(req: ValidateMysqlSourceRequest):
             "host": result["host"],
             "port": result["port"],
             "database_name": result["database_name"],
+            "address": result["address"],
             "charset": result["charset"],
             "ssl_enabled": result["ssl_enabled"],
         },
@@ -627,6 +643,7 @@ async def validate_registered_mysql_source_api(req: MysqlSourceDetailRequest):
             "host": result["host"],
             "port": result["port"],
             "database_name": result["database_name"],
+            "address": result["address"],
             "charset": result["charset"],
             "ssl_enabled": result["ssl_enabled"],
         },

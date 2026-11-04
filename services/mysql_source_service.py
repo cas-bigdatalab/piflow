@@ -27,6 +27,7 @@ def create_mysql_source(
     username: str,
     password: str,
     database_name: str,
+    address: str = "",
     charset: str = "utf8mb4",
     ssl_enabled: bool = False,
     logo: str | None = None,
@@ -38,6 +39,7 @@ def create_mysql_source(
         username=username,
         password=password,
         database_name=database_name,
+        address=address,
         charset=charset,
         ssl_enabled=ssl_enabled,
         logo=logo,
@@ -55,6 +57,7 @@ def update_mysql_source(
     username: str,
     password: str,
     database_name: str,
+    address: str = "",
     charset: str = "utf8mb4",
     ssl_enabled: bool = False,
     logo: str | None = None,
@@ -68,6 +71,7 @@ def update_mysql_source(
         username=username,
         password=effective_password,
         database_name=database_name,
+        address=address,
         charset=charset,
         ssl_enabled=ssl_enabled,
         logo=logo,
@@ -91,6 +95,7 @@ def validate_mysql_source_connection(
     username: str,
     password: str,
     database_name: str,
+    address: str = "",
     charset: str = "utf8mb4",
     ssl_enabled: bool = False,
     logo: str | None = None,
@@ -102,6 +107,7 @@ def validate_mysql_source_connection(
         username=username,
         password=password,
         database_name=database_name,
+        address=address,
         charset=charset,
         ssl_enabled=ssl_enabled,
         logo=logo,
@@ -128,6 +134,7 @@ def validate_registered_mysql_source(source_id: str) -> dict[str, Any]:
         username=source.username,
         password=source.password,
         database_name=source.database_name,
+        address=source.address,
         charset=source.charset,
         ssl_enabled=source.ssl_enabled,
         logo=source.logo,
@@ -193,6 +200,11 @@ def _build_mysql_source(record: dict[str, Any]) -> MysqlSource:
         username=str(record["username"]),
         password=str(record["password"]),
         database_name=str(record["database_name"]),
+        address=str(record.get("address", "") or "") or _build_jdbc_address(
+            host=str(record["host"]),
+            port=int(record.get("port", 3306) or 3306),
+            database_name=str(record["database_name"]),
+        ),
         charset=str(record.get("charset", "utf8mb4") or "utf8mb4"),
         ssl_enabled=bool(record.get("ssl_enabled", False)),
         logo=str(record.get("logo", "") or ""),
@@ -209,6 +221,7 @@ def _normalize_source_fields(
     username: str,
     password: str,
     database_name: str,
+    address: str,
     charset: str,
     ssl_enabled: bool,
     logo: str | None,
@@ -220,14 +233,24 @@ def _normalize_source_fields(
     if not normalized_password:
         raise ValueError("password is required")
     normalized_database = validate_identifier(database_name, field_name="database_name")
+    normalized_host = _require_non_empty(host, "host")
+    # JDBC address is a derived field. Keep the argument for backward
+    # compatibility, but always generate it from the canonical connection
+    # fields so the frontend does not need to provide it.
+    normalized_address = _build_jdbc_address(
+        host=normalized_host,
+        port=normalized_port,
+        database_name=normalized_database,
+    )
     normalized_charset = str(charset or "utf8mb4").strip() or "utf8mb4"
     return {
         "name": _require_non_empty(name, "name"),
-        "host": _require_non_empty(host, "host"),
+        "host": normalized_host,
         "port": normalized_port,
         "username": _require_non_empty(username, "username"),
         "password": normalized_password,
         "database_name": normalized_database,
+        "address": normalized_address,
         "charset": normalized_charset,
         "ssl_enabled": bool(ssl_enabled),
         "logo": str(logo or "").strip(),
@@ -239,6 +262,10 @@ def _require_non_empty(value: str, field_name: str) -> str:
     if not normalized:
         raise ValueError(f"{field_name} is required")
     return normalized
+
+
+def _build_jdbc_address(*, host: str, port: int, database_name: str) -> str:
+    return f"jdbc:mysql://{host}:{port}/{database_name}"
 
 
 def _as_datetime(value: Any) -> datetime | None:

@@ -17,6 +17,7 @@ class MysqlSource:
     username: str
     password: str
     database_name: str
+    address: str = ""
     charset: str = "utf8mb4"
     ssl_enabled: bool = False
     logo: str = ""
