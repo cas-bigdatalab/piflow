@@ -388,14 +388,24 @@ def remove_local_skill(skill_id: str) -> dict:
                 version = row["version"]
                 publisher = row["publisher"]
 
-                cursor.execute(
-                    """
-                    UPDATE dag_skills
-                    SET is_deleted = 1, update_time = CURRENT_TIMESTAMP
-                    WHERE skill_id = %s AND is_deleted = 0
-                    """,
-                    (skill_id,),
-                )
+                if publisher == "PRIVATE":
+                    # PRIVATE 算子文件会被物理删除且无恢复入口，记录一并硬删，避免残留软删垃圾行
+                    cursor.execute(
+                        """
+                        DELETE FROM dag_skills
+                        WHERE skill_id = %s
+                        """,
+                        (skill_id,),
+                    )
+                else:
+                    cursor.execute(
+                        """
+                        UPDATE dag_skills
+                        SET is_deleted = 1, update_time = CURRENT_TIMESTAMP
+                        WHERE skill_id = %s AND is_deleted = 0
+                        """,
+                        (skill_id,),
+                    )
 
     if publisher == "PRIVATE":
         generated_dir = GENERATED_SKILLS_DIR / skill_name
