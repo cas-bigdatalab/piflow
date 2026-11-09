@@ -15,7 +15,7 @@ from infra.config_loader import resolve_workspace_root
 from runtime.dag_manager import list_dag_tasks, create_or_update_task, get_next_revision, disable_current_definition, \
     insert_dag_definition, get_dag_definition_json, get_dag_skill, list_dag_skills, delete_dag_task, list_dag_skills_by_type, \
     get_dag_task_id_by_message_id, get_dag_skills_by_names, get_thread_id_by_dag_task, get_dag_task_by_id, \
-    get_dag_task_by_thread
+    get_dag_task_by_thread, update_dag_task_name
 from runtime.skill_manage import (
     init_skill_to_database,
 )
@@ -60,6 +60,12 @@ def get_user_dag_tasks(
     return result
 
 
+def _is_placeholder_task_name(name: str) -> bool:
+    """判断任务名称是否为空或占位名称（如空串、未命名流程、未命名任务等）。"""
+    normalized = (name or "").strip().lower()
+    return normalized == "" or normalized == "untitled" or normalized.startswith("未命名")
+
+
 def save_dag_panel(
     definition_json:dict,
     create_user_id:str
@@ -76,6 +82,13 @@ def save_dag_panel(
                 existing = get_dag_task_by_id(conn, dag_task_id)
                 if existing is None:
                     raise ValueError(f"task not found: {dag_task_id}")
+
+                # 特例：名称仍为空/占位名称（首次创建时前端还没拿到真实名称）时，
+                # 允许用本次 save 传来的真实名称替换一次；写入真实名称后即锁定，后续只走 updateTask
+                incoming_name = (task.get("dag_task_name") or "").strip()
+                if _is_placeholder_task_name(existing.get("dag_task_name")) and not _is_placeholder_task_name(incoming_name):
+                    update_dag_task_name(conn, dag_task_id, incoming_name)
+                    existing["dag_task_name"] = incoming_name
 
                 # 用数据库中真实的 dag_task 元数据覆盖 definition_json.task，
                 # 确保 definition 里存的是用户 createTask 时设定的名称，而不是 LLM 返回的 task.name
