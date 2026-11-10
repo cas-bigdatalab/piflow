@@ -18,7 +18,10 @@ from chemical.model.thermolib_runtime import ThermoLibRuntime
 
 from . import simulation_repository as repository
 
-log = logging.getLogger(__name__)
+# The application installs handlers only on the ``flow`` logger and disables
+# propagation from that logger.  Keep run diagnostics under this hierarchy so
+# they are written to the configured API log and console.
+log = logging.getLogger("flow.chemical.process_simulation.run_executor")
 
 
 def _json_for_log(value: Any) -> str:
