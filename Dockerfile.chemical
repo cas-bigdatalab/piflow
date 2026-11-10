@@ -61,7 +61,9 @@ RUN python -m pip install --upgrade pip \
         "psycopg[binary,pool]" \
         "timesfm" \
         # OpenBabel Python 绑定（预编译 wheel，自带 C++ 库）
-        "openbabel-wheel"
+        "openbabel-wheel" \
+        # RDKit（官方 manylinux wheel，自带 .so，无需额外系统依赖）
+        "rdkit>=2024.3"
 
 # ========= Gaussian16 (G16-C01-AVX) =========
 # 从临时阶段拷贝解压好的 g16（/data/chemdc/Gaussian/g16）

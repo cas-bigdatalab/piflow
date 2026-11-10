@@ -1062,6 +1062,23 @@ def get_dag_task_by_id(
         return cursor.fetchone()
 
 
+def update_dag_task_name(
+    conn,
+    dag_task_id: str,
+    dag_task_name: str,
+) -> None:
+    """仅在任务名称为空/占位名称时由 save 调用，把占位名称替换为真实名称。"""
+    with conn.cursor() as cursor:
+        cursor.execute(
+            """
+            UPDATE dag_task
+            SET dag_task_name = %s, update_time = CURRENT_TIMESTAMP
+            WHERE dag_task_id = %s AND is_deleted = 0
+            """,
+            (dag_task_name, dag_task_id),
+        )
+
+
 def delete_dag_task(
     conn,
     dag_task_id: str,

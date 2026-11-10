@@ -27,6 +27,22 @@ ALLOWED_KEYS = {
     "license",
     "metadata",
 }
+NON_PATH_SCALAR_TYPES = {
+    "integer",
+    "int",
+    "number",
+    "float",
+    "double",
+    "boolean",
+    "bool",
+    "list",
+    "array",
+    "object",
+    "dict",
+    "map",
+    "tuple",
+}
+PATH_LIKE_SUFFIXES = ("path", "dir", "file")
 PROJECT_ROOT = Path(__file__).resolve().parents[4]
 CLASSIFICATION_FILE = PROJECT_ROOT / "docs" / "skill分类.txt"
 STORAGE_SKILLS_DIR = PROJECT_ROOT / "storage" / "skills"
@@ -138,6 +154,16 @@ def validate_params(params, field_name: str) -> tuple[bool, str]:
             return fail(f"{field_name}[{index}].role is invalid: {item['role']}")
         if "name_zh" in item and (not isinstance(item["name_zh"], str) or not item["name_zh"].strip()):
             return fail(f"{field_name}[{index}].name_zh must be a non-empty string when present")
+        if field_name == "output_params" and str(item.get("role", "")).lower() == "output_data":
+            # 路径类输出参数不能声明成整型/布尔/列表等标量类型，
+            # 否则运行时无法把它解析成文件路径。
+            normalized_type = str(item.get("type", "")).strip().lower()
+            if name.lower().endswith(PATH_LIKE_SUFFIXES) and normalized_type in NON_PATH_SCALAR_TYPES:
+                return fail(
+                    f"{field_name}[{index}] path-like output parameter '{name}' declares scalar "
+                    f"type '{item.get('type')}'; use a file-like type "
+                    f"(e.g. text_file / json_file / directory)"
+                )
     return True, "ok"
 
 
@@ -265,6 +291,19 @@ def validate_skill_json(skill_dir: Path, frontmatter: dict) -> tuple[bool, str]:
             if option not in token_set or placeholder not in token_set:
                 return fail(
                     f"parameter '{name}' must match command_template tokens "
+                    f"'{option}' and '{placeholder}'"
+                )
+        for item in data.get("output_params", []):
+            name = str(item.get("name", "")).strip()
+            if not name:
+                continue
+            if str(item.get("role", "")).strip().lower() != "output_data":
+                continue
+            option = f"--{name}"
+            placeholder = f"{{{name}}}"
+            if option not in token_set or placeholder not in token_set:
+                return fail(
+                    f"output parameter '{name}' must match command_template tokens "
                     f"'{option}' and '{placeholder}'"
                 )
         try:

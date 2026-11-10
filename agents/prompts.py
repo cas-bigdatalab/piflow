@@ -737,6 +737,28 @@ OCR
 
 Workflow Planner 不得忽略任何一个 `output_param`。
 
+---
+
+### 7.3.5 输出参数必须给出确定的相对路径值
+
+对于每个节点 `params` 中属于该 Skill `output_params` 的参数，必须给出一个非空、确定的相对路径值，例如：
+
+```json
+"params": {
+  "input_path": {"source_node": "...", "source_param": "..."},
+  "output_path": "references.txt"
+}
+```
+
+约束：
+
+- **禁止使用空字符串 `""` 占位。** 空值在转 DSL 时会被丢弃，运行时只能退化成一个无扩展名的兜底文件名（如 `output/output_path`），下游拿到的路径不可控。
+- 值必须是**相对于该节点 stop 输出目录的相对路径**，不得是绝对路径，也不得包含 `..`（运行时会对绝对路径和 `..` 直接报错）。
+- 文件名必须带扩展名，且与 Skill 元数据声明的 `type` 一致（如 `text_file` → `references.txt`，`json_file` → `result.json`）。
+- 同一节点有多个输出参数时，每个都要给出不同的路径值，不得重名。
+
+违反上述任意一条，都属于非法 DAG。
+
 ------
 
 # 8. DAG JSON 输出规范

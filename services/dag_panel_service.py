@@ -15,7 +15,7 @@ from infra.config_loader import resolve_workspace_root
 from runtime.dag_manager import list_dag_tasks, create_or_update_task, get_next_revision, disable_current_definition, \
     insert_dag_definition, get_dag_definition_json, get_dag_skill, list_dag_skills, delete_dag_task, list_dag_skills_by_type, \
     get_dag_task_id_by_message_id, get_dag_skills_by_names, get_thread_id_by_dag_task, get_dag_task_by_id, \
-    get_dag_task_by_thread
+    get_dag_task_by_thread, update_dag_task_name
 from runtime.skill_manage import (
     init_skill_to_database,
 )
@@ -60,6 +60,12 @@ def get_user_dag_tasks(
     return result
 
 
+def _is_placeholder_task_name(name: str) -> bool:
+    """判断任务名称是否为空或占位名称（如空串、未命名流程、未命名任务等）。"""
+    normalized = (name or "").strip().lower()
+    return normalized == "" or normalized == "untitled" or normalized.startswith("未命名")
+
+
 def save_dag_panel(
     definition_json:dict,
     create_user_id:str
@@ -76,6 +82,13 @@ def save_dag_panel(
                 existing = get_dag_task_by_id(conn, dag_task_id)
                 if existing is None:
                     raise ValueError(f"task not found: {dag_task_id}")
+
+                # 特例：名称仍为空/占位名称（首次创建时前端还没拿到真实名称）时，
+                # 允许用本次 save 传来的真实名称替换一次；写入真实名称后即锁定，后续只走 updateTask
+                incoming_name = (task.get("dag_task_name") or "").strip()
+                if _is_placeholder_task_name(existing.get("dag_task_name")) and not _is_placeholder_task_name(incoming_name):
+                    update_dag_task_name(conn, dag_task_id, incoming_name)
+                    existing["dag_task_name"] = incoming_name
 
                 # 用数据库中真实的 dag_task 元数据覆盖 definition_json.task，
                 # 确保 definition 里存的是用户 createTask 时设定的名称，而不是 LLM 返回的 task.name
@@ -388,14 +401,24 @@ def remove_local_skill(skill_id: str) -> dict:
                 version = row["version"]
                 publisher = row["publisher"]
 
-                cursor.execute(
-                    """
-                    UPDATE dag_skills
-                    SET is_deleted = 1, update_time = CURRENT_TIMESTAMP
-                    WHERE skill_id = %s AND is_deleted = 0
-                    """,
-                    (skill_id,),
-                )
+                if publisher == "PRIVATE":
+                    # PRIVATE 算子文件会被物理删除且无恢复入口，记录一并硬删，避免残留软删垃圾行
+                    cursor.execute(
+                        """
+                        DELETE FROM dag_skills
+                        WHERE skill_id = %s
+                        """,
+                        (skill_id,),
+                    )
+                else:
+                    cursor.execute(
+                        """
+                        UPDATE dag_skills
+                        SET is_deleted = 1, update_time = CURRENT_TIMESTAMP
+                        WHERE skill_id = %s AND is_deleted = 0
+                        """,
+                        (skill_id,),
+                    )
 
     if publisher == "PRIVATE":
         generated_dir = GENERATED_SKILLS_DIR / skill_name
@@ -610,10 +633,13 @@ def upload_skill_package(file_bytes: bytes, filename: str) -> dict:
 # ---------------------------------------------------------------------------
 
 # 内置系统节点的 skill_id 在前端/执行引擎侧为写死的全限定类名，转 DSL 时必须使用该固定值
+# 第二个值为 skill_type 的兜底（仅当 DB 查不到该 skill 时生效），与 SKILL.md 的 tag 字段口径一致
 _BUILTIN_STOP_SKILLS = {
-    "source_stop": ("piflow_engine.cn.piflow.engine.local.SourceFileStop", "input"),
-    "sink_stop": ("piflow_engine.cn.piflow.engine.local.FileSaveStop", "output"),
+    "source_stop": ("piflow_engine.cn.piflow.engine.local.SourceFileStop", "输入"),
+    "sink_stop": ("piflow_engine.cn.piflow.engine.local.FileSaveStop", "输出"),
 }
+# 值来源判断：按 skill_name 直接识别，避免 skill_type 中英文口径不一致导致静默误判
+_LOCAL_FILE_NODE_NAMES = {"source_stop", "sink_stop", "dataset_stop"}
 
 
 def _normalize_node_id(raw) -> str:
@@ -671,6 +697,44 @@ def _skill_param_meta(skill: DagSkill, which: str) -> dict:
         if name:
             meta[name] = p
     return meta
+
+
+_OUTPUT_TYPE_SUFFIX = {
+    "csv_file": ".csv",
+    "csv": ".csv",
+    "json_file": ".json",
+    "json": ".json",
+    "jsonl_file": ".jsonl",
+    "jsonl": ".jsonl",
+    "txt": ".txt",
+    "text": ".txt",
+    "text_file": ".txt",
+    "xlsx": ".xlsx",
+    "xls": ".xls",
+    "excel": ".xlsx",
+    "excel_file": ".xlsx",
+    "pdf": ".pdf",
+    "pdf_file": ".pdf",
+    "markdown_file": ".md",
+    "html": ".html",
+    "html_file": ".html",
+    "xml": ".xml",
+    "xml_file": ".xml",
+    "yaml": ".yaml",
+    "yaml_file": ".yaml",
+    "yml": ".yml",
+    "parquet": ".parquet",
+    "parquet_file": ".parquet",
+}
+
+
+def _default_output_value(param_name: str, param_type) -> str:
+    """输出参数缺省值：按类型后缀生成确定性相对路径名。
+
+    无已知后缀类型（如 directory / integer）时返回空串，由运行时兜底处理。
+    """
+    suffix = _OUTPUT_TYPE_SUFFIX.get(str(param_type or "").strip().lower(), "")
+    return f"{param_name}{suffix}" if suffix else ""
 
 
 def _build_name_id_maps(nodes: list):
@@ -775,17 +839,21 @@ def dag_json_to_dsl(dag_json: dict, message_id: str = None, dag_task_id: str = N
         output_meta = _skill_param_meta(skill, "output_params") if skill else {}
         builtin_id, builtin_type = _BUILTIN_STOP_SKILLS.get(skill_name, (None, None))
         skill_type = (skill.skill_type if skill else "") or builtin_type or ""
-        value_source = "local_file" if skill_type in ("input", "output") else "user_input"
+        # 按 skill_name 判断，避免 skill_type 中英文口径不一致
+        value_source = "local_file" if skill_name in _LOCAL_FILE_NODE_NAMES else "user_input"
 
         input_list, output_list = [], []
         provided_outputs = set()
         for key, val in (n.get("params") or {}).items():
             if key in output_meta:
                 om = output_meta[key]
+                value = _stringify_param_value(val)
+                if not value.strip():
+                    value = _default_output_value(key, om.get("type"))
                 output_list.append({
                     "param_name": key,
                     "param_type": om.get("type", "String"),
-                    "param_value": _stringify_param_value(val),
+                    "param_value": value,
                     "role": om.get("role", ""),
                 })
                 provided_outputs.add(key)
@@ -830,7 +898,7 @@ def dag_json_to_dsl(dag_json: dict, message_id: str = None, dag_task_id: str = N
             output_list.append({
                 "param_name": pname,
                 "param_type": meta.get("type", "String"),
-                "param_value": "",
+                "param_value": _default_output_value(pname, meta.get("type")),
                 "role": meta.get("role", ""),
             })
 
