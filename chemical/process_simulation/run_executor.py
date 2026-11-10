@@ -2,7 +2,11 @@
 from __future__ import annotations
 
 import logging
+import json
 import math
+import os
+import platform
+import sys
 import threading
 import uuid
 from concurrent.futures import ThreadPoolExecutor
@@ -10,10 +14,64 @@ from dataclasses import dataclass
 from typing import Any, Protocol
 
 from chemical.model import ChemicalFlowsheetExecutor
+from chemical.model.thermolib_runtime import ThermoLibRuntime
 
 from . import simulation_repository as repository
 
 log = logging.getLogger(__name__)
+
+
+def _json_for_log(value: Any) -> str:
+    """Return the complete JSON payload for temporary test diagnostics."""
+    return json.dumps(value, ensure_ascii=False, sort_keys=True, indent=2, default=str)
+
+
+def _runtime_diagnostics() -> dict[str, Any]:
+    """Collect process-local runtime information without changing configuration."""
+    runtime = ThermoLibRuntime()
+
+    def safe_path(getter) -> str | None:
+        try:
+            return str(getter())
+        except Exception as exc:  # Diagnostics must never block task submission.
+            return f"<unavailable: {type(exc).__name__}: {exc}>"
+
+    return {
+        "pid": os.getpid(),
+        "thread": threading.current_thread().name,
+        "python": sys.version,
+        "python_executable": sys.executable,
+        "platform": platform.platform(),
+        "cwd": os.getcwd(),
+        "thermolib_root": str(runtime.root),
+        "ipopt_path": safe_path(runtime.solver_path),
+        "thermolib_library": safe_path(runtime.library_path),
+        "thermolib_property_file": os.environ.get("THERMOLIB_PROPERTY_FILE"),
+        "path": os.environ.get("PATH"),
+        "ld_library_path": os.environ.get("LD_LIBRARY_PATH"),
+    }
+
+
+def _log_execution_context(*, phase: str, context: "SimulationRunContext") -> None:
+    definition = context.executable_json
+    log.info(
+        "chemical run %s: run_id=%s simulation_id=%s revision=%s "
+        "solver=ipopt initialize=True tee=False runtime=%s",
+        phase,
+        context.run_id,
+        context.simulation_id,
+        context.revision,
+        _runtime_diagnostics(),
+    )
+    log.info(
+        "chemical run %s executable_json BEGIN run_id=%s\n%s\n"
+        "chemical run %s executable_json END run_id=%s",
+        phase,
+        context.run_id,
+        _json_for_log(definition),
+        phase,
+        context.run_id,
+    )
 
 
 @dataclass(frozen=True)
@@ -120,6 +178,7 @@ class SimulationRunExecutor:
                 revision=revision,
                 executable_json=executable_json,
             )
+            _log_execution_context(phase="submitted", context=context)
             self._listener.on_run_submitted(context)
             self._executor.submit(self._execute, context)
             return context
@@ -128,7 +187,14 @@ class SimulationRunExecutor:
         result = None
         try:
             self._listener.on_run_started(context)
+            _log_execution_context(phase="starting", context=context)
             result = ChemicalFlowsheetExecutor().execute(context.executable_json)
+            log.info(
+                "chemical run execution returned: run_id=%s status=%s result=%s",
+                context.run_id,
+                result.get("status") if isinstance(result, dict) else None,
+                _json_for_log(result),
+            )
             if result.get("status") != "solved":
                 raise SimulationNotConverged(result)
             self._listener.on_run_completed(context, result)
