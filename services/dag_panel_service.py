@@ -633,10 +633,13 @@ def upload_skill_package(file_bytes: bytes, filename: str) -> dict:
 # ---------------------------------------------------------------------------
 
 # 内置系统节点的 skill_id 在前端/执行引擎侧为写死的全限定类名，转 DSL 时必须使用该固定值
+# 第二个值为 skill_type 的兜底（仅当 DB 查不到该 skill 时生效），与 SKILL.md 的 tag 字段口径一致
 _BUILTIN_STOP_SKILLS = {
-    "source_stop": ("piflow_engine.cn.piflow.engine.local.SourceFileStop", "input"),
-    "sink_stop": ("piflow_engine.cn.piflow.engine.local.FileSaveStop", "output"),
+    "source_stop": ("piflow_engine.cn.piflow.engine.local.SourceFileStop", "输入"),
+    "sink_stop": ("piflow_engine.cn.piflow.engine.local.FileSaveStop", "输出"),
 }
+# 值来源判断：按 skill_name 直接识别，避免 skill_type 中英文口径不一致导致静默误判
+_LOCAL_FILE_NODE_NAMES = {"source_stop", "sink_stop", "dataset_stop"}
 
 
 def _normalize_node_id(raw) -> str:
@@ -836,7 +839,8 @@ def dag_json_to_dsl(dag_json: dict, message_id: str = None, dag_task_id: str = N
         output_meta = _skill_param_meta(skill, "output_params") if skill else {}
         builtin_id, builtin_type = _BUILTIN_STOP_SKILLS.get(skill_name, (None, None))
         skill_type = (skill.skill_type if skill else "") or builtin_type or ""
-        value_source = "local_file" if skill_type in ("input", "output") else "user_input"
+        # 按 skill_name 判断，避免 skill_type 中英文口径不一致
+        value_source = "local_file" if skill_name in _LOCAL_FILE_NODE_NAMES else "user_input"
 
         input_list, output_list = [], []
         provided_outputs = set()
