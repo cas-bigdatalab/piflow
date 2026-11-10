@@ -57,23 +57,25 @@ def _runtime_diagnostics() -> dict[str, Any]:
 
 def _log_execution_context(*, phase: str, context: "SimulationRunContext") -> None:
     definition = context.executable_json
-    log.info(
-        "chemical run %s: run_id=%s simulation_id=%s revision=%s "
-        "solver=ipopt initialize=True tee=False runtime=%s",
-        phase,
-        context.run_id,
-        context.simulation_id,
-        context.revision,
-        _runtime_diagnostics(),
+    runtime_message = (
+        f"chemical run {phase}: run_id={context.run_id} "
+        f"simulation_id={context.simulation_id} revision={context.revision} "
+        f"solver=ipopt initialize=True tee=False runtime={_runtime_diagnostics()}"
     )
+    print(runtime_message, flush=True)
     log.info(
-        "chemical run %s executable_json BEGIN run_id=%s\n%s\n"
-        "chemical run %s executable_json END run_id=%s",
-        phase,
-        context.run_id,
-        _json_for_log(definition),
-        phase,
-        context.run_id,
+        "%s",
+        runtime_message,
+    )
+    executable_message = (
+        f"chemical run {phase} executable_json BEGIN run_id={context.run_id}\n"
+        f"{_json_for_log(definition)}\n"
+        f"chemical run {phase} executable_json END run_id={context.run_id}"
+    )
+    print(executable_message, flush=True)
+    log.info(
+        "%s",
+        executable_message,
     )
 
 
@@ -192,12 +194,13 @@ class SimulationRunExecutor:
             self._listener.on_run_started(context)
             _log_execution_context(phase="starting", context=context)
             result = ChemicalFlowsheetExecutor().execute(context.executable_json)
-            log.info(
-                "chemical run execution returned: run_id=%s status=%s result=%s",
-                context.run_id,
-                result.get("status") if isinstance(result, dict) else None,
-                _json_for_log(result),
+            returned_message = (
+                f"chemical run execution returned: run_id={context.run_id} "
+                f"status={result.get('status') if isinstance(result, dict) else None} "
+                f"result={_json_for_log(result)}"
             )
+            print(returned_message, flush=True)
+            log.info("%s", returned_message)
             if result.get("status") != "solved":
                 raise SimulationNotConverged(result)
             self._listener.on_run_completed(context, result)
