@@ -12,6 +12,7 @@ import re
 import tarfile
 import uuid
 import zipfile
+from contextlib import closing
 from datetime import date, datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -19,6 +20,7 @@ from urllib.parse import urlencode, urlparse
 
 from minio import Minio
 
+from database.postgres import get_connection
 from infra.config_loader import get_settings, resolve_workspace_root
 from runtime.dataset_manager import (
     DATASET_FILE_ABS_DIR,
@@ -137,6 +139,57 @@ class _RustFsDatasetStorage:
 
     def object_url(self, object_name: str) -> str:
         return f"{self.scheme}://{self.endpoint}/{self.bucket}/{object_name}"
+
+
+def delete_dataset(cstr: str) -> dict[str, Any]:
+    """按 cstr 删除 dataset 记录、本地实体文件与 RustFS 对象（测试清理用）。
+
+    先提交数据库删除，再清理本地文件与 RustFS 对象：后两步失败只会留下
+    无主文件/对象，不会出现记录仍可见但文件已丢失的状态。
+    三者都不存在时抛 ``ValueError``。
+    """
+    normalized = (cstr or "").strip()
+    if not normalized:
+        raise ValueError("cstr is required")
+
+    with closing(get_connection()) as conn:
+        with conn:
+            with conn.cursor() as cursor:
+                cursor.execute(
+                    "SELECT download_path FROM dataset WHERE cstr = %s",
+                    (normalized,),
+                )
+                download_paths = [row[0] for row in cursor.fetchall() if row and row[0]]
+                cursor.execute("DELETE FROM dataset WHERE cstr = %s", (normalized,))
+                deleted_rows = cursor.rowcount
+
+    dataset_dir = Path(DATASET_FILE_ABS_DIR).resolve()
+    removed_files: list[str] = []
+    for download_path in download_paths:
+        file_path = _resolve_dataset_file_path(str(download_path)).resolve()
+        try:
+            file_path.relative_to(dataset_dir)
+        except ValueError:
+            log.warning("skip dataset file outside dataset dir: %s", file_path)
+            continue
+        if file_path.is_file():
+            file_path.unlink()
+            removed_files.append(file_path.name)
+
+    storage = _RustFsDatasetStorage()
+    removed_objects: list[str] = []
+    for object_name, _info in storage.list_dataset_objects(normalized.lower()):
+        storage.client.remove_object(storage.bucket, object_name)
+        removed_objects.append(object_name)
+
+    if deleted_rows == 0 and not removed_files and not removed_objects:
+        raise ValueError(f"dataset not found for cstr={normalized}")
+    return {
+        "cstr": normalized,
+        "deletedRows": deleted_rows,
+        "deletedFiles": removed_files,
+        "deletedObjects": removed_objects,
+    }
 
 
 def list_dataset_files(dir_path: str = "") -> dict:
