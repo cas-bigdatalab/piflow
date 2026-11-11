@@ -3,7 +3,7 @@
   "version": "1.0.0",
   "name_zh": "时间货币归一算子",
   "description": "时间/货币归一工具。读取结构化文本数据，将常见日期格式统一为YYYY-MM-DD，将$、€、¥/￥前缀金额转换为USD/EUR/CNY数值表达。当用户提到统一日期格式、标准化货币金额、清洗时间表述等需求时使用此skill。即使用户没有明确说出skill名，只要任务涉及日期或货币符号的归一化，就应该使用此skill。不负责汇率换算、时区转换或非前缀货币单位解析。",
-  "tag": "清洗",
+  "tag": "数据标准化",
   "language": "python",
   "script_path": "scripts/run_time_currency_normalizer.py",
   "entrypoint": "python scripts/run_time_currency_normalizer.py",

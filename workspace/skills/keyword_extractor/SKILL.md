@@ -49,7 +49,7 @@ output_params:
   role: output_data
   type: csv_file
   description: 关键词提取后的数据文件
-tag: 数据衍生
+tag: 数据抽取
 publisher: COMMUNITY
 ---
 

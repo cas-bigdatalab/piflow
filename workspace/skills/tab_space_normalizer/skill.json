@@ -2,7 +2,7 @@
   "name": "tab_space_normalizer",
   "version": "1.0.0",
   "description": "Tab/空格规范化：将制表符转换为空格（可配置缩进宽度）、去除行尾多余空格、可选去除公共前导空格（de-indent），统一代码/文本的空白字符表达。",
-  "tag": "清洗",
+  "tag": "数据标准化",
   "language": "python",
   "script_path": "scripts/tab_space_normalizer.py",
   "entrypoint": "python scripts/tab_space_normalizer.py",

@@ -32,7 +32,7 @@ output_params:
     role: output_data
     type: json_file
     description: 提取的表格JSON文件
-tag: 数据解析
+tag: 数据抽取
 publisher: COMMUNITY
 ---
 

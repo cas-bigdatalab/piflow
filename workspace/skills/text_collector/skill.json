@@ -59,7 +59,7 @@
       "description": "采集后的结构化文本记录文件"
     }
   ],
-  "tag": "采集",
+  "tag": "数据筛选",
   "script_path": "scripts/run_text_collector.py",
   "entrypoint": "python scripts/run_text_collector.py",
   "command_template": [

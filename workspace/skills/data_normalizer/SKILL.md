@@ -66,7 +66,7 @@ output_params:
   role: output_data
   type: json_file
   description: 可选日志文件
-tag: 数据转换
+tag: 数据标准化
 publisher: COMMUNITY
 ---
 

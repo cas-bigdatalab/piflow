@@ -67,7 +67,7 @@ output_params:
     type: string
     required: true
     description: 转换后生成的新文本文件引用
-tag: LLM
+tag: 智能处理
 node_category: system
 publisher: COMMUNITY
 ---

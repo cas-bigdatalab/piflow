@@ -3,7 +3,7 @@ name: chemical_formula_extractor
 description: "从包含化学分子式信息的 xlsx、xls 或 csv 数据集中，按指定的 IUPAC_Name 匹配记录，提取化学分子式（SMILES 与 IUPAC_Name）并输出为中间 JSON 结果文件，供后续生成 .smi 文件的技能直接复用。当用户需要从化学数据集文件中提取指定物质的化学式中间结果时使用此技能。"
 name_zh: "化学分子式提取器"
 version: 1.0.0
-tag: "数据转换"
+tag: 数据抽取
 input_params:
   - name: input_path
     name_zh: "数据集文件路径"

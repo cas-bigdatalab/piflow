@@ -21,7 +21,7 @@ output_params:
     role: output_data
     type: directory
     description: 解压后的XML目录
-tag: 数据转换
+tag: 格式转换
 publisher: COMMUNITY
 ---
 

@@ -2,7 +2,7 @@
   "name": "fullwidth_halfwidth_normalizer",
   "version": "1.0.0",
   "description": "全角/半角字符规范化：将结构化数据文本列中的全角ASCII字符（字母、数字、标点）转换为半角，并可选执行指定 Unicode 正规化。适用于中日韩混排科研文本的统一预处理，不负责空白行删除、拼写纠错或标点重复合并。",
-  "tag": "清洗",
+  "tag": "数据标准化",
   "language": "python",
   "script_path": "scripts/fullwidth_halfwidth_normalizer.py",
   "entrypoint": "python scripts/fullwidth_halfwidth_normalizer.py",

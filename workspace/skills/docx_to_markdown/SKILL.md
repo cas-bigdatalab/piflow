@@ -21,7 +21,7 @@ output_params:
     role: output_data
     type: markdown_file
     description: 输出Markdown文件(.md)
-tag: 数据转换
+tag: 格式转换
 publisher: COMMUNITY
 ---
 

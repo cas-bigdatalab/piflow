@@ -95,7 +95,7 @@ output_params:
     role: output_data
     type: json_file
     description: 聚合后的实体属性JSON文件
-tag: 数据衍生
+tag: 数据重组
 publisher: COMMUNITY
 ---
 

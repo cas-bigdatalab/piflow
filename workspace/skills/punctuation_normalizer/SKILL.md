@@ -5,7 +5,7 @@ description: |
   当用户提到标点规范化、标点清理、合并重复标点、全半角转换等需求时使用此skill。
   适用于科研文本中标点混乱、重复符号过多的场景，不负责 HTML、表情、数字或拼写清理。
 name_zh: 文本标点规范化算子
-tag: 数据清洗
+tag: 数据标准化
 input_params:
   - name: input
     name_zh: 输入文件路径

@@ -2,7 +2,7 @@
   "name": "invisible_char_cleaner",
   "version": "1.0.0",
   "description": "不可见字符清洗：移除零宽空格、BOM、软连字符、双向文本控制符、C0控制字符等肉眼不可见但干扰文本处理的字符，适配多来源数据的底层字符清洗。",
-  "tag": "清洗",
+  "tag": "数据清洗",
   "language": "python",
   "script_path": "scripts/invisible_char_cleaner.py",
   "entrypoint": "python scripts/invisible_char_cleaner.py",

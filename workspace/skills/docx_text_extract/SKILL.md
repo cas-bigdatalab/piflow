@@ -21,7 +21,7 @@ output_params:
     role: output_data
     type: text_file
     description: 提取的文本文件(.txt)
-tag: 数据解析
+tag: 数据抽取
 publisher: COMMUNITY
 ---
 

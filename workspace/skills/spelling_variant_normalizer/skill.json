@@ -2,7 +2,7 @@
   "name": "spelling_variant_normalizer",
   "version": "1.0.0",
   "description": "拼写变体标准化：统一英美拼写差异（colour→color、analyse→analyze 等），内置常见变体词典，支持自定义词典扩展，适配多来源英文学术语料规整。",
-  "tag": "清洗",
+  "tag": "数据标准化",
   "language": "python",
   "script_path": "scripts/spelling_variant_normalizer.py",
   "entrypoint": "python scripts/spelling_variant_normalizer.py",

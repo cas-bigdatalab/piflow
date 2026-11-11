@@ -2,7 +2,7 @@
   "name": "time_gradual_change_check",
   "version": "1.0.0",
   "description": "时序平缓性检测：检测时序数据是否符合渐变规律，包括突变跳点检测（相邻点变化超阈值）和方向振荡检测（窗口内反复升降），识别不符合平缓变化特征的异常数据点。对应功能说明(八)时序稳态异常校验模块中的平缓性检测维度，与QC13（恒定值检测）互补。",
-  "tag": "校验",
+  "tag": "数据校验",
   "language": "python",
   "script_path": "scripts/time_gradual_change_check.py",
   "entrypoint": "python scripts/time_gradual_change_check.py",

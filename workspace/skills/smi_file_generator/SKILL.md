@@ -3,7 +3,7 @@ name: smi_file_generator
 description: "读取化学分子式中间 JSON 结果文件，按其中记录的化学式部分（SMILES 与物质名称）生成标准 .smi 文件，每行一条 \"<SMILES> <IUPAC_Name>\" 记录。当用户需要把化学式中间结果写入 .smi 文件时使用此技能。"
 name_zh: "SMILE文件生成器"
 version: 1.0.0
-tag: "数据转换"
+tag: 格式转换
 input_params:
   - name: input_path
     name_zh: "中间JSON文件路径"

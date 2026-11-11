@@ -29,5 +29,5 @@
     "{input_path}"
   ],
   "category": "document_processing",
-  "tag": "输入"
+  "tag": "数据抽取"
 }

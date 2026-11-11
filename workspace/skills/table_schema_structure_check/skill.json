@@ -47,5 +47,5 @@
     "--output_path",
     "{output_path}"
   ],
-  "tag": "校验"
+  "tag": "数据校验"
 }

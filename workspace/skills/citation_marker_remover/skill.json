@@ -100,5 +100,5 @@
     "--text_field",
     "{text_field}"
   ],
-  "tag": "清洗"
+  "tag": "数据清洗"
 }

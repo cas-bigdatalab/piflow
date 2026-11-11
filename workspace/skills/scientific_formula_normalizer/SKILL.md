@@ -25,7 +25,7 @@ output_params:
     role: output_data
     type: txt_file
     description: 科学公式格式规整后的文本文件
-tag: 数据清洗
+tag: 数据标准化
 publisher: COMMUNITY
 ---
 

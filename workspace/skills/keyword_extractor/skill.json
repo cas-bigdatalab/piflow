@@ -53,7 +53,7 @@
       "description": "关键词提取后的数据文件"
     }
   ],
-  "tag": "增强",
+  "tag": "数据抽取",
   "command_template": [
     "python",
     "{script_path}",

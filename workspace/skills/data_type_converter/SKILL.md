@@ -50,7 +50,7 @@ output_params:
     role: output_data
     type: csv_file
     description: 转换后的数据文件
-tag: 数据转换
+tag: 数据标准化
 publisher: COMMUNITY
 ---
 

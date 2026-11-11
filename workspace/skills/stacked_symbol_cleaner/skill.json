@@ -2,7 +2,7 @@
   "name": "stacked_symbol_cleaner",
   "version": "1.0.0",
   "description": "堆叠符号清洗：去除纯符号装饰行（====、****、----、~~~~、# # # # 等），适配论坛帖子、邮件、旧文档中符号分隔线的清理。",
-  "tag": "清洗",
+  "tag": "数据清洗",
   "language": "python",
   "script_path": "scripts/stacked_symbol_cleaner.py",
   "entrypoint": "python scripts/stacked_symbol_cleaner.py",

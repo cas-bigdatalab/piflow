@@ -104,5 +104,5 @@
     "--stats_output",
     "{stats_output}"
   ],
-  "tag": "清洗"
+  "tag": "数据标准化"
 }

@@ -88,5 +88,5 @@
     "--random_seed",
     "{random_seed}"
   ],
-  "tag": "切分与采样"
+  "tag": "数据筛选"
 }

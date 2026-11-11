@@ -21,7 +21,7 @@ output_params:
     role: output_data
     type: xlsx_file
     description: 打包后的XLSX文件
-tag: 数据转换
+tag: 格式转换
 publisher: COMMUNITY
 ---
 

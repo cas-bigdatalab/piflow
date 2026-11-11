@@ -25,7 +25,7 @@ output_params:
     role: output_data
     type: json_file
     description: PDF元数据JSON文件
-tag: 数据解析
+tag: 数据抽取
 publisher: COMMUNITY
 ---
 

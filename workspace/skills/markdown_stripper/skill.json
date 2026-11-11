@@ -2,7 +2,7 @@
   "name": "markdown_stripper",
   "version": "1.0.0",
   "description": "Markdown标记清除：读取Markdown/纯文本文件，去除Markdown语法标记（标题#、加粗**、斜体*、链接[]()、代码块```、引用>、列表标记等），输出纯文本文件。",
-  "tag": "清洗",
+  "tag": "数据清洗",
   "language": "python",
   "script_path": "scripts/markdown_stripper.py",
   "entrypoint": "python scripts/markdown_stripper.py",

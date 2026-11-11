@@ -40,7 +40,7 @@ output_params:
     role: output_data
     type: pdf_file
     description: 旋转后的PDF文件
-tag: 数据转换
+tag: 格式转换
 publisher: COMMUNITY
 ---
 

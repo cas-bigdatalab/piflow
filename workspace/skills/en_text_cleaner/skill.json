@@ -132,5 +132,5 @@
     "--custom_spellings",
     "{custom_spellings}"
   ],
-  "tag": "清洗"
+  "tag": "数据清洗"
 }

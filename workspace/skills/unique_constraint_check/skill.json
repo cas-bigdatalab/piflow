@@ -2,7 +2,7 @@
   "name": "unique_constraint_check",
   "version": "1.0.0",
   "description": "唯一性约束校验：检查指定字段的值是否在全表中唯一，标记重复出现的值所在行，首次出现的行视为保留。",
-  "tag": "校验",
+  "tag": "数据校验",
   "language": "python",
   "script_path": "scripts/unique_constraint_check.py",
   "entrypoint": "python scripts/unique_constraint_check.py",

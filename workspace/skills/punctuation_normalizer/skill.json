@@ -3,7 +3,7 @@
   "name_zh": "文本标点规范化算子",
   "version": "1.0.0",
   "description": "文本标点规范化工具。只处理标点本身：合并重复标点、统一中英文标点与引号样式、规范省略号和标点周围空格；不处理 HTML、表情、数字或拼写清理。",
-  "tag": "清洗",
+  "tag": "数据标准化",
   "language": "python",
   "script_path": "scripts/run_punctuation_normalizer.py",
   "entrypoint": "python scripts/run_punctuation_normalizer.py",

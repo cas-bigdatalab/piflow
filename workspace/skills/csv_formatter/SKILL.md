@@ -60,7 +60,7 @@ output_params:
     role: output_data
     type: jsonl_file
     description: 格式化后的JSONL文件
-tag: 数据转换
+tag: 格式转换
 publisher: COMMUNITY
 ---
 

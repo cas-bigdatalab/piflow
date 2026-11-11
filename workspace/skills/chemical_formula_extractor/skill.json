@@ -51,5 +51,5 @@
     "--output_path",
     "{output_path}"
   ],
-  "tag": "数据转换"
+  "tag": "数据抽取"
 }

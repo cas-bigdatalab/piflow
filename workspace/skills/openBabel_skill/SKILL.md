@@ -67,7 +67,7 @@ output_params:
     type: string
     description: 其他输出文件压缩包路径
 
-tag: 数据转换
+tag: 格式转换
 disciplinary_field: 化工
 required_software: openbabel
 ---

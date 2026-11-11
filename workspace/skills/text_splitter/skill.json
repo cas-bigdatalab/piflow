@@ -135,7 +135,7 @@
       "description": "切分后的文本文件"
     }
   ],
-  "tag": "切分与采样",
+  "tag": "数据筛选",
   "command_template": [
     "python",
     "{script_path}",

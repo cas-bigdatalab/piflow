@@ -81,7 +81,7 @@ output_params:
   role: output_data
   type: integer
   description: 转换失败的文件数量
-tag: 数据转换
+tag: 数据标准化
 publisher: COMMUNITY
 ---
 

@@ -26,7 +26,7 @@ output_params:
     role: output_data
     type: json_file
     description: 合并后的JSON文件，所有样本合并为一个批次
-tag: 数据衍生
+tag: 数据重组
 publisher: COMMUNITY
 ---
 

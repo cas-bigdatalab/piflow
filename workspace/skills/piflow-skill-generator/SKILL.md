@@ -53,7 +53,7 @@ output_params:
   - name: rewrite_followup_suggestion
     type: json_file
     description: 生成完成后的改写 follow-up 建议信息
-tag: AI处理
+tag: 智能处理
 publisher: COMMUNITY
 ---
 
