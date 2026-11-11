@@ -293,6 +293,7 @@ def get_dag_skills_by_condition(
     disciplinary_field: str = None,
     publisher: str = None,
     is_type_filter = True,
+    exclude_skill_types: list = None,
 ) -> dict:
     result = list_dag_skills_by_type(
         page=page,
@@ -303,6 +304,7 @@ def get_dag_skills_by_condition(
         disciplinary_field=disciplinary_field,
         publisher=publisher,
         is_type_filter=is_type_filter,
+        exclude_skill_types=exclude_skill_types,
     )
     return result
 

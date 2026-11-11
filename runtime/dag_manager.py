@@ -715,6 +715,7 @@ def list_dag_skills_by_type(
     disciplinary_field: str = None,
     publisher: str = None,
     is_type_filter: bool = True,
+    exclude_skill_types: Optional[List[str]] = None,
 ) -> dict:
     try:
         with closing(get_connection()) as conn:
@@ -742,6 +743,11 @@ def list_dag_skills_by_type(
                 if publisher:
                     conditions.append("publisher = %s")
                     params.append(publisher)
+
+                if exclude_skill_types:
+                    placeholders = ", ".join(["%s"] * len(exclude_skill_types))
+                    conditions.append(f"COALESCE(skill_type, '') NOT IN ({placeholders})")
+                    params.extend(exclude_skill_types)
 
                 where = " AND ".join(conditions)
 
@@ -1145,18 +1151,26 @@ def get_dag_task_id_by_message_id(message_id: str) -> Optional[str]:
     except Exception as e:
         raise RuntimeError("get_dag_task_id_by_message_id failed") from e
 
-def get_skill_type_counts() -> list:
+def get_skill_type_counts(exclude_skill_types: Optional[List[str]] = None) -> list:
     try:
         with closing(get_connection()) as conn:
             with conn.cursor(cursor_factory=RealDictCursor) as cursor:
+                conditions = ["is_deleted = 0"]
+                params = []
+                if exclude_skill_types:
+                    placeholders = ", ".join(["%s"] * len(exclude_skill_types))
+                    conditions.append(f"COALESCE(skill_type, '') NOT IN ({placeholders})")
+                    params.extend(exclude_skill_types)
+                where = " AND ".join(conditions)
                 cursor.execute(
-                    """
+                    f"""
                     SELECT skill_type, COUNT(*) AS count
                     FROM dag_skills
-                    WHERE is_deleted = 0
+                    WHERE {where}
                     GROUP BY skill_type
                     ORDER BY count desc
                     """,
+                    params,
                 )
                 rows = cursor.fetchall()
                 return [
