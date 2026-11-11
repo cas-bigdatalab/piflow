@@ -2,7 +2,7 @@
   "name": "pdf_ocr_artifact_cleaner",
   "version": "1.0.0",
   "description": "PDF/OCR伪影清洗：修复断行连字符拼接（dehyphenation）、去除页眉页脚页码、归一化Unicode连字（ligature），适配学术论文PDF提取文本的后处理清洗。",
-  "tag": "清洗",
+  "tag": "数据清洗",
   "language": "python",
   "script_path": "scripts/pdf_ocr_artifact_cleaner.py",
   "entrypoint": "python scripts/pdf_ocr_artifact_cleaner.py",

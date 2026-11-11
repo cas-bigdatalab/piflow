@@ -115,7 +115,7 @@
       "description": "唯一片段数"
     }
   ],
-  "tag": "清洗",
+  "tag": "数据清洗",
   "command_template": [
     "python",
     "{script_path}",

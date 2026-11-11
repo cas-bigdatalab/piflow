@@ -5,7 +5,7 @@
   "language": "python",
   "script_path": "scripts/run_multiwfn_skill.py",
   "entrypoint": "python",
-  "tag": "计算化学",
+  "tag": "科学计算",
   "input_params": [
     {
       "name": "input_path",

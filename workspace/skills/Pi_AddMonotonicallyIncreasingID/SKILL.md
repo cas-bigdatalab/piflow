@@ -36,7 +36,7 @@ output_params:
     role: output_data
     type: csv_file
     description: 添加了单调递增ID的结构化数据文件
-tag: 数据衍生
+tag: 数据重组
 publisher: COMMUNITY
 disciplinary_field: 生态
 ---

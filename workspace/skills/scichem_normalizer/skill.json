@@ -2,7 +2,7 @@
   "name": "scichem_normalizer",
   "version": "1.0.0",
   "description": "科学公式/化学式规整：统一符号（+−×÷）、上下标、反应箭头和空格。",
-  "tag": "清洗",
+  "tag": "数据标准化",
   "language": "python",
   "script_path": "scripts/scichem_normalizer.py",
   "entrypoint": "python scripts/scichem_normalizer.py",

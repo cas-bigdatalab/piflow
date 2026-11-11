@@ -36,7 +36,7 @@ output_params:
     role: output_data
     type: json_file
     description: 化学物质详细信息JSON，包含化学物质列表、分子结构（SVG）等
-tag: 科学计算
+tag: 数据抽取
 publisher: COMMUNITY
 ---
 

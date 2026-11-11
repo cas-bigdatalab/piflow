@@ -1,7 +1,7 @@
 {
   "name": "number_noise_cleaner",
   "version": "1.1.0",
-  "tag": "清洗",
+  "tag": "数据清洗",
   "description": "无用数字字符清理工具。读取结构化数据文件，对指定或全部文本字段移除无语义的独立数字字符，输出清理后的结构化文件。当用户提到无用数字字符清理、数字噪声删除、文本中的杂散数字清理等需求时使用此skill。即使用户没有明确说出number_noise_cleaner，只要任务涉及从文本中删除无业务意义的数字字符，就应该使用此skill。不负责数值规整、字段校验或通用正则替换。",
   "language": "python",
   "script_path": "scripts/number_noise_cleaner.py",

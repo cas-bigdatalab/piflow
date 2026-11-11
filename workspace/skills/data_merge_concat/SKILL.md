@@ -52,7 +52,7 @@ output_params:
     role: output_data
     type: csv_file
     description: 拼接后的数据文件
-tag: 数据衍生
+tag: 数据重组
 publisher: COMMUNITY
 ---
 

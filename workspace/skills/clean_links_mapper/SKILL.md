@@ -34,7 +34,7 @@ output_params:
     role: output_data
     type: json_file
     description: 清理链接后的JSON文件
-tag: 数据转换
+tag: 数据清洗
 publisher: COMMUNITY
 ---
 

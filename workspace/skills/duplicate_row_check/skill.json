@@ -2,7 +2,7 @@
   "name": "duplicate_row_check",
   "version": "1.0.0",
   "description": "结构化表格重复行检测工具。仅检查CSV/TSV/Excel等表格型数据中的完全重复记录或指定列子集重复，标记后续重复行并保留首次出现；不处理文本片段清理、文档去重或其他字段质控。",
-  "tag": "校验",
+  "tag": "数据校验",
   "language": "python",
   "script_path": "scripts/duplicate_row_check.py",
   "entrypoint": "python scripts/duplicate_row_check.py",

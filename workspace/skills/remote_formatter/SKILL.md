@@ -53,7 +53,7 @@ output_params:
     role: output_data
     type: jsonl_file
     description: 输出的JSONL格式数据集文件
-tag: 数据转换
+tag: 数据标准化
 publisher: COMMUNITY
 ---
 

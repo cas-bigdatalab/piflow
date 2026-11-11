@@ -56,7 +56,7 @@ output_params:
     role: output_data
     type: json_file
     description: 标签聚合后的JSON文件，包含合并后的标签
-tag: 数据衍生
+tag: 数据重组
 publisher: COMMUNITY
 ---
 

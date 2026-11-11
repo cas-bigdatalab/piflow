@@ -38,7 +38,7 @@ output_params:
     role: output_data
     type: jsonl_file
     description: 空数据集JSONL文件
-tag: 数据转换
+tag: 数据标准化
 publisher: COMMUNITY
 ---
 

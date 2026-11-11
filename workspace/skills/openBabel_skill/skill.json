@@ -87,6 +87,6 @@
     "--compressedOutputPath",
     "{compressedOutputPath}"
   ],
-  "tag": "数据转换",
+  "tag": "格式转换",
   "required_software": "openbabel"
 }

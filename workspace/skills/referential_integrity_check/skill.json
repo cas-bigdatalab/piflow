@@ -2,7 +2,7 @@
   "name": "referential_integrity_check",
   "version": "1.0.0",
   "description": "引用完整性校验：检查字段值是否在参考列或外部参考表中存在（外键约束），标记孤立/无引用的数据行，输出带质控标识的结果。",
-  "tag": "校验",
+  "tag": "数据校验",
   "language": "python",
   "script_path": "scripts/referential_integrity_check.py",
   "entrypoint": "python scripts/referential_integrity_check.py",

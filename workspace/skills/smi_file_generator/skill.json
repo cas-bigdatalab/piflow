@@ -41,5 +41,5 @@
     "--output_path",
     "{output_path}"
   ],
-  "tag": "数据转换"
+  "tag": "格式转换"
 }

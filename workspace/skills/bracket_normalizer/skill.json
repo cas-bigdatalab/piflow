@@ -2,7 +2,7 @@
   "name": "bracket_normalizer",
   "version": "1.0.0",
   "description": "括号类型统一：将中文/全角括号映射为对应的 ASCII 半角括号，统一文本中的括号表达，仅处理括号类符号本身。",
-  "tag": "清洗",
+  "tag": "数据标准化",
   "language": "python",
   "script_path": "scripts/bracket_normalizer.py",
   "entrypoint": "python scripts/bracket_normalizer.py",

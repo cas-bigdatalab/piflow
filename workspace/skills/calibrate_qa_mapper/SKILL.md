@@ -72,7 +72,7 @@ output_params:
     role: output_data
     type: json_file
     description: 校准后的问答对JSON文件，包含校准后的query和response
-tag: 数据转换
+tag: 数据标准化
 publisher: COMMUNITY
 ---
 

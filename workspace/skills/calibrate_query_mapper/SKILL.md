@@ -48,7 +48,7 @@ output_params:
     role: output_data
     type: json_file
     description: 校准后的JSON文件，包含校准后的query字段
-tag: 数据转换
+tag: 数据标准化
 publisher: COMMUNITY
 ---
 

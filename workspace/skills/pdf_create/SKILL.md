@@ -49,7 +49,7 @@ output_params:
     role: output_data
     type: csv_file
     description: 生成的PDF文件
-tag: 数据转换
+tag: 格式转换
 publisher: COMMUNITY
 ---
 

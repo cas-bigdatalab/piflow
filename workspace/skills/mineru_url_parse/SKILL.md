@@ -52,7 +52,7 @@ output_params:
     type: zip_file
     description: 解析结果ZIP压缩包
 
-tag: 数据解析
+tag: 数据抽取
 publisher: COMMUNITY
 ---
 

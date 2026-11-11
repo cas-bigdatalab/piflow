@@ -58,5 +58,5 @@
     "--preview_bytes",
     "{preview_bytes}"
   ],
-  "tag": "采集"
+  "tag": "格式转换"
 }

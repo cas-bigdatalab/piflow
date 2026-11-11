@@ -1,7 +1,7 @@
 {
   "name": "lowinfo_filter",
   "version": "1.0.0",
-  "tag": "清洗",
+  "tag": "数据清洗",
   "description": "低信息量过滤工具。同时校验字符总数与行数两个维度，对指定文本列过滤低/高信息样本，输出过滤后的合规行。与words_num_filter、token_num_filter、maximum_line_length_filter、average_line_length_filter的区别在于：本skill同时校验字符数与行数双维度，原生支持CSV/TSV/Excel多列，不依赖data_juicer。",
   "language": "python",
   "script_path": "scripts/lowinfo_filter.py",

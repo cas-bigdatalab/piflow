@@ -28,7 +28,7 @@ output_params:
     role: output_data
     type: string
     description: Local CSV file reference.
-tag: input
+tag: 输入
 publisher: COMMUNITY
 ---
 

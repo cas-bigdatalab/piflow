@@ -33,7 +33,7 @@ output_params:
     role: output_data
     type: json_file
     description: 拆分后的JSON文件，每个数组元素展开为独立样本
-tag: 数据衍生
+tag: 数据重组
 publisher: COMMUNITY
 ---
 

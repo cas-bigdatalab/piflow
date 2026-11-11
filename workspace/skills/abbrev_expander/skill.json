@@ -2,7 +2,7 @@
   "name": "abbrev_expander",
   "version": "1.0.0",
   "description": "领域缩略语展开：按词典将缩略语替换为全称，可选保留原缩写。支持 json/csv/tsv 词典。",
-  "tag": "清洗",
+  "tag": "数据清洗",
   "language": "python",
   "script_path": "scripts/abbrev_expander.py",
   "entrypoint": "python scripts/abbrev_expander.py",

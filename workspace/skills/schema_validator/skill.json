@@ -64,5 +64,5 @@
     "--output_invalid",
     "{output_invalid}"
   ],
-  "tag": "校验"
+  "tag": "数据校验"
 }

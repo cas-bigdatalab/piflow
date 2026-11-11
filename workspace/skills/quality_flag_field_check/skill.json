@@ -2,7 +2,7 @@
   "name": "quality_flag_field_check",
   "version": "1.0.0",
   "description": "质量标识字段检测：检查数据表是否配置质量标识字段，验证标识字段的存在性、值规范性（是否为预定义合法值）、非空完整性，标记不合格数据。对应功能说明(二)字段基础合规校验模块中的标识符检测需求。",
-  "tag": "校验",
+  "tag": "数据校验",
   "language": "python",
   "script_path": "scripts/quality_flag_field_check.py",
   "entrypoint": "python scripts/quality_flag_field_check.py",

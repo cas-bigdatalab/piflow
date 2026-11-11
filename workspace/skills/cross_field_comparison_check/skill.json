@@ -2,7 +2,7 @@
   "name": "cross_field_comparison_check",
   "version": "1.0.0",
   "description": "跨字段比较校验：检查两个字段间的逻辑约束关系（如 start<end、min≤max、price>=cost），支持六种比较运算符，标记违反约束的数据行。",
-  "tag": "校验",
+  "tag": "数据校验",
   "language": "python",
   "script_path": "scripts/cross_field_comparison_check.py",
   "entrypoint": "python scripts/cross_field_comparison_check.py",

@@ -2,7 +2,7 @@
   "name": "mojibake_repairer",
   "version": "1.0.0",
   "description": "乱码修复器：自动检测并修复因编码错误解释导致的乱码文本（Mojibake），支持 GBK/UTF-8、Latin-1/UTF-8、Big5、Shift_JIS 等多编码链修复，通过字符合理度评分自动选择最佳结果。",
-  "tag": "清洗",
+  "tag": "数据清洗",
   "language": "python",
   "script_path": "scripts/mojibake_repairer.py",
   "entrypoint": "python scripts/mojibake_repairer.py",

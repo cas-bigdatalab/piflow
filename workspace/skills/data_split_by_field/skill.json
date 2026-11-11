@@ -87,5 +87,5 @@
     "--blocksize",
     "{blocksize}"
   ],
-  "tag": "切分与采样"
+  "tag": "数据筛选"
 }

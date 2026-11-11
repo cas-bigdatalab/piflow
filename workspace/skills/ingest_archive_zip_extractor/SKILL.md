@@ -42,7 +42,7 @@ output_params:
   role: output_data
   type: json_file
   description: 解压报告
-tag: 数据筛选
+tag: 格式转换
 publisher: COMMUNITY
 ---
 

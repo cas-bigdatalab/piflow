@@ -42,7 +42,7 @@ output_params:
     role: output_data
     type: csv_file
     description: 排序后的结构化数据文件
-tag: 数据衍生
+tag: 数据标准化
 publisher: COMMUNITY
 disciplinary_field: 生态
 ---

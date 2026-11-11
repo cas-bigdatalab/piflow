@@ -44,7 +44,7 @@
       "description": "处理后的数据文件"
     }
   ],
-  "tag": "清洗",
+  "tag": "数据清洗",
   "command_template": [
     "python",
     "{script_path}",

@@ -57,5 +57,5 @@
     "--mask_char",
     "{mask_char}"
   ],
-  "tag": "清洗"
+  "tag": "数据清洗"
 }

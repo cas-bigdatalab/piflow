@@ -2,7 +2,7 @@
   "name": "smart_quote_normalizer",
   "version": "1.0.0",
   "description": "智能引号/排版字符规范化：将弯引号（“ ” ' '）转为直引号，长破折号（—）转双连字符（--），省略号（…）转三个点（...），统一排版字符为ASCII标准形式，适配Word/PDF/网页文本的后处理清洗。",
-  "tag": "清洗",
+  "tag": "数据标准化",
   "language": "python",
   "script_path": "scripts/smart_quote_normalizer.py",
   "entrypoint": "python scripts/smart_quote_normalizer.py",

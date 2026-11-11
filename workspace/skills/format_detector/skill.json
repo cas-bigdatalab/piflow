@@ -43,7 +43,7 @@
       "description": "格式识别结果文件"
     }
   ],
-  "tag": "采集",
+  "tag": "数据筛选",
   "script_path": "scripts/run_format_detector.py",
   "entrypoint": "python scripts/run_format_detector.py",
   "command_template": [

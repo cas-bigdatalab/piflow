@@ -64,5 +64,5 @@
     "--max_entries",
     "{max_entries}"
   ],
-  "tag": "采集"
+  "tag": "格式转换"
 }

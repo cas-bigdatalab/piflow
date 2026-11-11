@@ -2,7 +2,7 @@
   "name": "numeric_distribution_check",
   "version": "1.0.0",
   "description": "字段分布校验：检查数值字段统计特征或分类字段频率分布是否在合理范围内，可用于检测分布偏移、类别倾斜和异常批量数据。",
-  "tag": "校验",
+  "tag": "数据校验",
   "language": "python",
   "script_path": "scripts/numeric_distribution_check.py",
   "entrypoint": "python scripts/numeric_distribution_check.py",
