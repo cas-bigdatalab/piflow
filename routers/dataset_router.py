@@ -40,7 +40,7 @@ async def get_dataset_files_api(
     }
 
 
-@router.delete("/datasets/{cstr}", include_in_schema=False)
+@router.get("/datasets/delete/{cstr}", include_in_schema=False)
 async def delete_dataset_api(
     cstr: str,
     current_user=Depends(get_current_user),
