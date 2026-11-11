@@ -4,8 +4,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from minio import Minio
-from minio.error import S3Error
+from piflow_engine.cn.piflow.engine.datasource.s3_client import S3Client, S3Error
+from piflow_engine.cn.piflow.engine.datasource.s3_source import S3Source
 
 from repositories.s3_source_repository import (
     delete_s3_source as delete_s3_source_record,
@@ -16,31 +16,9 @@ from repositories.s3_source_repository import (
 )
 
 
-class S3SourceError(Exception):
-    pass
-
-
-@dataclass
-class S3Source:
-    source_id: str
-    name: str
-    endpoint: str
-    access_key: str
-    secret_key: str
-    secure: bool
-    bucket: str
-    base_prefix: str
-    logo: str
-    created_at: Any = None
-    updated_at: Any = None
-
-    def to_client(self) -> Minio:
-        return _create_minio_client(
-            endpoint=self.endpoint,
-            access_key=self.access_key,
-            secret_key=self.secret_key,
-            secure=self.secure,
-        )
+# Keep the historical service-level name for callers while using the shared
+# datasource exception as the single S3 error type.
+S3SourceError = S3Error
 
 
 def create_s3_source(
@@ -90,11 +68,14 @@ def update_s3_source(
     base_prefix: str,
     logo: str | None = None,
 ) -> S3Source:
+    current = get_s3_source(source_id)
+    effective_access_key = access_key.strip() or current.access_key
+    effective_secret_key = secret_key or current.secret_key
     resolved = validate_s3_source_connection(
         name=name,
         endpoint=endpoint,
-        access_key=access_key,
-        secret_key=secret_key,
+        access_key=effective_access_key,
+        secret_key=effective_secret_key,
         secure=secure,
         bucket=bucket,
         base_prefix=base_prefix,
@@ -141,37 +122,13 @@ def validate_s3_source_connection(
     normalized_base_prefix = _normalize_base_prefix(base_prefix)
     resolved_logo = str(logo or "").strip()
 
-    try:
-        client = _create_minio_client(
-            endpoint=normalized_endpoint,
-            access_key=normalized_access_key,
-            secret_key=normalized_secret_key,
-            secure=secure,
-        )
-    except Exception as exc:
-        raise S3SourceError(f"s3 client initialization failed: {exc}") from exc
-
-    try:
-        exists = client.bucket_exists(normalized_bucket)
-    except S3Error as exc:
-        raise S3SourceError(f"failed to access bucket={normalized_bucket}: {exc}") from exc
-    except Exception as exc:
-        raise S3SourceError(f"failed to access bucket={normalized_bucket}: {exc}") from exc
-    if not exists:
-        raise S3SourceError(f"s3 bucket not found: {normalized_bucket}")
-
     probe_prefix = f"{normalized_base_prefix}/" if normalized_base_prefix else ""
-    try:
-        iterator = client.list_objects(
-            normalized_bucket,
-            prefix=probe_prefix,
-            recursive=False,
-        )
-        next(iter(iterator), None)
-    except S3Error as exc:
-        raise S3SourceError(f"failed to list s3 prefix '{probe_prefix}': {exc}") from exc
-    except Exception as exc:
-        raise S3SourceError(f"failed to list s3 prefix '{probe_prefix}': {exc}") from exc
+    S3Client(
+        endpoint=normalized_endpoint,
+        access_key=normalized_access_key,
+        secret_key=normalized_secret_key,
+        secure=bool(secure),
+    ).validate_connection(normalized_bucket, prefix=probe_prefix)
 
     return {
         "name": normalized_name,
@@ -258,9 +215,10 @@ def download_s3_source_file(
     target_root = Path(target_dir or Path.cwd()).expanduser().resolve()
     local_path = target_root / Path(normalized_relative)
     local_path.parent.mkdir(parents=True, exist_ok=True)
+    client = source.to_client()
 
     try:
-        stat = client_stat = source.to_client().stat_object(source.bucket, object_key)
+        stat = client.stat_object(source.bucket, object_key)
     except S3Error as exc:
         if exc.code in {"NoSuchKey", "NoSuchObject", "NoSuchBucket"}:
             raise S3SourceError(f"s3 file not found: {normalized_relative}") from exc
@@ -272,7 +230,7 @@ def download_s3_source_file(
         raise S3SourceError(f"s3 path is a directory: {normalized_relative}")
 
     try:
-        source.to_client().fget_object(source.bucket, object_key, str(local_path))
+        client.download_object(source.bucket, object_key, local_path)
     except S3Error as exc:
         raise S3SourceError(f"failed to download s3 file '{normalized_relative}': {exc}") from exc
     except Exception as exc:
@@ -306,21 +264,6 @@ def _build_s3_source(record: dict[str, Any]) -> S3Source:
         logo=str(record.get("logo", "") or ""),
         created_at=record.get("created_at"),
         updated_at=record.get("updated_at"),
-    )
-
-
-def _create_minio_client(
-    *,
-    endpoint: str,
-    access_key: str,
-    secret_key: str,
-    secure: bool,
-) -> Minio:
-    return Minio(
-        endpoint,
-        access_key=access_key,
-        secret_key=secret_key,
-        secure=secure,
     )
 
 

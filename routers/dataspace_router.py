@@ -5,7 +5,12 @@ from pathlib import Path
 
 from pydantic import BaseModel
 
-from piflow_engine.cn.piflow.engine.datasource import DataspaceError, DataspaceSource
+from piflow_engine.cn.piflow.engine.datasource import (
+    DataspaceError,
+    DataspaceSource,
+    S3Error,
+    S3Source,
+)
 from piflow_engine.cn.piflow.engine.datasource.mysql_client import MysqlError
 from piflow_engine.cn.piflow.engine.datasource.mysql_source import MysqlSource
 from routers.workspace_router import resolve_user_workspace_path
@@ -24,6 +29,14 @@ from services.mysql_source_service import (
     update_mysql_source,
     validate_mysql_source_connection,
     validate_registered_mysql_source,
+)
+from services.s3_source_service import (
+    create_s3_source,
+    delete_s3_source,
+    list_registered_s3_sources,
+    list_s3_source_directory,
+    update_s3_source,
+    validate_s3_source_connection,
 )
 
 log = logging.getLogger("flow.api")
@@ -125,6 +138,41 @@ class MysqlSourceTableColumnsRequest(BaseModel):
     table_name: str
 
 
+class CreateS3SourceRequest(BaseModel):
+    name: str
+    endpoint: str
+    access_key: str
+    secret_key: str
+    secure: bool = False
+    bucket: str
+    base_prefix: str = ""
+    logo: str = ""
+
+
+class ValidateS3SourceRequest(BaseModel):
+    endpoint: str
+    access_key: str
+    secret_key: str
+    secure: bool = False
+    bucket: str
+    base_prefix: str = ""
+
+
+class UpdateS3SourceRequest(CreateS3SourceRequest):
+    source_id: str
+    access_key: str = ""
+    secret_key: str = ""
+
+
+class S3SourceDetailRequest(BaseModel):
+    source_id: str
+
+
+class S3SourceDirectoryListRequest(BaseModel):
+    source_id: str
+    path: str = ""
+
+
 def _serialize_dataspace_source(source: DataspaceSource) -> dict[str, object]:
     return {
         "source_id": source.source_id,
@@ -201,6 +249,40 @@ def _serialize_mysql_source_list_item(source: MysqlSource) -> dict[str, object]:
         "updated_at": source.updated_at.isoformat() if source.updated_at else None,
         "type_code": "mysql",
         "type": "mysql",
+    }
+
+
+def _serialize_s3_source(source: S3Source) -> dict[str, object]:
+    return {
+        "source_id": source.source_id,
+        "name": source.name,
+        "endpoint": source.endpoint,
+        "access_key": _mask_secret(source.access_key),
+        "secret_key": _mask_secret(source.secret_key),
+        "secure": source.secure,
+        "bucket": source.bucket,
+        "base_prefix": source.base_prefix,
+        "logo": source.logo,
+        "created_at": source.created_at.isoformat() if source.created_at else None,
+        "updated_at": source.updated_at.isoformat() if source.updated_at else None,
+        "type_code": "s3",
+        "type": "s3",
+    }
+
+
+def _serialize_s3_source_list_item(source: S3Source) -> dict[str, object]:
+    return {
+        "source_id": source.source_id,
+        "name": source.name,
+        "endpoint": source.endpoint,
+        "secure": source.secure,
+        "bucket": source.bucket,
+        "base_prefix": source.base_prefix,
+        "logo": source.logo,
+        "created_at": source.created_at.isoformat() if source.created_at else None,
+        "updated_at": source.updated_at.isoformat() if source.updated_at else None,
+        "type_code": "s3",
+        "type": "s3",
     }
 
 
@@ -332,6 +414,7 @@ async def list_dataspace_sources_api():
     try:
         dataspace_items = list_registered_dataspace_sources()
         mysql_items = list_registered_mysql_sources()
+        s3_items = list_registered_s3_sources()
     except Exception:
         log.exception("failed to list data source instances")
         raise HTTPException(status_code=500, detail="failed to list data source instances")
@@ -342,6 +425,9 @@ async def list_dataspace_sources_api():
     ] + [
         _serialize_mysql_source_list_item(item)
         for item in mysql_items
+    ] + [
+        _serialize_s3_source_list_item(item)
+        for item in s3_items
     ]
 
     return {
@@ -706,6 +792,164 @@ async def list_mysql_source_columns_api(req: MysqlSourceTableColumnsRequest):
             "table_name": req.table_name.strip(),
             "columns": columns,
         },
+    }
+
+
+@router.post("/s3/source/create")
+async def create_s3_source_api(req: CreateS3SourceRequest):
+    try:
+        source = create_s3_source(
+            name=req.name.strip(),
+            endpoint=req.endpoint.strip(),
+            access_key=req.access_key.strip(),
+            secret_key=req.secret_key,
+            secure=req.secure,
+            bucket=req.bucket.strip(),
+            base_prefix=req.base_prefix.strip(),
+            logo=req.logo.strip(),
+        )
+    except (ValueError, S3Error) as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except Exception:
+        log.exception(
+            "failed to create s3 source endpoint=%s bucket=%s",
+            req.endpoint,
+            req.bucket,
+        )
+        raise HTTPException(status_code=500, detail="failed to create s3 source")
+
+    return {
+        "code": 200,
+        "result": {
+            "source": _serialize_s3_source(source),
+        },
+    }
+
+
+@router.post("/s3/source/validate")
+async def validate_s3_source_api(req: ValidateS3SourceRequest):
+    try:
+        result = validate_s3_source_connection(
+            name="s3 validation",
+            endpoint=req.endpoint.strip(),
+            access_key=req.access_key.strip(),
+            secret_key=req.secret_key,
+            secure=req.secure,
+            bucket=req.bucket.strip(),
+            base_prefix=req.base_prefix.strip(),
+            logo="",
+        )
+    except (ValueError, S3Error) as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except Exception:
+        log.exception(
+            "failed to validate s3 source endpoint=%s bucket=%s",
+            req.endpoint,
+            req.bucket,
+        )
+        raise HTTPException(status_code=500, detail="failed to validate s3 source")
+
+    return {
+        "code": 200,
+        "result": {
+            "valid": True,
+            "endpoint": result["endpoint"],
+            "secure": result["secure"],
+            "bucket": result["bucket"],
+            "base_prefix": result["base_prefix"],
+        },
+    }
+
+
+@router.post("/s3/source/update")
+async def update_s3_source_api(req: UpdateS3SourceRequest):
+    try:
+        source = update_s3_source(
+            source_id=req.source_id.strip(),
+            name=req.name.strip(),
+            endpoint=req.endpoint.strip(),
+            access_key=req.access_key.strip(),
+            secret_key=req.secret_key,
+            secure=req.secure,
+            bucket=req.bucket.strip(),
+            base_prefix=req.base_prefix.strip(),
+            logo=req.logo.strip(),
+        )
+    except (ValueError, S3Error) as exc:
+        status_code = 404 if "s3 source not found" in str(exc) else 400
+        raise HTTPException(status_code=status_code, detail=str(exc)) from exc
+    except Exception:
+        log.exception(
+            "failed to update s3 source source_id=%s endpoint=%s bucket=%s",
+            req.source_id,
+            req.endpoint,
+            req.bucket,
+        )
+        raise HTTPException(status_code=500, detail="failed to update s3 source")
+
+    return {
+        "code": 200,
+        "result": {
+            "source": _serialize_s3_source(source),
+        },
+    }
+
+
+@router.post("/s3/source/delete")
+async def delete_s3_source_api(req: S3SourceDetailRequest):
+    try:
+        delete_s3_source(req.source_id.strip())
+    except S3Error as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except Exception:
+        log.exception("failed to delete s3 source source_id=%s", req.source_id)
+        raise HTTPException(status_code=500, detail="failed to delete s3 source")
+
+    return {
+        "code": 200,
+        "result": {
+            "source_id": req.source_id.strip(),
+        },
+    }
+
+
+@router.post("/s3/source/list")
+async def list_s3_sources_api():
+    try:
+        items = list_registered_s3_sources()
+    except Exception:
+        log.exception("failed to list s3 sources")
+        raise HTTPException(status_code=500, detail="failed to list s3 sources")
+
+    return {
+        "code": 200,
+        "result": {
+            "items": [_serialize_s3_source_list_item(item) for item in items],
+        },
+    }
+
+
+@router.post("/s3/source/directory/list")
+async def list_s3_source_directory_api(req: S3SourceDirectoryListRequest):
+    try:
+        result = list_s3_source_directory(
+            req.source_id.strip(),
+            relative_path=req.path.strip(),
+        )
+    except (ValueError, S3Error) as exc:
+        status_code = 404 if "s3 source not found" in str(exc) else 400
+        raise HTTPException(status_code=status_code, detail=str(exc)) from exc
+    except Exception:
+        log.exception(
+            "failed to list s3 source directory source_id=%s path=%s",
+            req.source_id,
+            req.path,
+        )
+        raise HTTPException(status_code=500, detail="failed to list s3 source directory")
+
+    return {
+        "code": 200,
+        "result": result,
     }
 
 
