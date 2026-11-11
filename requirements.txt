@@ -40,3 +40,4 @@ apscheduler
 botocore
 grpcio
 protobuf
+rdkit>=2024.3
