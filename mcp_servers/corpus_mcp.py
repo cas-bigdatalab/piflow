@@ -610,10 +610,11 @@ async def register_file_as_dataset(
     title: Annotated[str | None, Field(description="数据集标题，默认使用原文件名")] = None,
     description: Annotated[str | None, Field(description="数据集描述")] = None,
 ) -> dict[str, Any]:
-    """把 workspace 中的单个文件复制到 `workspace/dataset` 并登记为数据集。
+    """把 workspace 中的单个文件登记为数据集库中可浏览的数据集。
 
-    登记后会生成新的 CSTR，原文件保留不变；返回的 `cstr` 可直接用于数据集详情、
-    采样与实体路径工具，`downloadUrl` 为公开下载地址。
+    支持 csv / xlsx / tar：保持文件原格式作为数据集实体（CSV 不会转成 xlsx），
+    并同步到 RustFS，使数据集库的详情文件列表、预览与采样可用。
+    登记后生成新的 CSTR，原文件保持不变。
     适合把 PubChem 下载或结构筛选产出的 CSV 固化为可复用数据集。
     """
     return await _call_chemical_service(
