@@ -43,5 +43,23 @@ class S3SourceAdapter(BaseSourceAdapter):
             result = list_s3_source_directory(entry.source_id, relative_path=relative_path)
         except Exception as exc:  # noqa: BLE001 - 统一降级为适配器错误
             raise SourceAdapterError(f"浏览 S3 目录失败: {exc}") from exc
+
         entries = result.get("entries")
-        return list(entries) if isinstance(entries, list) else []
+        if not isinstance(entries, list):
+            return []
+
+        # 服务返回的 path 相对于被列举目录，这里统一补回目录前缀，
+        # 保证适配器对外始终是“相对数据源根目录”的路径。
+        current_dir = str(relative_path or "").strip("/")
+        if not current_dir:
+            return list(entries)
+
+        normalized: list[dict[str, Any]] = []
+        for item in entries:
+            if not isinstance(item, dict):
+                continue
+            path = str(item.get("path") or "").strip("/")
+            if path and not path.startswith(f"{current_dir}/"):
+                path = f"{current_dir}/{path}"
+            normalized.append({**item, "path": path})
+        return normalized
