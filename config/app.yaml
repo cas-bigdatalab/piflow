@@ -51,6 +51,8 @@ rustfs_admin:
 
 agents:
   prompt_version: v2
+  excluded_skills:
+    - fork_stop
 
 source_resolver:
   enabled: true

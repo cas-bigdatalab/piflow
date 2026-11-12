@@ -31,7 +31,7 @@ def build_input_node_catalog_block() -> str:
             "",
             "说明：",
             "- 提到“跨域”时必须选择 corpus 行，而不是 dataset 行。",
-            "- `fork_stop` 属于内部流转节点，不在目录中，禁止作为 DAG 起点由模型选择。",
+            "- `fork_stop` 属于内部流转节点，不在目录中，当前版本禁止在 DAG 的任何位置使用。",
             "- 目录只决定“用哪个节点、哪个参数承接数据源”，参数细节以对应 SKILL.md 为准。",
         ]
     )

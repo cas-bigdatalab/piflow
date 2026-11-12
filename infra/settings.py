@@ -32,6 +32,8 @@ class PiFlowEngineConfig(BaseModel):
 
 class AgentsConfig(BaseModel):
     prompt_version: str = "v1"
+    # 暂不参与 DAG 规划的算子（能力未就绪），由校验层统一拦截。
+    excluded_skills: list[str] = ["fork_stop"]
 
 
 class SourceResolverConfig(BaseModel):

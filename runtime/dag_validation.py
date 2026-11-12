@@ -293,10 +293,23 @@ def merge_pipeline_answer(original: str, replacement: str) -> str:
     return original_text[:o_start] + new_block + original_text[o_end:]
 
 
+def _excluded_skill_names() -> frozenset[str]:
+    """读取当前版本禁用的算子名；配置不可用时不影响正常校验。"""
+    try:
+        from infra.config_loader import get_settings
+
+        names = get_settings().agents.excluded_skills or []
+    except Exception:  # noqa: BLE001 - 配置异常时退化为不拦截
+        log.warning("load excluded_skills failed, skip excluded skill check", exc_info=True)
+        return frozenset()
+    return frozenset(str(name).strip() for name in names if str(name).strip())
+
+
 def validate_pipeline_payload(payload: dict) -> list[str]:
     """校验 DAG 的算子名与参数名，返回问题列表（空列表表示通过）。"""
     params_map = load_pipeline_param_specs()
-    if not params_map:
+    excluded = _excluded_skill_names()
+    if not params_map and not excluded:
         return []
 
     issues: list[str] = []
@@ -307,6 +320,13 @@ def validate_pipeline_payload(payload: dict) -> list[str]:
         if not skill_name:
             continue
         node_label = str(node.get("node_name") or skill_name or f"node_{index + 1}")
+
+        if skill_name in excluded:
+            issues.append(
+                f'节点「{node_label}」使用了当前版本暂不可用的算子 `{skill_name}`；'
+                "请移除该节点，改为直接连接上下游节点，或说明能力缺口，不要保留该算子。"
+            )
+            continue
 
         if _PLACEHOLDER_PATTERN.search(skill_name) and skill_name not in load_system_node_names():
             issues.append(
