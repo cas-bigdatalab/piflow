@@ -1,7 +1,9 @@
-"""数据集服务层：列表/详情查询与实体文件预览（tar / xlsx）。"""
+"""数据集服务层：列表/详情查询与实体文件预览（tar / xlsx / csv）。"""
 
 from __future__ import annotations
 
+import codecs
+import csv
 import hashlib
 import io
 import json
@@ -10,6 +12,7 @@ import re
 import tarfile
 import uuid
 import zipfile
+from contextlib import closing
 from datetime import date, datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -17,6 +20,7 @@ from urllib.parse import urlencode, urlparse
 
 from minio import Minio
 
+from database.postgres import get_connection
 from infra.config_loader import get_settings, resolve_workspace_root
 from runtime.dataset_manager import (
     DATASET_FILE_ABS_DIR,
@@ -32,6 +36,7 @@ DATASET_PREVIEW_DEFAULT_LIMIT = 20
 DATASET_PREVIEW_MAX_LIMIT = 100
 DATASET_PREVIEW_MAX_BYTES = 5 * 1024 * 1024
 DATASET_PREVIEW_MAX_XLSX_BYTES = 20 * 1024 * 1024
+DATASET_PREVIEW_MAX_CSV_BYTES = 20 * 1024 * 1024
 DATASET_PREVIEW_MAX_XLSX_UNCOMPRESSED_BYTES = 100 * 1024 * 1024
 DATASET_PREVIEW_MAX_XLSX_RATIO = 100
 DATASET_PREVIEW_MAX_SHEETS = 10
@@ -134,6 +139,57 @@ class _RustFsDatasetStorage:
 
     def object_url(self, object_name: str) -> str:
         return f"{self.scheme}://{self.endpoint}/{self.bucket}/{object_name}"
+
+
+def delete_dataset(cstr: str) -> dict[str, Any]:
+    """按 cstr 删除 dataset 记录、本地实体文件与 RustFS 对象（测试清理用）。
+
+    先提交数据库删除，再清理本地文件与 RustFS 对象：后两步失败只会留下
+    无主文件/对象，不会出现记录仍可见但文件已丢失的状态。
+    三者都不存在时抛 ``ValueError``。
+    """
+    normalized = (cstr or "").strip()
+    if not normalized:
+        raise ValueError("cstr is required")
+
+    with closing(get_connection()) as conn:
+        with conn:
+            with conn.cursor() as cursor:
+                cursor.execute(
+                    "SELECT download_path FROM dataset WHERE cstr = %s",
+                    (normalized,),
+                )
+                download_paths = [row[0] for row in cursor.fetchall() if row and row[0]]
+                cursor.execute("DELETE FROM dataset WHERE cstr = %s", (normalized,))
+                deleted_rows = cursor.rowcount
+
+    dataset_dir = Path(DATASET_FILE_ABS_DIR).resolve()
+    removed_files: list[str] = []
+    for download_path in download_paths:
+        file_path = _resolve_dataset_file_path(str(download_path)).resolve()
+        try:
+            file_path.relative_to(dataset_dir)
+        except ValueError:
+            log.warning("skip dataset file outside dataset dir: %s", file_path)
+            continue
+        if file_path.is_file():
+            file_path.unlink()
+            removed_files.append(file_path.name)
+
+    storage = _RustFsDatasetStorage()
+    removed_objects: list[str] = []
+    for object_name, _info in storage.list_dataset_objects(normalized.lower()):
+        storage.client.remove_object(storage.bucket, object_name)
+        removed_objects.append(object_name)
+
+    if deleted_rows == 0 and not removed_files and not removed_objects:
+        raise ValueError(f"dataset not found for cstr={normalized}")
+    return {
+        "cstr": normalized,
+        "deletedRows": deleted_rows,
+        "deletedFiles": removed_files,
+        "deletedObjects": removed_objects,
+    }
 
 
 def list_dataset_files(dir_path: str = "") -> dict:
@@ -305,7 +361,7 @@ def preview_dataset_file(
     page: int = 1,
     page_size: int = 20,
 ) -> dict:
-    """Return a directory-style view of a local XLSX or TAR dataset file.
+    """Return a directory-style view of a local XLSX, CSV or TAR dataset file.
 
     ``fileld`` is deliberately kept with the public API's spelling. For an
     archive it is the virtual member path returned in a directory node.
@@ -334,8 +390,12 @@ def preview_dataset_file(
         if fileld:
             raise ValueError("xlsx preview has no child directories")
         nodes = [_local_file_node(file_path, cstr)]
+    elif suffix == ".csv":
+        if fileld:
+            raise ValueError("csv preview has no child directories")
+        nodes = [_local_file_node(file_path, cstr)]
     else:
-        raise ValueError(f"preview only supports tar and xlsx files, got: {suffix or 'unknown'}")
+        raise ValueError(f"preview only supports tar, xlsx and csv files, got: {suffix or 'unknown'}")
 
     start = (page - 1) * page_size
     nodes = nodes[start:start + page_size]
@@ -354,7 +414,7 @@ def preview_dataset_file_content(
     fileld: str,
     limit: int = DATASET_PREVIEW_DEFAULT_LIMIT,
 ) -> dict[str, Any]:
-    """Read a bounded content preview from a local XLSX or JSON/TAR member."""
+    """Read a bounded content preview from a local XLSX, CSV or JSON/TAR member."""
     normalized_cstr = (cstr or "").strip()
     if not normalized_cstr:
         raise ValueError("cstr is required")
@@ -397,6 +457,8 @@ def preview_dataset_file_content(
     suffix = target_path.suffix.lower()
     if suffix == ".xlsx":
         return _xlsx_file_preview(target_path, limit)
+    if suffix == ".csv":
+        return _csv_file_preview(target_path, limit)
     if suffix in {".json", ".jsonl", ".ndjson"}:
         if target_path.stat().st_size > DATASET_PREVIEW_MAX_BYTES:
             raise DatasetPreviewTooLargeError("file exceeds the 5 MB preview limit")
@@ -473,7 +535,7 @@ def _preview_to_records(
     has_more 表示文件里还有未展示的记录；record_clipped 表示记录内容或列被裁剪。
     两者语义不同，前端展示时需要区分。
     """
-    if preview["format"] == "xlsx":
+    if preview["format"] in {"xlsx", "csv"}:
         records = []
         has_more = bool(preview.get("hasMoreRows"))
         for sheet in preview["data"].get("sheets", []):
@@ -656,6 +718,64 @@ def _xlsx_file_preview(file_path: Path, limit: int) -> dict[str, Any]:
     }
 
 
+def _detect_csv_preview_encoding(file_path: Path) -> str:
+    with file_path.open("rb") as stream:
+        sample = stream.read(64 * 1024)
+    for encoding in ("utf-8-sig", "gb18030"):
+        decoder = codecs.getincrementaldecoder(encoding)()
+        try:
+            decoder.decode(sample, final=False)
+        except UnicodeDecodeError:
+            continue
+        return encoding
+    raise DatasetPreviewUnsupportedError("CSV preview requires UTF-8 or GB18030 content")
+
+
+def _preview_row(row: list[str]) -> tuple[list[Any], bool]:
+    cells = []
+    clipped = False
+    for value in row[:DATASET_PREVIEW_MAX_COLUMNS]:
+        cell, cell_clipped = _preview_cell(value)
+        cells.append(cell)
+        clipped = clipped or cell_clipped
+    if len(row) > DATASET_PREVIEW_MAX_COLUMNS:
+        clipped = True
+    return cells, clipped
+
+
+def _csv_file_preview(file_path: Path, limit: int) -> dict[str, Any]:
+    if file_path.stat().st_size > DATASET_PREVIEW_MAX_CSV_BYTES:
+        raise DatasetPreviewTooLargeError("CSV exceeds the 20 MB preview limit")
+
+    encoding = _detect_csv_preview_encoding(file_path)
+    columns: list[Any] = []
+    rows: list[list[Any]] = []
+    has_more_rows = False
+    record_clipped = False
+    with file_path.open("r", encoding=encoding, newline="") as handle:
+        reader = csv.reader(handle)
+        header = next(reader, None)
+        if header is None:
+            raise ValueError("CSV file is empty")
+        columns, clipped = _preview_row(header)
+        record_clipped = clipped
+        for row in reader:
+            if not any(value.strip() for value in row):
+                continue
+            if len(rows) >= limit:
+                has_more_rows = True
+                break
+            cells, clipped = _preview_row(row)
+            rows.append(cells)
+            record_clipped = record_clipped or clipped
+    return {
+        "mode": "file", "format": "csv", "fileName": file_path.name,
+        "truncated": has_more_rows or record_clipped,
+        "hasMoreRows": has_more_rows, "recordClipped": record_clipped,
+        "data": {"sheets": [{"name": "data", "columns": columns, "rows": rows}]},
+    }
+
+
 def _preview_cell(value: Any) -> tuple[Any, bool]:
     if isinstance(value, str) and len(value) > DATASET_PREVIEW_MAX_CELL_CHARS:
         return value[:DATASET_PREVIEW_MAX_CELL_CHARS] + "...", True
@@ -691,10 +811,12 @@ def sample_dataset(cstr: str, count: int = 20) -> tuple[str, bytes]:
         if suffix == ".xlsx":
             sampled = _sample_xlsx(file_path, count)
             _add_bytes_to_tar(result_tar, file_path.name, sampled)
+        elif suffix == ".csv":
+            _add_bytes_to_tar(result_tar, file_path.name, _sample_csv(file_path, count))
         elif suffix in {".tar", ".gz", ".tgz", ".bz2", ".xz", ".zst"}:
             _sample_tar_members(file_path, result_tar, count)
         else:
-            raise ValueError(f"sampling only supports tar and xlsx files, got: {suffix or 'unknown'}")
+            raise ValueError(f"sampling only supports tar, xlsx and csv files, got: {suffix or 'unknown'}")
 
     output.seek(0)
     return f"{file_path.stem}-sample-{count}.tar", output.getvalue()
@@ -772,6 +894,18 @@ def is_expired_dataset_sample(path: Path) -> bool:
         )
     except FileNotFoundError:
         return False
+
+
+def _sample_csv(file_path: Path, count: int) -> bytes:
+    encoding = _detect_csv_preview_encoding(file_path)
+    output = io.StringIO()
+    writer = csv.writer(output, lineterminator="\n")
+    with file_path.open("r", encoding=encoding, newline="") as handle:
+        for index, row in enumerate(csv.reader(handle)):
+            if index > count:
+                break
+            writer.writerow(row)
+    return output.getvalue().encode("utf-8")
 
 
 def _sample_xlsx(file_path: Path, count: int) -> bytes:

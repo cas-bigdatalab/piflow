@@ -5,6 +5,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 
 from security.auth_dependency import get_current_user
 from services.dataset_service import (
+    delete_dataset,
     get_dataset_detail,
     list_dataset_files,
     list_dataset_files_by_cstr,
@@ -37,6 +38,23 @@ async def get_dataset_files_api(
         "data": data,
         "timestamp": int(datetime.now().timestamp() * 1000),
     }
+
+
+@router.get("/datasets/delete/{cstr}")
+async def delete_dataset_api(
+    cstr: str,
+    current_user=Depends(get_current_user),
+):
+    """测试清理用：删除数据集记录、workspace/dataset 实体文件与 RustFS 对象。"""
+    try:
+        result = delete_dataset(cstr)
+    except ValueError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except Exception:
+        log.exception("failed to delete dataset cstr=%s", cstr)
+        raise HTTPException(status_code=500, detail="failed to delete dataset")
+
+    return {"code": 200, "message": "OK", "result": result}
 
 
 @router.get("/datasets/list")
