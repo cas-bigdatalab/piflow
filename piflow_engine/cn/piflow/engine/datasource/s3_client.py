@@ -55,7 +55,13 @@ class S3Client:
 
         return {"bucket": bucket, "prefix": prefix}
 
-    def list_objects(self, bucket: str, *, prefix: str = "") -> Iterator[Any]:
+    def list_objects(
+        self,
+        bucket: str,
+        *,
+        prefix: str = "",
+        recursive: bool = False,
+    ) -> Iterator[Any]:
         client = self.connect()
 
         def iterate() -> Iterator[Any]:
@@ -63,7 +69,7 @@ class S3Client:
                 yield from client.list_objects(
                     bucket,
                     prefix=prefix,
-                    recursive=False,
+                    recursive=recursive,
                 )
             except Exception as exc:
                 raise self._operation_error(
