@@ -37,6 +37,7 @@ from services.s3_source_service import (
     list_s3_source_directory,
     update_s3_source,
     validate_s3_source_connection,
+    validate_registered_s3_source,
 )
 
 log = logging.getLogger("flow.api")
@@ -853,6 +854,36 @@ async def validate_s3_source_api(req: ValidateS3SourceRequest):
         "code": 200,
         "result": {
             "valid": True,
+            "endpoint": result["endpoint"],
+            "secure": result["secure"],
+            "bucket": result["bucket"],
+            "base_prefix": result["base_prefix"],
+        },
+    }
+
+
+@router.post("/s3/source/validate/by-id")
+async def validate_registered_s3_source_api(req: S3SourceDetailRequest):
+    try:
+        result = validate_registered_s3_source(req.source_id.strip())
+    except (ValueError, S3Error) as exc:
+        status_code = 404 if "s3 source not found" in str(exc) else 400
+        raise HTTPException(status_code=status_code, detail=str(exc)) from exc
+    except Exception:
+        log.exception(
+            "failed to validate registered s3 source source_id=%s",
+            req.source_id,
+        )
+        raise HTTPException(
+            status_code=500,
+            detail="failed to validate registered s3 source",
+        )
+
+    return {
+        "code": 200,
+        "result": {
+            "valid": True,
+            "source_id": result["source_id"],
             "endpoint": result["endpoint"],
             "secure": result["secure"],
             "bucket": result["bucket"],
