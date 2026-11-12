@@ -33,6 +33,7 @@ from services.mysql_source_service import (
 from services.s3_source_service import (
     create_s3_source,
     delete_s3_source,
+    get_s3_source,
     list_registered_s3_sources,
     list_s3_source_directory,
     update_s3_source,
@@ -956,6 +957,27 @@ async def list_s3_sources_api():
         "code": 200,
         "result": {
             "items": [_serialize_s3_source_list_item(item) for item in items],
+        },
+    }
+
+
+@router.post("/s3/source/detail")
+async def get_s3_source_detail_api(req: S3SourceDetailRequest):
+    try:
+        source = get_s3_source(req.source_id.strip())
+    except (ValueError, S3Error) as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except Exception:
+        log.exception(
+            "failed to get s3 source detail source_id=%s",
+            req.source_id,
+        )
+        raise HTTPException(status_code=500, detail="failed to get s3 source detail")
+
+    return {
+        "code": 200,
+        "result": {
+            "source": _serialize_s3_source(source),
         },
     }
 
