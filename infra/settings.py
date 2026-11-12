@@ -30,6 +30,15 @@ class PiFlowEngineConfig(BaseModel):
     sandbox_enabled: bool = False
 
 
+class AgentsConfig(BaseModel):
+    prompt_version: str = "v1"
+
+
+class SourceResolverConfig(BaseModel):
+    enabled: bool = False
+    llm_tier_enabled: bool = False
+
+
 class MinIOConfig(BaseModel):
     endpoint: str = ""
     access_key: str = ""
@@ -124,6 +133,8 @@ class Settings(BaseModel):
     app: AppConfig = Field(default_factory=AppConfig)
     workspace: WorkspaceConfig = Field(default_factory=WorkspaceConfig)
     piflow_engine: PiFlowEngineConfig = Field(default_factory=PiFlowEngineConfig)
+    agents: AgentsConfig = Field(default_factory=AgentsConfig)
+    source_resolver: SourceResolverConfig = Field(default_factory=SourceResolverConfig)
     minio: MinIOConfig = Field(default_factory=MinIOConfig)
     juicefs: JuiceFSConfig = Field(default_factory=JuiceFSConfig)
     community_server: CommunityServerConfig = Field(default_factory=CommunityServerConfig)

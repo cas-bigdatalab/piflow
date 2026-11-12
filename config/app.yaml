@@ -48,3 +48,10 @@ rustfs_admin:
   service: "s3"
   region: "us-east-1"
   timeout_seconds: 30
+
+agents:
+  prompt_version: v2
+
+source_resolver:
+  enabled: true
+  llm_tier_enabled: false

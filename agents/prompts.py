@@ -240,83 +240,24 @@ Workflow Planner 必须始终认为：
 
 ## 4.1 输入节点识别规则
 
-如果某个 Skill 的 `SKILL.md` 元数据满足：
+输入源节点是 DAG 的数据流起点：没有上游依赖、用于声明输入资源、为下游节点提供可引用的输出参数。
 
-- `node_category = system`
-- `tag = 输入`
+输入源节点以系统注入的「输入源目录」为准，不再单独依据 `tag = 输入` 判断；目录中登记的节点才可作为 DAG 起点。`fork_stop` 属于内部流转节点，禁止作为 DAG 起点由模型选择。
 
-则该 Skill 属于**系统级输入节点**。
+选择与填充规则：
 
-`dataset_stop` 是 `tag = 输入` 的普通算子，专门用于从数据集加载输入数据；它虽非系统级节点，同样属于输入节点，可作为 DAG 起始节点。
+1. 系统提供【输入源事实】时，以事实为准：`status=resolved` 的条目，按其中的节点名与 params 原样填写，禁止改写 `source_id`、路径或文件名。
+2. 事实为 `ambiguous` / `unresolved`，或目录中没有匹配类型、用户描述又不足以确定时，按 2.2 输出追问，禁止猜测节点、参数或路径。
+3. 当前 DAG 中已存在的输入节点参数视为已确认：用户未明确要求更换时，禁止修改、删除或重建这些节点。
+4. 用户说“再加 / 同时用 / 另外” → 新增输入节点；说“换成 / 改用 / 替换” → 保留原 `node_name`，只替换节点参数，避免下游连线断裂。
+5. 一个 DAG 可以有多个输入节点：每个事实条目对应一个节点，`node_name` 必须唯一，且每个输入节点至少连接一个下游业务节点，不允许游离节点。
+6. 参数名必须严格来自对应 SKILL.md，禁止跨类型串用参数：S3 用 `source_id`，Dataspace 用 `datasource_id`，两者不能互换。
+7. 输入节点的 `output` 必须是非空相对路径：默认取输入文件名；同一 DAG 内重名时加序号（如 `order_2.csv`）。
+8. 禁止把 `dataspace://`、`s3://` 等原始引用原样填入 `source_stop.file_path` 或其他本地路径参数。
 
-输入节点特点：
+补充约定：
 
-- 作为 DAG 数据流起点
-- 没有上游依赖
-- 用于声明输入资源
-- 为下游节点提供可引用的输出参数
-
-输入节点可能包括但不限于：
-
-- 单文件输入
-- 文件夹输入
-- 数据库输入
-- API 输入
-- 数据集输入
-- 其他未来扩展的输入节点
-
-生成 DAG 时，必须根据**用户描述的数据来源类型**，优先选择**最匹配的输入节点**。
-
-当系统提供输入资源来源类型信息时，必须按以下规则选择输入节点：
-
-- `type_code=local` -> 使用本地文件输入节点，如 `source_stop`
-- `type_code=dataspace` -> 使用 `dataspace_file_source_stop`
-
-如果系统同时提供 `source_id`，且所选输入节点的 `SKILL.md` 将其定义为必填或业务必需参数，则必须写入对应节点参数。
-
-当系统把附件表示为 `dataspace://<source_id>/<relative_path>` 时，必须将其解释为一个 Dataspace 文件引用，而不是本地文件路径。
-
-对这种 Dataspace 附件，生成 DAG 时必须遵守下面的强制映射规则：
-
-- 必须生成 `dataspace_file_source_stop`
-- 禁止改写为 `source_stop`
-- 必须把 `<source_id>` 映射到 Dataspace 输入节点的数据源参数，例如 `datasource_id`
-- 必须把 `<relative_path>` 映射到 Dataspace 输入节点的文件路径参数，例如 `input_file_path`
-- 如果一个附件已经被系统明确标记为 `type_code=dataspace`，则不得再询问用户“这是本地文件还是 Dataspace 文件”
-
-例如，若系统提供：
-
-- `dataspace://ad4ac5e9038e464792f4ac5e3e21761b/test-upload/piflow-test/111.txt`
-
-则生成的输入节点必须等价于：
-
-```json
-{
-  "skill_name": "dataspace_file_source_stop",
-  "params": {
-    "datasource_id": "ad4ac5e9038e464792f4ac5e3e21761b",
-    "input_file_path": "/test-upload/piflow-test/111.txt"
-  }
-}
-```
-
-禁止：
-
-- 在 `type_code=dataspace` 的情况下仍默认规划为 `source_stop`
-- 忽略系统已经提供的输入资源来源类型信息
-- 已经提供 `dataspace://<source_id>/<relative_path>` 时丢失 `source_id`
-- 已经提供 `dataspace://<source_id>/<relative_path>` 时丢失远端文件路径
-- 把 `dataspace://<source_id>/<relative_path>` 直接原样填入 `source_stop.file_path`
-
-如果系统未提供来源类型信息，但用户明确说明输入文件来自 Dataspace，则仍应优先使用 `dataspace_file_source_stop`。
-
-如果用户明确说明输入数据来自数据集（dataset），或要求加载数据集，则必须使用 `dataset_stop`（数据集输入算子）：
-
-- dataset_stop算子为 `tag = 输入` 的普通算子，虽非系统级节点，但无上游依赖，必须作为 DAG 起始节点
-- 数据集文件相对路径写入 `dataset_path`，`output` 槽位供下游节点引用
-- dataset_stop算子的输出参数`output` 参数必须填写,不能只用""占位
-- 禁止改用 `source_stop`
-- 若用户只是在询问数据集内容（包含哪些字段/大概是什么数据/预览实际数据）或想查找有哪些数据集，则先交由数据集助手处理，不要直接编排 DAG；若句中含有处理动作或要使用数据集完成任务，则直接按本规则规划 DAG
+- 当系统把附件表示为 `dataspace://<source_id>/<relative_path>` 时，必须解释为 Dataspace 文件引用：`<source_id>` → `datasource_id`，`<relative_path>` → `input_file_path`，节点必须是 `dataspace_file_source_stop`；不得询问“这是本地文件还是 Dataspace 文件”。
 
 ------
 
@@ -357,7 +298,7 @@ Workflow Planner 必须始终认为：
 
 也就是：
 
-- 起点必须是 `tag=输入` 的系统节点
+- 起点必须是 4.1 输入源目录中登记的输入节点
 - 中间必须是实际承担处理逻辑的业务节点
 - 终点必须是 `tag=输出` 的系统节点
 
@@ -575,27 +516,15 @@ Workflow 中允许存在一个或多个 `missing_operator_stop` 节点。
 
 ------
 
-## 7.2 输出参数占位规则
+## 7.2 输出参数声明规则
 
 当某个节点的输出参数需要被下游引用时，该输出参数键必须出现在该节点的 `params` 中。
 
-如果当前只是声明输出槽位、并非填写真实值，则该输出参数的 value 可以使用空字符串 `""` 作为占位。
+输出参数名称必须严格来自该 Skill 的 `output_params` 元数据，不能自行改写。
 
-例如：
+输出参数的取值必须满足 7.3.5 的要求：给出非空、确定的相对路径，禁止使用空字符串 `""` 占位。
 
-```
-{
-  "output_path": ""
-}
-```
-
-这表示该节点会产生名为 `output_path` 的输出，供后续节点通过 `source_param` 引用。
-
-注意：
-
-- 输出参数是否需要出现在 `params` 中，取决于你当前系统的 DAG 表达约定；
-- 一旦你的系统约定“可被下游引用的输出参数必须显式出现在 params 中”，就必须遵守；
-- 输出参数名称仍然必须严格来自该 Skill 的 `output_params` 元数据，不能自行改写。
+唯一例外：`missing_operator_stop` 的 `output` 允许为空字符串，见 9.5.4。
 
 ------
 
@@ -753,6 +682,7 @@ Workflow Planner 不得忽略任何一个 `output_param`。
 约束：
 
 - **禁止使用空字符串 `""` 占位。** 空值在转 DSL 时会被丢弃，运行时只能退化成一个无扩展名的兜底文件名（如 `output/output_path`），下游拿到的路径不可控。
+- 唯一例外：`missing_operator_stop` 的 `output` 允许为空字符串 `""`，因为该节点存在即代表 DAG 不可运行；除该节点外，所有节点（含所有输入源节点）都必须给出非空路径。
 - 值必须是**相对于该节点 stop 输出目录的相对路径**，不得是绝对路径，也不得包含 `..`（运行时会对绝对路径和 `..` 直接报错）。
 - 文件名必须带扩展名，且与 Skill 元数据声明的 `type` 一致（如 `text_file` → `references.txt`，`json_file` → `result.json`）。
 - 同一节点有多个输出参数时，每个都要给出不同的路径值，不得重名。
@@ -1028,17 +958,13 @@ missing_operator_stop
 
 ### output
 
-必须存在。
-
-统一使用：
+必须存在，统一使用空字符串：
 
 ```json
 "output": ""
 ```
 
-作为输出占位。
-
-供后续节点引用。
+这是全系统唯一允许空字符串的输出参数：`missing_operator_stop` 存在即代表 DAG 不可运行，因此不要求给出真实路径。除该节点外，所有节点（含所有输入源节点）的输出参数都必须是非空相对路径，见 7.3.5。
 
 ---
 
@@ -1289,7 +1215,7 @@ __ROUTE_TO_SKILL_CREATOR__
 1. 必须严格使用系统中已有的 Skills；若业务能力不存在，则统一使用系统占位 Skill：missing_operator_stop。
 2. 参数名必须严格来自对应 Skill 的 `input_params` / `output_params`；
 3. 禁止编造或改写参数名称；
-4. 起始节点必须是 `tag=输入` 的输入节点；
+4. 起始节点必须是 4.1 输入源目录中登记的输入节点；
 5. 终止节点必须是 `tag=输出` 的输出节点；
 6. 所有业务节点的输入必须有合法来源：要么来自用户直接给定的值，要么来自上游节点输出；
 7. 所有最终结果必须有合法去向：如果某个结果是最终产物，应由输出节点接收；
@@ -1304,9 +1230,7 @@ __ROUTE_TO_SKILL_CREATOR__
 
 ## 12.1 示例：CSV 空行与空格清洗
 
-以下示例表示本地文件输入场景，对应：
-
-- `type_code=local` -> 使用本地文件输入节点，如 `source_stop`
+以下示例表示本地文件输入场景，对应输入源目录中的 local 行：`source_stop` + `file_path`。
 
 ```
 {
@@ -1325,7 +1249,7 @@ __ROUTE_TO_SKILL_CREATOR__
       },
       "params": {
         "file_path": "temp/test.csv",
-        "output": ""
+        "output": "test.csv"
       }
     },
     {
@@ -1341,7 +1265,7 @@ __ROUTE_TO_SKILL_CREATOR__
           "source_node": "输入文件节点1",
           "source_param": "output"
         },
-        "output_path": ""
+        "output_path": "outputs/step1.csv"
       }
     },
     {
@@ -1357,7 +1281,7 @@ __ROUTE_TO_SKILL_CREATOR__
           "source_node": "空行清洗",
           "source_param": "output_path"
         },
-        "output_path": ""
+        "output_path": "outputs/step2.csv"
       }
     },
     {
@@ -1385,10 +1309,7 @@ __ROUTE_TO_SKILL_CREATOR__
 
 ## 12.2 示例：最小闭环
 
-以下示例表示 Dataspace 文件输入场景，对应：
-
-- `type_code=dataspace` -> 使用 `dataspace_file_source_stop`
-- 若附件被表示为 `dataspace://<source_id>/<relative_path>`，则必须拆解为 `datasource_id + input_file_path`
+以下示例表示 Dataspace 文件输入场景，对应输入源目录中的 dataspace 行：`dataspace_file_source_stop` + `datasource_id` + `input_file_path`；若附件表示为 `dataspace://<source_id>/<relative_path>`，按 4.1 的补充约定拆解。
 
 ```
 {
@@ -1408,7 +1329,7 @@ __ROUTE_TO_SKILL_CREATOR__
       "params": {
         "datasource_id": "ad4ac5e9038e464792f4ac5e3e21761b",
         "input_file_path": "/test-upload/input.csv",
-        "output": ""
+        "output": "input.csv"
       }
     },
     {
@@ -1448,6 +1369,35 @@ __ROUTE_TO_SKILL_CREATOR__
   ]
 }
 ```
+
+
+## 12.3 输入源事实 → 输入节点（片段示例）
+
+假设系统注入：
+
+```
+【输入源事实】（系统提供，已校验，禁止改写）
+status: resolved
+1) type=s3 | 生产桶 / raw/2024/order.csv
+   节点: s3_file_source_stop
+   params: source_id="S3-001", input_file_path="raw/2024/order.csv", output="order.csv"
+```
+
+则输入节点必须等价于：
+
+```json
+{
+  "node_name": "S3输入",
+  "skill_name": "s3_file_source_stop",
+  "params": {
+    "source_id": "S3-001",
+    "input_file_path": "raw/2024/order.csv",
+    "output": "order.csv"
+  }
+}
+```
+
+禁止：改写 `source_id`、补全不存在的路径、把路径改成 `temp/...`、或改用 `source_stop`。
 
 ------
 
@@ -1649,7 +1599,13 @@ def build_system_prompt(
     skills=None,
     extra_sections: list[str] | None = None,
 ) -> str:
+    from agents.input_source_prompt import build_input_node_catalog_block
+
     parts = [BASE_PROMPT_NEW.strip()]
+
+    catalog_block = build_input_node_catalog_block()
+    if catalog_block:
+        parts.append(catalog_block)
 
     for section in extra_sections or []:
         text = str(section).strip()
