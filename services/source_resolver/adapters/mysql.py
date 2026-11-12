@@ -1,0 +1,80 @@
+"""MySQL 输入源适配器。
+
+表名即“路径”；复用 services.mysql_source_service 的数据源与表清单能力。
+"""
+
+from __future__ import annotations
+
+from typing import Any
+
+from services.mysql_source_service import (
+    list_mysql_source_tables,
+    list_registered_mysql_sources,
+)
+from services.source_resolver.adapters.base import (
+    BaseSourceAdapter,
+    SourceAdapterError,
+    SourceEntry,
+    normalize_text,
+)
+
+MAX_TABLE_CANDIDATES = 10
+
+
+class MysqlSourceAdapter(BaseSourceAdapter):
+    type_code = "mysql"
+    skill_name = "mysql_source_stop"
+    path_param = "table_name"
+    source_param = "source_id"
+    path_label = "表名"
+
+    def list_sources(self) -> list[SourceEntry]:
+        try:
+            sources = list_registered_mysql_sources()
+        except Exception as exc:  # noqa: BLE001 - 统一降级为适配器错误
+            raise SourceAdapterError(f"读取 MySQL 数据源列表失败: {exc}") from exc
+
+        return [
+            SourceEntry(
+                type_code=self.type_code,
+                source_id=source.source_id,
+                display_name=source.name or source.source_id,
+                root=source.database_name,
+            )
+            for source in sources
+        ]
+
+    def _match_path(self, message: str, entry: SourceEntry) -> str | list[str] | None:
+        tables = self._list_tables(entry)
+        if not tables:
+            return None
+
+        text = normalize_text(message)
+        matched = [name for name in tables if normalize_text(name) in text]
+        if len(matched) == 1:
+            return matched[0]
+        if len(matched) > 1:
+            return matched
+        if len(tables) == 1:
+            return tables[0]
+        return None
+
+    def _candidate_paths(self, entry: SourceEntry) -> list[str]:
+        return self._list_tables(entry)[:MAX_TABLE_CANDIDATES]
+
+    def output_for_path(self, path: str) -> str:
+        return f"{path}.csv"
+
+    def _list_tables(self, entry: SourceEntry) -> list[str]:
+        try:
+            tables = list_mysql_source_tables(entry.source_id)
+        except Exception as exc:  # noqa: BLE001 - 统一降级为适配器错误
+            raise SourceAdapterError(f"读取 MySQL 表清单失败: {exc}") from exc
+
+        names: list[str] = []
+        for table in tables or []:
+            name = table.get("name") if isinstance(table, dict) else table
+            normalized = str(name or "").strip()
+            if normalized and normalized not in names:
+                names.append(normalized)
+        return names

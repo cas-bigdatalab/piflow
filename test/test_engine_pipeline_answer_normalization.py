@@ -86,7 +86,7 @@ def _make_ai_message(content: str, token_usage: dict | None = None):
 def test_stream_chat_normalizes_pipeline_json_before_message_delta():
     dag = {
         "task": {"name": "demo", "description": "demo"},
-        "nodes": [{"node_name": "n1", "skill_name": "source_stop", "params": {"file_path": "/tmp/a.csv", "output": ""}}],
+        "nodes": [{"node_name": "n1", "skill_name": "source_stop", "params": {"file_path": "/tmp/a.csv"}}],
     }
     raw = "我已为你生成该任务的完整 DAG 流程。\n" + json.dumps(dag, ensure_ascii=False)
     normalized = _normalize_pipeline_answer_for_ui(raw)

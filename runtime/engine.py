@@ -303,6 +303,38 @@ def _build_attachment_context(
         lines.append("如果用户提到某个上传文件，先从上面的列表中解析，再决定是否需要追问。")
     return "\n".join(lines)
 
+
+def _build_input_source_facts(message: str, request_id: str) -> str:
+    """按开关注入输入源事实块；任何异常都降级为不注入。"""
+    try:
+        if not getattr(get_settings().source_resolver, "enabled", False):
+            return ""
+    except Exception:
+        return ""
+
+    try:
+        from agents.input_source_prompt import render_input_source_facts
+        from services.source_resolver.context import extract_confirmed_sources, extract_dag_json
+        from services.source_resolver.service import resolve_sources
+
+        dag_json = extract_dag_json(message)
+        known_sources = extract_confirmed_sources(dag_json) if dag_json else []
+        manifest = resolve_sources(message, known_sources=known_sources)
+        facts = render_input_source_facts(manifest)
+        if facts:
+            log.info(
+                "input source facts injected request_id=%s status=%s trigger=%s items=%s",
+                request_id,
+                manifest.status,
+                manifest.trace.get("trigger"),
+                len(manifest.items),
+            )
+        return facts
+    except Exception:
+        log.exception("input source resolver failed request_id=%s", request_id)
+        return ""
+
+
 def _append_reasoning_part(parts: list[str], seen: set[str], value: Any) -> None:
     text = _message_content_text(value).strip()
     if not text or text in seen:
@@ -672,6 +704,10 @@ class AgentEngine:
                     for item in normalized_attachments
                 ),
             )
+
+        source_facts = _build_input_source_facts(message, request_id)
+        if source_facts:
+            input_content = f"{input_content}\n\n{source_facts}"
 
         messages = []
         injected = False

@@ -1,3 +1,5 @@
+import hashlib
+import logging
 import os
 
 from deepagents import create_deep_agent
@@ -9,7 +11,8 @@ from tools import ToolSpec
 from tools.core.registry import registry
 from infra.config_loader import get_settings
 from infra.non_thinking import non_thinking_options
-from .prompts import build_system_prompt
+from .prompts import build_system_prompt as _build_system_prompt_v2
+from .prompts_v1 import build_system_prompt as _build_system_prompt_v1
 from .middleware import install_registry_hooks
 
 from runtime.workspace_manager import WorkspaceManager
@@ -22,6 +25,19 @@ from langgraph.checkpoint.memory import MemorySaver
 from langgraph.store.memory import InMemoryStore
 
 from .tools import exec_shell
+
+log = logging.getLogger(__name__)
+
+
+def build_system_prompt(skills=None, extra_sections: list[str] | None = None) -> str:
+    """按配置选择 planner prompt 版本。
+
+    保留模块级函数名，以兼容 skill_creator 通过 override_factory_prompt
+    对本函数的临时替换。
+    """
+    version = (get_settings().agents.prompt_version or "v1").strip().lower()
+    builder = _build_system_prompt_v1 if version == "v1" else _build_system_prompt_v2
+    return builder(skills=skills, extra_sections=extra_sections)
 
 
 class AgentFactory:
@@ -131,11 +147,19 @@ class AgentFactory:
         tool_prompt = AgentFactory.build_tool_prompt()
 
         # 把工具能力注入 system prompt
-        system_prompt = build_system_prompt(
-            extra_sections=[
-                build_skill_creator_route_prompt_block(),
-                build_dataset_assistant_route_prompt_block(),
-            ]
+        prompt_version = (settings.agents.prompt_version or "v1").strip().lower()
+        prompt_sections = [
+            build_skill_creator_route_prompt_block(),
+            build_dataset_assistant_route_prompt_block(),
+        ]
+
+        system_prompt = build_system_prompt(extra_sections=prompt_sections)
+
+        log.info(
+            "planner prompt prepared version=%s length=%s hash=%s",
+            prompt_version,
+            len(system_prompt),
+            hashlib.sha256(system_prompt.encode("utf-8")).hexdigest()[:12],
         )
 
         # -----------------------------
