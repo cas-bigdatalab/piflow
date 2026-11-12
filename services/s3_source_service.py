@@ -360,13 +360,6 @@ def _collect_directory_entries(
             if relative.startswith(prefix_with_sep):
                 relative = relative[len(prefix_with_sep) :]
 
-        if normalized_current:
-            current_with_sep = normalized_current + "/"
-            if relative == normalized_current:
-                continue
-            if relative.startswith(current_with_sep):
-                relative = relative[len(current_with_sep) :]
-
         relative = relative.strip("/")
         if not relative:
             continue
