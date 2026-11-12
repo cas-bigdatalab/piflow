@@ -1,358 +1,299 @@
-# Workspace 文件接口文档
+# Workspace Files：用户工作区接口
 
-本文档说明供前端使用的用户工作区文件接口：
+## 1. 基础信息
 
-- `POST /workspace/list`
-- `POST /workspace/mkdir`
-- `POST /workspace/file/delete`
-- `POST /workspace/directory/delete`
-- `POST /workspace/delete/batch`
-- `POST /workspace/download/batch`
-- `POST /workspace/upload/path`
+Swagger 分组：`Workspace Files`
 
-这两个接口定义位于 [`/Users/renhao/PycharmProjects/flow-deepagents-0408/server.py`](/Users/renhao/PycharmProjects/flow-deepagents-0408/server.py)。
+基础路径：
 
----
+```text
+/api/piflow/v1
+```
 
-## 1. 列出用户目录
+完整接口地址由“基础路径 + 路由路径”组成。例如：
 
-### 接口信息
+```text
+POST /api/piflow/v1/workspace/list
+```
 
-- 方法：`POST`
-- 路径：`/workspace/list`
-- Content-Type：`application/json`
+除文件上传接口使用 `multipart/form-data` 外，其余接口使用 JSON 请求体。所有用户工作区接口都通过 `user_id` 隔离数据，路径只能访问该用户自己的工作区。
 
-### 接口说明
+## 2. 路径约定
 
-根据 `user_id` 和相对目录，列出该目录下的所有文件和文件夹。
+| 路径 | 含义 |
+|---|---|
+| `""` 或 `/` | 用户工作区根目录 |
+| `/temp` | 用户工作区中的临时目录 |
+| `/outputs` | 用户工作区中的输出目录 |
+| `/artifacts` | 用户工作区中的产物目录 |
 
-如果 `dir_path` 为空，则列出该用户根目录下的所有文件和文件夹。
+接口返回的文件路径通常是以 `/` 开头的用户虚拟路径，例如：
 
-分页参数是可选的：
+```text
+/temp/example.csv
+```
 
-- 不传 `page/page_size`：保持旧行为，返回当前目录全部 `items`
-- 同时传入 `page/page_size`：返回分页后的 `items`，并额外返回 `pagination`
+不要传入包含 `..` 的路径。越界路径会返回 `400`。
 
-### 请求参数
+## 3. 上传文件到会话临时目录
 
-| 参数名 | 类型 | 必填 | 说明 |
+```http
+POST /workspace/upload
+Content-Type: multipart/form-data
+```
+
+表单字段：
+
+| 字段 | 类型 | 必填 | 说明 |
 |---|---|---:|---|
-| `user_id` | `string` | 是 | 用户 ID |
-| `dir_path` | `string` | 否 | 用户工作区内的相对目录，默认 `""` |
-| `page` | `number` | 否 | 页码，从 `1` 开始；需与 `page_size` 一起传 |
-| `page_size` | `number` | 否 | 每页条数；需与 `page` 一起传 |
+| `user_id` | string | 是 | 用户 ID |
+| `thread_id` | string | 是 | 会话 ID |
+| `message_id` | string | 是 | 消息 ID |
+| `file` | file | 是 | 上传文件 |
 
-### `dir_path` 说明
+文件会保存到用户工作区：
 
-支持以下写法：
+```text
+/temp/{thread_id}/{message_id}_{filename}
+```
 
-- `""`：列出用户根目录
-- `"/"`：列出用户根目录
-- `"."`：列出用户根目录
-- `"/outputs"`：列出用户目录下的 `outputs`
-- `"/temp/chat_001"`：列出用户目录下的指定子目录
+请求示例：
 
-限制：
+```bash
+curl -X POST "/api/piflow/v1/workspace/upload" \
+  -F "user_id=user-001" \
+  -F "thread_id=thread-001" \
+  -F "message_id=message-001" \
+  -F "file=@/tmp/example.csv"
+```
 
-- 不允许使用 `..`
-- 不允许越权访问其他用户目录
-- 如果传入的是文件路径而不是目录，会返回错误
-
-### 请求示例
+成功返回：
 
 ```json
 {
-  "user_id": "alice",
-  "dir_path": "/outputs",
+  "file_id": "file-001",
+  "user_id": "user-001",
+  "thread_id": "thread-001",
+  "message_id": "message-001",
+  "path": "/temp/thread-001/message-001_example.csv",
+  "original_filename": "example.csv",
+  "type_code": "local",
+  "source_id": "",
+  "size": 1024,
+  "content_type": "text/csv"
+}
+```
+
+## 4. 查询用户目录
+
+```http
+POST /workspace/list
+```
+
+请求：
+
+```json
+{
+  "user_id": "user-001",
+  "dir_path": "/temp",
   "page": 1,
   "page_size": 20
 }
 ```
 
-### 成功响应
+字段说明：
 
-不使用分页时，响应保持兼容旧版本：
+| 字段 | 类型 | 必填 | 说明 |
+|---|---|---:|---|
+| `user_id` | string | 是 | 用户 ID |
+| `dir_path` | string | 否 | 要查询的目录，默认根目录 |
+| `page` | integer | 否 | 页码，从 `1` 开始 |
+| `page_size` | integer | 否 | 每页数量 |
+
+`page` 和 `page_size` 必须同时提供；不提供时返回全部目录项。
+
+成功返回：
 
 ```json
 {
-  "user_id": "alice",
-  "dir_path": "/outputs",
+  "user_id": "user-001",
+  "dir_path": "/temp",
   "items": [
     {
-      "name": "reports",
-      "path": "/outputs/reports",
-      "type": "directory",
-      "size": null,
-      "last_modified": "2026-06-26T15:10:20.123456"
-    },
-    {
-      "name": "result.csv",
-      "path": "/outputs/result.csv",
+      "name": "example.csv",
+      "path": "/temp/example.csv",
       "type": "file",
-      "size": 128,
-      "last_modified": "2026-06-26T15:11:02.654321"
-    }
-  ]
-}
-```
-
-使用分页时，会额外返回 `pagination`：
-
-```json
-{
-  "user_id": "alice",
-  "dir_path": "/outputs",
-  "items": [
-    {
-      "name": "reports",
-      "path": "/outputs/reports",
-      "type": "directory",
-      "size": null,
-      "last_modified": "2026-06-26T15:10:20.123456"
+      "size": 1024,
+      "last_modified": "2026-11-11T10:00:00"
     }
   ],
   "pagination": {
     "page": 1,
     "page_size": 20,
-    "total": 53,
-    "total_pages": 3,
-    "has_more": true
+    "total": 1,
+    "total_pages": 1,
+    "has_more": false
   }
 }
 ```
 
-### 响应字段说明
+未分页时响应中不包含 `pagination`。
 
-| 字段名 | 类型 | 说明 |
-|---|---|---|
-| `user_id` | `string` | 用户 ID |
-| `dir_path` | `string` | 当前实际列出的目录路径，用户工作区相对路径 |
-| `items` | `array` | 当前目录下的文件和文件夹列表 |
-| `pagination` | `object` | 仅在传入分页参数时返回 |
+## 5. 创建用户目录
 
-`items` 元素字段：
-
-| 字段名 | 类型 | 说明 |
-|---|---|---|
-| `name` | `string` | 文件名或目录名 |
-| `path` | `string` | 用户工作区内相对路径，统一以 `/` 开头 |
-| `type` | `string` | `file` 或 `directory` |
-| `size` | `number \| null` | 文件大小，目录为 `null` |
-| `last_modified` | `string` | 最后修改时间，ISO 格式 |
-
-### 排序规则
-
-返回结果按以下规则排序：
-
-1. 文件夹在前
-2. 文件在后
-3. 同类型按名称字母序排序
-
-### 错误响应
-
-| HTTP 状态码 | 说明 |
-|---|---|
-| `400` | `user_id` 为空 |
-| `400` | 路径非法或越权 |
-| `400` | 指定路径不是目录 |
-| `400` | `page`/`page_size` 未同时提供或值非法 |
-| `404` | 目录不存在 |
-
-### 前端调用示例
-
-```ts
-const res = await fetch("/workspace/list", {
-  method: "POST",
-  headers: {
-    "Content-Type": "application/json"
-  },
-  body: JSON.stringify({
-    user_id: "alice",
-    dir_path: "/outputs",
-    page: 1,
-    page_size: 20
-  })
-});
-
-const data = await res.json();
+```http
+POST /workspace/mkdir
 ```
 
----
+请求：
 
-## 2. 创建目录
+```json
+{
+  "user_id": "user-001",
+  "dir_path": "/temp/project-a"
+}
+```
 
-### 接口信息
+成功返回：
 
-- 方法：`POST`
-- 路径：`/workspace/mkdir`
-- Content-Type：`application/json`
+```json
+{
+  "user_id": "user-001",
+  "dir_path": "/temp/project-a"
+}
+```
 
-### 接口说明
+目录已存在时接口不会报错，会返回现有目录路径。
 
-在指定用户工作区下创建目录；若目录已存在，则保持幂等成功。
+## 6. 上传文件到用户指定目录
 
-### 请求参数
+```http
+POST /workspace/upload/path
+Content-Type: multipart/form-data
+```
 
-| 参数名 | 类型 | 必填 | 说明 |
+表单字段：
+
+| 字段 | 类型 | 必填 | 说明 |
 |---|---|---:|---|
-| `user_id` | `string` | 是 | 用户 ID |
-| `dir_path` | `string` | 是 | 要创建的目录路径，必须位于当前用户工作区内 |
+| `user_id` | string | 是 | 用户 ID |
+| `dir_path` | string | 否 | 目标目录，默认用户根目录 |
+| `file` | file | 是 | 上传文件 |
 
-### 请求示例
+请求示例：
+
+```bash
+curl -X POST "/api/piflow/v1/workspace/upload/path" \
+  -F "user_id=user-001" \
+  -F "dir_path=/temp/project-a" \
+  -F "file=@/tmp/example.csv"
+```
+
+成功返回：
 
 ```json
 {
-  "user_id": "alice",
-  "dir_path": "/outputs/reports"
+  "user_id": "user-001",
+  "dir_path": "/temp/project-a",
+  "path": "/temp/project-a/example.csv",
+  "original_filename": "example.csv",
+  "size": 1024,
+  "content_type": "text/csv"
 }
 ```
 
-### 成功响应
+如果目标目录不存在，服务端会自动创建。
+
+## 7. 删除单个文件
+
+```http
+POST /workspace/file/delete
+```
+
+请求：
 
 ```json
 {
-  "user_id": "alice",
-  "dir_path": "/outputs/reports"
+  "user_id": "user-001",
+  "path": "/temp/example.csv"
 }
 ```
 
-### 错误响应
-
-| HTTP 状态码 | 说明 |
-|---|---|
-| `400` | `user_id` 为空 |
-| `400` | 路径非法或越权 |
-| `400` | 同名路径已存在但不是目录 |
-
----
-
-## 3. 删除文件
-
-### 接口信息
-
-- 方法：`POST`
-- 路径：`/workspace/file/delete`
-- Content-Type：`application/json`
-
-### 请求示例
+成功返回：
 
 ```json
 {
-  "user_id": "alice",
-  "path": "/outputs/result.csv"
-}
-```
-
-### 成功响应
-
-```json
-{
-  "user_id": "alice",
+  "user_id": "user-001",
   "deleted": {
-    "path": "/outputs/result.csv",
+    "path": "/temp/example.csv",
     "type": "file"
   }
 }
 ```
 
-### 错误响应
+该接口只能删除文件，传入目录会返回 `400`。
 
-| HTTP 状态码 | 说明 |
-|---|---|
-| `400` | `user_id` 为空 |
-| `400` | 路径非法或越权 |
-| `400` | 指定路径不是文件 |
-| `404` | 路径不存在 |
+## 8. 删除单个目录
 
----
+```http
+POST /workspace/directory/delete
+```
 
-## 4. 删除目录
-
-### 接口信息
-
-- 方法：`POST`
-- 路径：`/workspace/directory/delete`
-- Content-Type：`application/json`
-
-### 接口说明
-
-递归删除指定目录及其全部子文件、子目录。
-
-### 请求示例
+请求格式与删除文件相同：
 
 ```json
 {
-  "user_id": "alice",
-  "path": "/outputs/reports"
+  "user_id": "user-001",
+  "path": "/temp/project-a"
 }
 ```
 
-### 成功响应
+成功返回：
 
 ```json
 {
-  "user_id": "alice",
+  "user_id": "user-001",
   "deleted": {
-    "path": "/outputs/reports",
+    "path": "/temp/project-a",
     "type": "directory"
   }
 }
 ```
 
-### 错误响应
+目录会递归删除。该接口只能删除目录，传入文件会返回 `400`。
 
-| HTTP 状态码 | 说明 |
-|---|---|
-| `400` | `user_id` 为空 |
-| `400` | 路径非法或越权 |
-| `400` | 指定路径不是目录 |
-| `404` | 路径不存在 |
+## 9. 批量删除文件或目录
 
----
+```http
+POST /workspace/delete/batch
+```
 
-## 5. 批量删除文件或目录
-
-### 接口信息
-
-- 方法：`POST`
-- 路径：`/workspace/delete/batch`
-- Content-Type：`application/json`
-
-### 接口说明
-
-支持一次提交多个路径，路径既可以是文件，也可以是目录。接口会逐项执行，返回成功项与失败项，不因单个失败而整体中断。
-
-### 请求示例
+请求：
 
 ```json
 {
-  "user_id": "alice",
+  "user_id": "user-001",
   "paths": [
-    "/outputs/result.csv",
-    "/outputs/reports",
-    "/outputs/not-found.txt"
+    "/temp/example.csv",
+    "/temp/project-a"
   ]
 }
 ```
 
-### 成功响应
+成功返回：
 
 ```json
 {
-  "user_id": "alice",
+  "user_id": "user-001",
   "deleted": [
     {
-      "path": "/outputs/result.csv",
+      "path": "/temp/example.csv",
       "type": "file"
-    },
-    {
-      "path": "/outputs/reports",
-      "type": "directory"
     }
   ],
   "failed": [
     {
-      "path": "/outputs/not-found.txt",
+      "path": "/temp/project-a",
       "status_code": 404,
       "detail": "path not found"
     }
@@ -360,427 +301,149 @@ const data = await res.json();
 }
 ```
 
-### 错误响应
+批量删除采用部分成功模式：单个路径失败不会阻止其他路径继续删除，失败项会放入 `failed`。
 
-| HTTP 状态码 | 说明 |
-|---|---|
-| `400` | `user_id` 为空 |
-| `400` | `paths` 为空 |
+## 10. 批量下载用户文件
 
----
-
-## 6. 批量下载文件或目录
-
-### 接口信息
-
-- 方法：`POST`
-- 路径：`/workspace/download/batch`
-- Content-Type：`application/json`
-
-### 接口说明
-
-用于下载用户工作区中的文件或目录，下载根路径固定为：
-
-```text
-workspace/users/${user_id}
+```http
+POST /workspace/download/batch
 ```
 
-接口按以下规则处理：
-
-- 传入单个文件：直接返回该文件
-- 传入单个目录：将整个目录递归打包为 zip 后返回
-- 传入多个路径：无论是文件、目录还是混合，统一打包为一个 zip 返回
-
-### 请求参数
-
-| 参数名 | 类型 | 必填 | 说明 |
-|---|---|---:|---|
-| `user_id` | `string` | 是 | 用户 ID |
-| `paths` | `string[]` | 是 | 要下载的路径列表，路径必须位于当前用户工作区内 |
-
-### 请求示例
-
-单文件下载：
+请求：
 
 ```json
 {
-  "user_id": "alice",
-  "paths": ["/outputs/result.csv"]
-}
-```
-
-单目录下载：
-
-```json
-{
-  "user_id": "alice",
-  "paths": ["/outputs/reports"]
-}
-```
-
-混合批量下载：
-
-```json
-{
-  "user_id": "alice",
+  "user_id": "user-001",
   "paths": [
-    "/outputs/result.csv",
-    "/outputs/reports",
-    "/temp/a.txt"
+    "/temp/example.csv",
+    "/outputs/result.json"
   ]
 }
 ```
 
-### 成功响应
+返回规则：
 
-状态码：`200 OK`
+- 只有一个文件：直接返回该文件，`Content-Type: application/octet-stream`。
+- 多个文件：返回 ZIP 文件，`Content-Type: application/zip`。
+- 只有一个目录：返回以目录名命名的 ZIP 文件。
 
-响应体为文件二进制流：
+该接口不允许直接下载用户工作区根目录。
 
-- 单文件时：直接返回原文件
-- 目录或多路径时：返回 `application/zip`
+## 11. 复制默认临时文件
 
-### 文件名规则
-
-- 单文件：保持原文件名
-- 单目录：使用目录名作为 zip 文件名，例如 `reports.zip`
-- 多路径混合：使用 `workspace_batch_<id>.zip`
-
-### 错误响应
-
-| HTTP 状态码 | 说明 |
-|---|---|
-| `400` | `user_id` 为空 |
-| `400` | `paths` 为空 |
-| `400` | 路径非法、越权或指向用户根目录 |
-| `404` | 任一路径不存在 |
-
----
-
-## 7. 按指定目录上传文件
-
-### 接口信息
-
-- 方法：`POST`
-- 路径：`/workspace/upload/path`
-- Content-Type：`multipart/form-data`
-
-### 接口说明
-
-根据 `user_id` 和指定相对目录上传文件。
-
-文件会保存到指定目录下，文件名直接使用上传文件自己的文件名。
-
-### 与 `/workspace/upload` 的区别
-
-`/workspace/upload` 的保存规则是固定的：
-
-```text
-/temp/{safe_thread_id}/{safe_message_id}_{safe_name}
+```http
+POST /workspace/temp/copy-default-files
 ```
-
-而 `/workspace/upload/path` 的保存规则是：
-
-```text
-{dir_path}/{上传文件原始文件名}
-```
-
-也就是说，这个接口：
-
-- 不根据 `thread_id`、`message_id` 自动规划目录
-- 不自动在文件名前拼接消息 ID
-- 直接按指定目录保存
-- 文件名就是上传文件名本身
-
-### 请求参数
-
-| 参数名 | 类型 | 必填 | 说明 |
-|---|---|---:|---|
-| `user_id` | `string` | 是 | 用户 ID |
-| `dir_path` | `string` | 否 | 用户工作区内目标目录，默认 `""` |
-| `file` | `file` | 是 | 上传文件 |
-
-### `dir_path` 说明
-
-支持以下写法：
-
-- `""`：上传到用户根目录
-- `"/"`：上传到用户根目录
-- `"."`：上传到用户根目录
-- `"/outputs"`：上传到用户目录下的 `outputs`
-- `"/outputs/reports"`：上传到指定子目录
-
-限制：
-
-- 不允许使用 `..`
-- 不允许越权访问其他用户目录
-- 如果目标目录不存在，服务端会自动创建
-
-### 请求示例
-
-```bash
-curl -X POST "http://127.0.0.1:8080/workspace/upload/path" \
-  -F "user_id=alice" \
-  -F "dir_path=/outputs/reports" \
-  -F "file=@./report.csv"
-```
-
-### 成功响应
-
-```json
-{
-  "user_id": "alice",
-  "dir_path": "/outputs/reports",
-  "path": "/outputs/reports/report.csv",
-  "original_filename": "report.csv",
-  "size": 128,
-  "content_type": "text/csv"
-}
-```
-
-### 响应字段说明
-
-| 字段名 | 类型 | 说明 |
-|---|---|---|
-| `user_id` | `string` | 用户 ID |
-| `dir_path` | `string` | 请求传入的目标目录 |
-| `path` | `string` | 实际保存后的用户相对路径 |
-| `original_filename` | `string` | 上传文件原始名称 |
-| `size` | `number` | 文件大小，单位字节 |
-| `content_type` | `string \| null` | 上传文件 MIME 类型 |
-
-### 保存行为说明
-
-- 若目标目录不存在，服务端会自动创建目录
-- 文件名直接使用上传文件原始文件名
-- 若目标位置已有同名文件，当前实现会直接覆盖
-- 文件保存范围限制在当前用户工作区内
-
-### 错误响应
-
-| HTTP 状态码 | 说明 |
-|---|---|
-| `400` | `user_id` 为空 |
-| `400` | 上传文件名为空 |
-| `400` | 路径非法或越权 |
-| `400` | 文件路径超出用户工作区 |
-
-### 前端调用示例
-
-```ts
-const form = new FormData();
-form.append("user_id", "alice");
-form.append("dir_path", "/outputs/reports");
-form.append("file", file);
-
-const res = await fetch("/workspace/upload/path", {
-  method: "POST",
-  body: form
-});
-
-const data = await res.json();
-```
-
----
-
-## 8. 前端接入建议
-
-### 列目录
-
-- 页面初始化时可调用 `/workspace/list`
-- `dir_path` 为空时展示用户根目录
-- 点击文件夹后，将其 `path` 作为新的 `dir_path` 再次请求
-- 目录内容很多时，可传 `page/page_size` 启用分页；旧页面不改也能继续使用
-
-### 上传文件
-
-- 上传到当前目录时，将当前目录的 `path` 作为 `dir_path`
-- 上传完成后，使用返回的 `path` 更新文件列表或重新请求当前目录
-
-### 目录与删除
-
-- 新建目录时调用 `/workspace/mkdir`
-- 删除单个文件时调用 `/workspace/file/delete`
-- 删除单个目录时调用 `/workspace/directory/delete`
-- 多选批量删除时调用 `/workspace/delete/batch`
-
-### 下载
-
-- 单文件下载也可以统一走 `/workspace/download/batch`
-- 下载单个目录时，将目录路径作为 `paths` 中唯一元素传入
-- 多选下载时，将选中的文件和目录路径统一放入 `paths`
-
-### 推荐约定
-
-- 前端统一使用接口返回的 `path`
-- 不要自行拼接路径字符串
-- 所有目录跳转、文件下载、上传目标目录，都以服务端返回值为准
-
----
-
-## 9. 示例流程
-
-### 1. 获取根目录
 
 请求：
 
 ```json
 {
-  "user_id": "alice",
-  "dir_path": ""
+  "user_id": "user-001"
 }
 ```
 
-### 2. 进入 `/outputs/reports`
+服务端会尝试将默认文件复制到用户的 `/temp` 目录，并返回每个文件的状态。
 
-请求：
-
-```json
-{
-  "user_id": "alice",
-  "dir_path": "/outputs/reports"
-}
-```
-
-### 3. 上传 `report.csv` 到 `/outputs/reports`
-
-表单字段：
-
-```text
-user_id=alice
-dir_path=/outputs/reports
-file=report.csv
-```
-
-成功后返回：
+成功返回：
 
 ```json
 {
-  "user_id": "alice",
-  "dir_path": "/outputs/reports",
-  "path": "/outputs/reports/report.csv",
-  "original_filename": "report.csv",
-  "size": 128,
-  "content_type": "text/csv"
-}
-```
-
----
-
-## 10. 简版接口定义
-
-### `POST /workspace/list`
-
-请求：
-
-```json
-{
-  "user_id": "string",
-  "dir_path": "string",
-  "page": 1,
-  "page_size": 20
-}
-```
-
-响应：
-
-```json
-{
-  "user_id": "string",
-  "dir_path": "string",
+  "user_id": "user-001",
+  "target_dir": "/temp",
   "items": [
     {
-      "name": "string",
-      "path": "string",
-      "type": "file | directory",
-      "size": 0,
-      "last_modified": "string"
+      "source_path": "/temp/Akcay.pdf",
+      "target_path": "/temp/Akcay.pdf",
+      "filename": "Akcay.pdf",
+      "status": "copied"
+    },
+    {
+      "source_path": "/temp/missing.csv",
+      "target_path": "/temp/missing.csv",
+      "filename": "missing.csv",
+      "status": "missing"
     }
-  ],
-  "pagination": {
-    "page": 1,
-    "page_size": 20,
-    "total": 0,
-    "total_pages": 0,
-    "has_more": false
-  }
+  ]
 }
 ```
 
-### `POST /workspace/mkdir`
+文件状态可能为：
 
-请求：
+| 状态 | 含义 |
+|---|---|
+| `copied` | 已复制 |
+| `missing` | 源文件不存在 |
+| `not_file` | 源路径不是文件 |
 
-```json
-{
-  "user_id": "string",
-  "dir_path": "string"
-}
+## 12. 下载用户工作区文件
+
+```http
+GET /workspace/download?user_id=user-001&path=/temp/example.csv
 ```
 
-### `POST /workspace/file/delete`
+查询参数：
 
-请求：
+| 参数 | 类型 | 必填 | 说明 |
+|---|---|---:|---|
+| `user_id` | string | 是 | 用户 ID |
+| `path` | string | 是 | 用户虚拟文件路径 |
 
-```json
-{
-  "user_id": "string",
-  "path": "string"
-}
-```
-
-### `POST /workspace/directory/delete`
-
-请求：
-
-```json
-{
-  "user_id": "string",
-  "path": "string"
-}
-```
-
-### `POST /workspace/delete/batch`
-
-请求：
-
-```json
-{
-  "user_id": "string",
-  "paths": ["string"]
-}
-```
-
-### `POST /workspace/download/batch`
-
-请求：
-
-```json
-{
-  "user_id": "string",
-  "paths": ["string"]
-}
-```
-
-### `POST /workspace/upload/path`
-
-表单：
+成功时直接返回文件流，响应类型为：
 
 ```text
-user_id: string
-dir_path: string
-file: binary
+application/octet-stream
 ```
 
-响应：
+该接口只能下载文件，不能下载目录。
+
+## 13. 不属于用户工作区接口的路由
+
+下面的接口虽然也属于 `Workspace Files` 分组，但不绑定 `user_id`，不纳入本用户工作区接口文档：
+
+```http
+GET /workspace/download/root?path=/some/root/file
+```
+
+该接口访问的是工作区公共根路径，而不是某个用户隔离目录。
+
+## 14. 通用错误
+
+| HTTP 状态码 | 常见场景 |
+|---:|---|
+| `400` | `user_id` 为空、参数缺失、路径非法、路径类型不匹配、分页参数非法、路径越界 |
+| `404` | 目录、文件或目标路径不存在 |
+| `200` | 操作成功 |
+
+错误响应示例：
 
 ```json
 {
-  "user_id": "string",
-  "dir_path": "string",
-  "path": "string",
-  "original_filename": "string",
-  "size": 0,
-  "content_type": "string"
+  "detail": "path escapes user workspace"
 }
+```
+
+## 15. 推荐调用流程
+
+上传并读取文件：
+
+```text
+upload 或 upload/path
+  → list
+  → download 或 download/batch
+```
+
+创建目录并上传：
+
+```text
+mkdir
+  → upload/path
+  → list
+```
+
+删除文件：
+
+```text
+list
+  → file/delete 或 delete/batch
 ```
