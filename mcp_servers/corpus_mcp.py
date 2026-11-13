@@ -640,7 +640,7 @@ def _file_capability(kind, group, source, operations, inputs, outputs, *, consum
     label = "PubChem 化合物检索与筛选" if source == "PubChem" else "导出数据文件"
     return {"piflow": {"displayName": label, "category": "化合物发现" if source else "数据处理",
         "icon": "database-search" if source else "download", "riskLevel": "low", "version": "1.0.0",
-        "tags": [group, *operations], "view_type": "data", "qa": {
+        "tags": [group, *operations], "view_type": "url", "qa": {
         "label": label,
         "atomic": True, "object": "/resource", "plan_required": plan_required,
         "bind": {consume: ["/source_ref"]} if consume else {},
