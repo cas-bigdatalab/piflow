@@ -1,6 +1,15 @@
 from __future__ import annotations
 
 import io
+import csv
+import hashlib
+import hmac
+import math
+import logging
+import os
+import sqlite3
+import tempfile
+from contextlib import closing, contextmanager
 import json
 import re
 import secrets
@@ -11,7 +20,7 @@ import zipfile
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
-from urllib.parse import urlparse
+from urllib.parse import quote, unquote, urlencode, urlparse
 from uuid import uuid4
 
 import requests
@@ -20,10 +29,26 @@ from botocore.awsrequest import AWSRequest
 from botocore.credentials import Credentials
 
 from infra.config_loader import get_settings
+from scientific_agents.dataset_qa.artifact_storage import (
+    ArtifactStorageError, LocalArtifactStore, StorageConfig,
+    canonical_numbers, check_identity, sign_token, storage_operation, verify_token,
+)
 
 REQUEST_TIMEOUT = 30
+DATASET_PREVIEW_TIMEOUT = 600
 DEFAULT_REMOTE_GRPC_PORT = 50061
+DATASET_SAMPLE_MAX_SIZE = 20
+DATASET_SAMPLE_MAX_RESPONSE_BYTES = 1 * 1024 * 1024
+DATASET_SAMPLE_MAX_RECORD_BYTES = 256 * 1024
 _TTL_PATTERN = re.compile(r"^\s*(\d+)\s*([smhdSMHD]?)\s*$")
+_EARTH_SYSTEM_NUMERICAL_SIMULATION_SOURCE = "地球系统数值模拟装置"
+_HUGGING_FACE_SOURCE = "Hugging Face"
+_DIRECTORY_DATASET_SOURCES = frozenset(
+    {
+        _EARTH_SYSTEM_NUMERICAL_SIMULATION_SOURCE,
+        _HUGGING_FACE_SOURCE,
+    }
+)
 
 
 def create_remote_execution_client(remote_grpc_target: str):
@@ -195,18 +220,37 @@ def list_dataset_details(
     if page_size <= 0:
         raise ValueError("page_size must be positive")
 
-    dataset_items = _fetch_all_dataset_items(page_size=page_size, filters=filters)
-    connector_ids = {
-        connector_id
+    # A dataset-list request must see one consistent, freshly loaded connector
+    # view.  The same snapshot is also used below when enriching datasets, so a
+    # request never scans connector pages twice.
+    connector_snapshot = _fetch_all_connector_details()
+    effective_filters = _apply_enabled_connector_sources(
+        _normalize_dataset_source_filter(filters),
+        connector_snapshot=connector_snapshot,
+    )
+    if effective_filters is None:
+        return _empty_dataset_page(
+            page_num=page_num,
+            page_size=page_size,
+            total=0,
+        )
+
+    payload = _fetch_dataset_page(
+        page_num=page_num,
+        page_size=page_size,
+        filters=effective_filters,
+    )
+    dataset_items = _extract_page_items(payload, entity_name="dataset")
+    connector_names = {
+        connector_name
         for item in dataset_items
         if isinstance(item, dict)
-        for connector_id in _extract_dataset_connector_ids(item)
-        if connector_id
+        for connector_name in _extract_dataset_connector_names(item)
+        if connector_name
     }
-    connector_lookup = (
-        _fetch_connector_details_with_resources_by_connector_id(connector_ids)
-        if connector_ids
-        else {}
+    connector_lookup = _add_connector_resources_by_name(
+        connector_snapshot,
+        connector_names=connector_names,
     )
 
     grouped_dataset_details: dict[str, dict[str, Any]] = {}
@@ -222,35 +266,107 @@ def list_dataset_details(
     result_items: list[dict[str, Any]] = []
     for dataset_detail in grouped_dataset_details.values():
         connectors = _resolve_dataset_connectors(dataset_detail["connectors"], connector_lookup)
-        available_connectors = [connector for connector in connectors if connector.get("status") == "可用"]
-        _mark_recommended_connectors(available_connectors, connector_lookup)
-        dataset_detail["connectors"] = available_connectors
-        # A dataset is displayable only when at least one replica is available.
-        if not available_connectors:
-            continue
-        if available_connectors:
-            primary_connector = available_connectors[0]
+        _mark_recommended_connectors(connectors)
+        dataset_detail["connectors"] = connectors
+        if connectors:
+            primary_connector = connectors[0]
             dataset_detail["connectorId"] = primary_connector["connectorId"]
             dataset_detail["fromName"] = primary_connector["fromName"]
             connector_organization = _first_non_empty_string(
                 primary_connector.get("connectorOrganization"),
-                primary_connector.get("name"),
             )
             dataset_detail["connectorOrganization"] = connector_organization
-            dataset_detail["name"] = connector_organization
-        dataset_detail["replicaCount"] = len(available_connectors)
+            dataset_detail["name"] = _first_non_empty_string(
+                primary_connector.get("name"),
+                connector_organization,
+            )
+        dataset_detail["replicaCount"] = len(connectors)
         result_items.append(dataset_detail)
 
-    start = (page_num - 1) * page_size
-    end = start + page_size
-    return {
-        "items": result_items[start:end],
-        "pagination": {
-            "pageNum": page_num,
-            "pageSize": page_size,
-            "total": len(result_items),
-        },
+    result = {
+        "items": result_items,
+        "pagination": _extract_pagination(
+            payload,
+            page_num=page_num,
+            page_size=page_size,
+            item_count=len(result_items),
+        ),
     }
+    return result
+
+
+def list_dataset_details_v2(
+    *,
+    page_num: int = 1,
+    page_size: int = 10,
+    filters: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    if page_num <= 0:
+        raise ValueError("page_num must be positive")
+    if page_size <= 0:
+        raise ValueError("page_size must be positive")
+
+    payload = _fetch_dataset_page(
+        page_num=page_num,
+        page_size=page_size,
+        filters=filters,
+    )
+    dataset_items = _extract_page_items(payload, entity_name="dataset")
+    result_items = [
+        {
+            **item,
+            "replicaCount": 1,
+        }
+        for item in dataset_items
+    ]
+
+    return {
+        "items": result_items,
+        "pagination": _extract_pagination(
+            payload,
+            page_num=page_num,
+            page_size=page_size,
+            item_count=len(result_items),
+        ),
+    }
+
+
+def get_available_dataset_total() -> int:
+    """Return the dataset count exposed by enabled connectors only.
+
+    This deliberately performs unfiltered upstream queries.  Disabled
+    connector datasets are subtracted from the global dataset total to match
+    the visibility rule used by the dataset list endpoint.
+    """
+    connector_snapshot = _fetch_all_connector_details()
+    all_datasets_payload = _fetch_dataset_page(page_num=1, page_size=1)
+    all_datasets_total = _extract_pagination(
+        all_datasets_payload,
+        page_num=1,
+        page_size=1,
+        item_count=len(_extract_page_items(all_datasets_payload, entity_name="dataset")),
+    )["total"]
+
+    disabled_datasets_total = 0
+    for connector in connector_snapshot.values():
+        if _is_connector_enabled(connector):
+            continue
+        connector_name = str(connector.get("name", "") or "").strip()
+        if not connector_name:
+            continue
+        payload = _fetch_dataset_page(
+            page_num=1,
+            page_size=1,
+            filters={"sources": [connector_name]},
+        )
+        disabled_datasets_total += _extract_pagination(
+            payload,
+            page_num=1,
+            page_size=1,
+            item_count=len(_extract_page_items(payload, entity_name="dataset")),
+        )["total"]
+
+    return max(0, all_datasets_total - disabled_datasets_total)
 
 
 def get_dataset_detail(dataset_id: str) -> dict[str, Any]:
@@ -258,32 +374,377 @@ def get_dataset_detail(dataset_id: str) -> dict[str, Any]:
     if not normalized_dataset_id:
         raise ValueError("dataset_id is required")
     dataset_detail = _normalize_dataset_detail(_fetch_dataset_detail(normalized_dataset_id))
-    connector_ids = {
-        connector_id
-        for connector_id in _extract_dataset_connector_ids(dataset_detail.get("raw", {}))
-        if connector_id
+    connector_names = {
+        connector_name
+        for connector_name in _extract_dataset_connector_names(dataset_detail.get("raw", {}))
+        if connector_name
     }
     connector_lookup = (
-        _fetch_connector_details_with_resources_by_connector_id(connector_ids)
-        if connector_ids
+        _fetch_connector_details_with_resources_by_name(connector_names)
+        if connector_names
         else {}
     )
     connectors = _resolve_dataset_connectors(dataset_detail["connectors"], connector_lookup)
-    available_connectors = [connector for connector in connectors if connector.get("status") == "可用"]
-    _mark_recommended_connectors(available_connectors, connector_lookup)
-    dataset_detail["connectors"] = available_connectors
-    if available_connectors:
-        primary_connector = available_connectors[0]
+    _mark_recommended_connectors(connectors)
+    dataset_detail["connectors"] = connectors
+    if connectors:
+        primary_connector = connectors[0]
         dataset_detail["connectorId"] = primary_connector["connectorId"]
         dataset_detail["fromName"] = primary_connector["fromName"]
         connector_organization = _first_non_empty_string(
             primary_connector.get("connectorOrganization"),
-            primary_connector.get("name"),
         )
         dataset_detail["connectorOrganization"] = connector_organization
-        dataset_detail["name"] = connector_organization
-    dataset_detail["replicaCount"] = len(available_connectors)
+        dataset_detail["name"] = _first_non_empty_string(
+            primary_connector.get("name"),
+            connector_organization,
+        )
+    dataset_detail["replicaCount"] = len(connectors)
     return dataset_detail
+
+
+def get_dataset_detail_by_cstr(cstr: str) -> dict[str, Any]:
+    normalized_cstr = _normalize_required_text(cstr, field_name="cstr")
+    base_url = str(get_settings().corpus_route.base_url or "").strip().rstrip("/")
+    if not base_url:
+        raise ValueError("settings.corpus_route.base_url must not be empty")
+
+    url = f"{base_url}/dataset/{normalized_cstr}"
+    try:
+        response = requests.get(
+            url,
+            timeout=REQUEST_TIMEOUT,
+        )
+        response.raise_for_status()
+    except requests.RequestException as exc:
+        raise RuntimeError(f"failed to fetch dataset detail for cstr={normalized_cstr}: {exc}") from exc
+
+    payload = response.json()
+    if not isinstance(payload, dict):
+        raise ValueError(f"dataset detail response must be a json object for cstr={normalized_cstr}")
+    if int(payload.get("code", 0) or 0) != 200:
+        raise ValueError(
+            f"dataset detail request failed for cstr={normalized_cstr}: {payload.get('message', '')}"
+        )
+
+    data = payload.get("data") or {}
+    if not isinstance(data, dict):
+        raise ValueError(f"dataset detail response data must be an object for cstr={normalized_cstr}")
+    if not data:
+        raise ValueError(f"dataset detail response data is empty for cstr={normalized_cstr}")
+    return data
+
+
+def should_query_dataset_directory(cstr: str) -> bool:
+    """Whether a dataset must be browsed through the metacat directory API."""
+    normalized_cstr = _normalize_required_text(cstr, field_name="cstr")
+    if normalized_cstr == "ST001-CAMPBELL-B001":
+        return True
+    dataset = get_dataset_detail_by_cstr(normalized_cstr)
+    source = str(dataset.get("source") or "").strip()
+    return source in _DIRECTORY_DATASET_SOURCES
+
+
+def get_dataset_preview(cstr: str) -> dict[str, Any]:
+    normalized_cstr = _normalize_required_text(cstr, field_name="cstr")
+    return _request_corpus_route(
+        "GET",
+        "/corpus.dataset.preview",
+        params={"cstr": normalized_cstr},
+        timeout=DATASET_PREVIEW_TIMEOUT,
+    )
+
+
+def get_dataset_sampler(cstr: str, *, size: int = 5) -> dict[str, Any]:
+    """Return the upstream random sample response without reshaping it."""
+    normalized_cstr = _normalize_required_text(cstr, field_name="cstr")
+    if size <= 0:
+        raise ValueError("size must be positive")
+    return _request_corpus_route(
+        "GET",
+        "/corpus.dataset.sampler",
+        params={"cstr": normalized_cstr, "size": size},
+    )
+
+
+def get_dataset_directory(cstr: str, *, file_id: str | None = None) -> dict[str, Any]:
+    normalized_cstr = _normalize_required_text(cstr, field_name="cstr")
+    params = {"cstr": normalized_cstr}
+    if file_id is not None:
+        params["fileId"] = _normalize_required_text(file_id, field_name="fileId")
+    return _request_corpus_route("GET", "/metacat.file.dir.query", params=params)
+
+
+def get_dataset_schema_and_sample(cstr: str, *, size: int = 5) -> dict[str, Any]:
+    """Return schemas and bounded samples from the first directory level.
+
+    The directory service is intentionally queried at most two levels deep:
+    the dataset root and, for each root directory, that directory's immediate
+    children.  Nested directories are not expanded.
+    """
+    normalized_cstr = _normalize_required_text(cstr, field_name="cstr")
+    if size <= 0:
+        raise ValueError("size must be positive")
+    requested_size = min(size, DATASET_SAMPLE_MAX_SIZE)
+
+    root_payload = get_dataset_directory(normalized_cstr)
+    root_nodes = _directory_nodes(root_payload)
+    candidate_nodes = [node for node in root_nodes if _is_sample_file(node)]
+
+    # A root directory is expanded once.  Its children are inspected but any
+    # child directory is deliberately ignored.
+    for node in root_nodes:
+        if not _is_directory_node(node):
+            continue
+        child_payload = get_dataset_directory(
+            normalized_cstr,
+            file_id=str(node.get("fileId") or "").strip(),
+        )
+        candidate_nodes.extend(
+            child for child in _directory_nodes(child_payload) if _is_sample_file(child)
+        )
+
+    unique_nodes: list[dict[str, Any]] = []
+    seen_urls: set[str] = set()
+    for node in candidate_nodes:
+        download_url = str(node.get("downloadUrl") or "").strip()
+        if download_url and download_url not in seen_urls:
+            seen_urls.add(download_url)
+            unique_nodes.append(node)
+
+    files: list[dict[str, Any]] = []
+    warnings: list[str] = []
+    remaining = requested_size
+    total_sample_bytes = 0
+
+    for node in unique_nodes:
+        if remaining <= 0:
+            break
+        download_url = str(node["downloadUrl"]).strip()
+        file_name = str(node.get("name") or _url_file_name(download_url)).strip()
+        file_result: dict[str, Any] = {
+            "fileName": file_name,
+            "downloadUrl": download_url,
+            "format": _json_file_format(download_url),
+            "schema": None,
+            "data": [],
+            "returnedCount": 0,
+            "truncated": False,
+            "warnings": [],
+        }
+        try:
+            schema_payload = _request_corpus_route(
+                "GET",
+                "/api.schema.infer",
+                params={"filePath": download_url},
+            )
+            _require_success_payload(schema_payload, endpoint="/api.schema.infer")
+            file_result["schema"] = schema_payload.get("data")
+        except Exception as exc:
+            file_result["warnings"].append(f"schema inference failed: {exc}")
+
+        try:
+            sample_payload = _request_corpus_route(
+                "GET",
+                "/corpus.url.sampler",
+                params={"url": download_url, "size": remaining},
+            )
+            _require_success_payload(sample_payload, endpoint="/corpus.url.sampler")
+            raw_data = sample_payload.get("data")
+            sample_data = raw_data if isinstance(raw_data, list) else ([] if raw_data is None else [raw_data])
+            bounded_data, record_truncated = _bound_sample_data(sample_data)
+            encoded_size = _json_size(bounded_data)
+            available_bytes = max(0, DATASET_SAMPLE_MAX_RESPONSE_BYTES - total_sample_bytes)
+            if encoded_size > available_bytes:
+                bounded_data = _fit_sample_to_bytes(bounded_data, available_bytes)
+                record_truncated = True
+            file_result["data"] = bounded_data
+            file_result["returnedCount"] = len(bounded_data)
+            file_result["truncated"] = record_truncated or len(bounded_data) < len(sample_data)
+            remaining -= len(bounded_data)
+            total_sample_bytes += _json_size(bounded_data)
+        except Exception as exc:
+            file_result["warnings"].append(f"sample extraction failed: {exc}")
+
+        if file_result["warnings"]:
+            warnings.extend(f"{file_name}: {warning}" for warning in file_result["warnings"])
+        files.append(file_result)
+
+    return {
+        "cstr": normalized_cstr,
+        "requestedSize": size,
+        "effectiveSize": requested_size,
+        "sizeCapped": size != requested_size,
+        "returnedCount": sum(int(item["returnedCount"]) for item in files),
+        "hasSample": any(item["returnedCount"] > 0 for item in files),
+        "files": files,
+        "warnings": warnings,
+    }
+
+
+def get_file_schema_and_sample(download_url: str, *, size: int = 5) -> dict[str, Any]:
+    """Return a bounded schema and sample for one JSON/JSONL download URL."""
+    base = _file_preview_base(download_url)
+    if not base["previewable"]:
+        return {**base, "schema": None, "data": [], "returnedCount": 0, "warnings": []}
+    if size <= 0:
+        raise ValueError("size must be positive")
+    schema = _file_schema_fields(base["downloadUrl"])
+    sample = _file_record_fields(base["downloadUrl"], size)
+    return {**base, **schema, **sample, "warnings": schema["warnings"] + sample["warnings"]}
+
+
+def get_file_schema(download_url: str) -> dict[str, Any]:
+    """Read only the schema, with the existing URL and format validation."""
+    base = _file_preview_base(download_url)
+    fields = _file_schema_fields(base["downloadUrl"]) if base["previewable"] else {"schema": None, "warnings": []}
+    return {**base, **fields}
+
+
+def get_file_records(download_url: str, *, size: int = 5) -> dict[str, Any]:
+    """Read only bounded sample records using the existing sampler semantics."""
+    base = _file_preview_base(download_url)
+    fields = _file_record_fields(base["downloadUrl"], size) if base["previewable"] else {
+        "data": [], "returnedCount": 0, "warnings": []}
+    return {**base, **fields}
+
+
+def _file_preview_base(download_url: str) -> dict[str, Any]:
+    normalized_url = _normalize_required_text(download_url, field_name="downloadUrl")
+    parsed_url = urlparse(normalized_url)
+    if parsed_url.scheme not in {"http", "https"} or not parsed_url.netloc:
+        raise ValueError("downloadUrl must be an absolute http or https URL")
+
+    file_format = _json_file_format(normalized_url)
+    return {
+        "downloadUrl": normalized_url,
+        "previewable": file_format is not None,
+        "message": "不可预览：仅支持 .json 和 .jsonl 文件" if file_format is None else "",
+        "format": file_format,
+    }
+
+
+def _file_schema_fields(normalized_url: str) -> dict[str, Any]:
+    warnings: list[str] = []
+    schema: Any = None
+
+    try:
+        schema_payload = _request_corpus_route(
+            "GET",
+            "/api.schema.infer",
+            params={"filePath": normalized_url},
+        )
+        _require_success_payload(schema_payload, endpoint="/api.schema.infer")
+        schema = schema_payload.get("data")
+    except Exception as exc:
+        warnings.append(f"schema inference failed: {exc}")
+    return {"schema": schema, "warnings": warnings}
+
+
+def _file_record_fields(normalized_url: str, size: int) -> dict[str, Any]:
+    if size <= 0:
+        raise ValueError("size must be positive")
+    effective_size = min(size, DATASET_SAMPLE_MAX_SIZE)
+    warnings: list[str] = []
+    data: list[Any] = []
+    truncated = size != effective_size
+
+    try:
+        sample_payload = _request_corpus_route(
+            "GET",
+            "/corpus.url.sampler",
+            params={"url": normalized_url, "size": effective_size},
+        )
+        _require_success_payload(sample_payload, endpoint="/corpus.url.sampler")
+        raw_data = sample_payload.get("data")
+        sample_data = raw_data if isinstance(raw_data, list) else ([] if raw_data is None else [raw_data])
+        data, record_truncated = _bound_sample_data(sample_data)
+        if _json_size(data) > DATASET_SAMPLE_MAX_RESPONSE_BYTES:
+            data = _fit_sample_to_bytes(data, DATASET_SAMPLE_MAX_RESPONSE_BYTES)
+            record_truncated = True
+        truncated = truncated or record_truncated or len(data) < len(sample_data)
+    except Exception as exc:
+        warnings.append(f"sample extraction failed: {exc}")
+
+    return {
+        "data": data,
+        "requestedSize": size,
+        "effectiveSize": effective_size,
+        "returnedCount": len(data),
+        "truncated": truncated,
+        "warnings": warnings,
+    }
+
+
+def _directory_nodes(payload: dict[str, Any]) -> list[dict[str, Any]]:
+    nodes = payload.get("data")
+    if not isinstance(nodes, list):
+        return []
+    return [node for node in nodes if isinstance(node, dict)]
+
+
+def _require_success_payload(payload: dict[str, Any], *, endpoint: str) -> None:
+    code = payload.get("code")
+    if code is not None and str(code) != "200":
+        raise RuntimeError(f"{endpoint} failed: {payload.get('message') or code}")
+
+
+def _is_directory_node(node: dict[str, Any]) -> bool:
+    return node.get("isFile") is False and bool(str(node.get("fileId") or "").strip())
+
+
+def _is_sample_file(node: dict[str, Any]) -> bool:
+    if node.get("isFile") is not True:
+        return False
+    download_url = str(node.get("downloadUrl") or "").strip()
+    return bool(download_url) and _json_file_format(download_url) is not None
+
+
+def _url_file_name(download_url: str) -> str:
+    return Path(unquote(urlparse(download_url).path)).name
+
+
+def _json_file_format(download_url: str) -> str | None:
+    suffix = Path(urlparse(download_url).path).suffix.lower()
+    if suffix == ".json":
+        return "json"
+    if suffix == ".jsonl":
+        return "jsonl"
+    return None
+
+
+def _json_size(value: Any) -> int:
+    return len(json.dumps(value, ensure_ascii=False, separators=(",", ":")).encode("utf-8"))
+
+
+def _bound_sample_data(data: list[Any]) -> tuple[list[Any], bool]:
+    bounded: list[Any] = []
+    truncated = False
+    for record in data:
+        if _json_size(record) <= DATASET_SAMPLE_MAX_RECORD_BYTES:
+            bounded.append(record)
+            continue
+        bounded.append(
+            {
+                "__truncated__": True,
+                "__reason__": "record exceeds DATASET_SAMPLE_MAX_RECORD_BYTES",
+                "__originalBytes__": _json_size(record),
+            }
+        )
+        truncated = True
+    return bounded, truncated
+
+
+def _fit_sample_to_bytes(data: list[Any], max_bytes: int) -> list[Any]:
+    if max_bytes <= 2:
+        return []
+    fitted: list[Any] = []
+    for record in data:
+        candidate = fitted + [record]
+        if _json_size(candidate) > max_bytes:
+            break
+        fitted.append(record)
+    return fitted
 
 
 def get_dataset_file_jsonl(cstr: str, *, file_name: str | None = None) -> dict[str, Any]:
@@ -420,7 +881,7 @@ def create_rustfs_temporary_credentials(
 def build_rustfs_mount_info(
     file_name: str,
     *,
-    ttl: str = "5m",
+    ttl: str = "3m",
 ) -> dict[str, Any]:
     normalized_input_file_name = _normalize_required_text(file_name, field_name="fileName")
     mount_file_name = _normalize_mount_file_name(normalized_input_file_name)
@@ -457,7 +918,7 @@ def build_rustfs_mount_info(
             f"export RCLONE_CONFIG_MOUNTTMP_ACCESS_KEY_ID='{access_key}'",
             f"export RCLONE_CONFIG_MOUNTTMP_SECRET_ACCESS_KEY='{secret_key}'",
             "export RCLONE_CONFIG_MOUNTTMP_ENDPOINT='http://10.0.85.201:9000'",
-            "export RCLONE_CONFIG_MOUNTTMP_REGION='us-east-1'",
+            "export RCLONE_CONFIG_MOUNTTMP_REGION='cn-east-1'",
             "",
             "# 创建本地目录",
             mkdir_command,
@@ -481,7 +942,7 @@ def build_rustfs_mount_info(
             "RCLONE_CONFIG_MOUNTTMP_ACCESS_KEY_ID": access_key,
             "RCLONE_CONFIG_MOUNTTMP_SECRET_ACCESS_KEY": secret_key,
             "RCLONE_CONFIG_MOUNTTMP_ENDPOINT": "http://10.0.85.201:9000",
-            "RCLONE_CONFIG_MOUNTTMP_REGION": "us-east-1",
+            "RCLONE_CONFIG_MOUNTTMP_REGION": "cn-east-1",
         },
         "commands": {
             "installRclone": install_command,
@@ -497,7 +958,7 @@ def _fetch_dataset_detail(dataset_id: str) -> dict[str, Any]:
     if not base_url:
         raise ValueError("settings.corpus_route.base_url must not be empty")
 
-    url = f"{base_url}/dataset/queryDataset"
+    url = f"{base_url}/dataset.queryDataset"
     try:
         response = requests.get(
             url,
@@ -516,9 +977,13 @@ def _fetch_dataset_detail(dataset_id: str) -> dict[str, Any]:
             f"dataset detail request failed for dataset_id={dataset_id}: {payload.get('message', '')}"
         )
 
-    data = payload.get("data") or {}
+    data = payload.get("data")
+    if data is None or data == {}:
+        raise ValueError(f"dataset detail is empty for dataset_id={dataset_id}; check upstream catalog and detail endpoint")
     if not isinstance(data, dict):
         raise ValueError(f"dataset detail response data must be an object for dataset_id={dataset_id}")
+    if not data:
+        raise ValueError(f"dataset detail response data is empty for dataset_id={dataset_id}")
     return data
 
 
@@ -596,6 +1061,7 @@ def _request_corpus_route(
     *,
     params: dict[str, Any] | None = None,
     json_body: dict[str, Any] | None = None,
+    timeout: int = REQUEST_TIMEOUT,
 ) -> dict[str, Any]:
     base_url = str(get_settings().corpus_route.base_url or "").strip().rstrip("/")
     if not base_url:
@@ -604,6 +1070,8 @@ def _request_corpus_route(
     normalized_method = str(method or "").strip().upper()
     if normalized_method not in {"GET", "POST"}:
         raise ValueError(f"unsupported corpus route method: {method}")
+    if timeout <= 0:
+        raise ValueError("timeout must be positive")
 
     url = f"{base_url}{path}"
     normalized_params = _normalize_query_params(params)
@@ -613,14 +1081,14 @@ def _request_corpus_route(
             response = requests.get(
                 url,
                 params=normalized_params,
-                timeout=REQUEST_TIMEOUT,
+                timeout=timeout,
             )
         else:
             response = requests.post(
                 url,
                 params=normalized_params,
                 json=normalized_json_body,
-                timeout=REQUEST_TIMEOUT,
+                timeout=timeout,
             )
         response.raise_for_status()
     except requests.RequestException as exc:
@@ -706,7 +1174,7 @@ def _fetch_dataset_page(*, page_num: int, page_size: int, filters: dict[str, Any
     if not base_url:
         raise ValueError("settings.corpus_route.base_url must not be empty")
 
-    url = f"{base_url}/dataset/page"
+    url = f"{base_url}/dataset.page"
     request_body = _normalize_dataset_filters(filters)
     try:
         response = requests.post(
@@ -776,7 +1244,7 @@ def _fetch_dataset_file_urls(cstr: str) -> list[dict[str, Any]]:
     if not base_url:
         raise ValueError("settings.corpus_route.base_url must not be empty")
 
-    url = f"{base_url}/dataset/downloadDatasetFileUrls/{cstr}"
+    url = f"{base_url}/dataset.files?{urlencode({'cstr': cstr})}"
     try:
         response = requests.get(url, timeout=REQUEST_TIMEOUT)
         response.raise_for_status()
@@ -803,6 +1271,14 @@ def _fetch_dataset_file_urls(cstr: str) -> list[dict[str, Any]]:
         elif isinstance(item, dict):
             raw_download_urls = item.get("downloadUrls") or []
             download_urls = raw_download_urls if isinstance(raw_download_urls, list) else []
+            if not download_urls:
+                download_url = item.get("downloadUrl") or item.get("url")
+                if not download_url and item.get("fileName"):
+                    download_url = (
+                        f"{base_url}/dataset.file.download/"
+                        f"{quote(cstr, safe='')}/{quote(str(item['fileName']), safe='')}"
+                    )
+                download_urls = [download_url] if download_url else []
         else:
             download_urls = []
 
@@ -812,7 +1288,7 @@ def _fetch_dataset_file_urls(cstr: str) -> list[dict[str, Any]]:
             normalized = download_url.strip()
             if not normalized:
                 continue
-            file_name = Path(urlparse(normalized).path).name
+            file_name = Path(unquote(urlparse(normalized).path)).name
             if not file_name:
                 continue
             records.append(
@@ -1059,7 +1535,8 @@ def _normalize_connector_detail(source: dict[str, Any]) -> dict[str, Any]:
         source.get("name"),
         source.get("connectorName"),
     )
-    enabled = source.get("enabled")
+    raw_status = source.get("status")
+    enabled = _normalize_connector_enabled(source)
     service_url = _first_non_empty_string(
         source.get("serviceUrl"),
         source.get("serverUrl"),
@@ -1101,6 +1578,7 @@ def _normalize_connector_detail(source: dict[str, Any]) -> dict[str, Any]:
         "connectorId": connector_id,
         "name": connector_name,
         "enabled": enabled,
+        "status": raw_status,
         "serviceUrl": service_url,
         "protocol": protocol,
         "institution": institution,
@@ -1125,6 +1603,7 @@ def _normalize_dataset_detail(source: dict[str, Any]) -> dict[str, Any]:
         "title": _first_non_empty_string(source.get("title"), source.get("name")),
         "connectorId": _first_non_empty_string(source.get("connectorId"), primary_connector.get("connectorId")),
         "fromName": _first_non_empty_string(source.get("fromName"), primary_connector.get("fromName")),
+        "source": _first_non_empty_string(source.get("source")),
         "connectors": connectors,
         "replicaCount": len(connectors),
         "raw": source,
@@ -1139,16 +1618,25 @@ def _extract_dataset_connector_ids(source: dict[str, Any]) -> list[str]:
     ]
 
 
+def _extract_dataset_connector_names(source: dict[str, Any]) -> list[str]:
+    return [
+        connector_name
+        for connector in _extract_dataset_connectors(source)
+        if (connector_name := str(connector.get("name", "") or "").strip())
+    ]
+
+
 def _extract_dataset_connectors(source: dict[str, Any]) -> list[dict[str, str]]:
     connectors: list[dict[str, str]] = []
-    seen_connector_ids: set[str] = set()
 
     def append_connector(candidate: Any) -> None:
         normalized = _normalize_dataset_connector_entry(candidate)
-        connector_id = normalized["connectorId"]
-        if not connector_id or connector_id in seen_connector_ids:
+        if not _dataset_connector_ref_has_value(normalized):
             return
-        seen_connector_ids.add(connector_id)
+        for index, existing in enumerate(connectors):
+            if _dataset_connector_refs_match(existing, normalized):
+                connectors[index] = _merge_dataset_connector_ref(existing, normalized)
+                return
         connectors.append(normalized)
 
     for key in ("fromList", "connectors", "connectorList", "replicas", "datasetCopies", "copies"):
@@ -1157,7 +1645,16 @@ def _extract_dataset_connectors(source: dict[str, Any]) -> list[dict[str, str]]:
             for item in value:
                 append_connector(item)
 
-    append_connector(source)
+    append_connector(
+        {
+            "connectorId": source.get("connectorId"),
+            "from": source.get("from"),
+            "sourceId": source.get("sourceId"),
+            "fromName": source.get("fromName"),
+            "source": source.get("source"),
+            "connector": source.get("connector"),
+        }
+    )
     return connectors
 
 
@@ -1166,9 +1663,10 @@ def _normalize_dataset_connector_entry(source: Any) -> dict[str, str]:
         return {
             "connectorId": source.strip(),
             "fromName": "",
+            "name": source.strip(),
         }
     if not isinstance(source, dict):
-        return {"connectorId": "", "fromName": ""}
+        return {"connectorId": "", "fromName": "", "name": ""}
 
     nested_connector = source.get("connector")
     connector_id = _first_non_empty_string(
@@ -1184,9 +1682,17 @@ def _normalize_dataset_connector_entry(source: Any) -> dict[str, str]:
         nested_connector.get("fromName") if isinstance(nested_connector, dict) else "",
         nested_connector.get("name") if isinstance(nested_connector, dict) else "",
     )
+    connector_name = _first_non_empty_string(
+        source.get("source"),
+        source.get("name"),
+        source.get("connectorName"),
+        nested_connector.get("name") if isinstance(nested_connector, dict) else "",
+        from_name,
+    )
     return {
         "connectorId": connector_id,
         "fromName": from_name,
+        "name": connector_name,
     }
 
 
@@ -1196,24 +1702,29 @@ def _resolve_dataset_connectors(
 ) -> list[dict[str, str]]:
     resolved: list[dict[str, str]] = []
     for connector_ref in connectors:
-        connector_id = str(connector_ref.get("connectorId", "") or "").strip()
-        connector = connector_lookup.get(connector_id) if connector_id else None
-
+        connector_name_key = _normalize_lookup_key(connector_ref.get("name"))
+        connector = connector_lookup.get(connector_name_key) if connector_name_key else None
+        connector_id = _first_non_empty_string(
+            connector_ref.get("connectorId"),
+            connector.get("connectorId") if connector else "",
+        )
         connector_name = _first_non_empty_string(
-            connector_ref.get("fromName"),
             _extract_nested_text(connector, "name") if connector else "",
             _extract_nested_text(connector, "connectorName") if connector else "",
+            connector_ref.get("name"),
+            connector_ref.get("fromName"),
         )
+
         connector_organization = _extract_connector_organization(connector)
         enabled = _is_connector_enabled(connector) if connector is not None else False
         resolved_connector = {
             "connectorId": connector_id,
-            "fromName": connector_name,
+            "fromName": _first_non_empty_string(connector_ref.get("fromName"), connector_name),
             "connectorOrganization": connector_organization,
-            "name": connector_organization,
+            "name": connector_name,
             "status": "可用" if enabled else "不可用",
             "sync": _first_non_empty_string(connector.get("sync")) if connector else "",
-            "recommended": _normalize_bool(connector.get("recommended"), default=False) if connector else False,
+            "recommended": False,
         }
         resource = connector.get("resource") if connector else None
         latency_ms = resource.get("latency_ms") if isinstance(resource, dict) else None
@@ -1228,18 +1739,20 @@ def _merge_dataset_connectors(
     right: list[dict[str, str]],
 ) -> list[dict[str, str]]:
     merged: list[dict[str, str]] = []
-    seen_connector_ids: set[str] = set()
     for connector in [*left, *right]:
-        connector_id = str(connector.get("connectorId", "") or "").strip()
-        if not connector_id or connector_id in seen_connector_ids:
+        normalized = {
+            "connectorId": str(connector.get("connectorId", "") or "").strip(),
+            "fromName": str(connector.get("fromName", "") or "").strip(),
+            "name": str(connector.get("name", "") or "").strip(),
+        }
+        if not _dataset_connector_ref_has_value(normalized):
             continue
-        seen_connector_ids.add(connector_id)
-        merged.append(
-            {
-                "connectorId": connector_id,
-                "fromName": str(connector.get("fromName", "") or "").strip(),
-            }
-        )
+        for index, existing in enumerate(merged):
+            if _dataset_connector_refs_match(existing, normalized):
+                merged[index] = _merge_dataset_connector_ref(existing, normalized)
+                break
+        else:
+            merged.append(normalized)
     return merged
 
 
@@ -1324,6 +1837,123 @@ def _fetch_connector_details_by_connector_id(connector_ids: set[str]) -> dict[st
     return lookup
 
 
+def _fetch_all_connector_details() -> dict[str, dict[str, Any]]:
+    """Refresh and return the complete connector snapshot, indexed by name."""
+    lookup: dict[str, dict[str, Any]] = {}
+    page_num = 1
+    page_size = 100
+
+    while True:
+        payload = _fetch_connector_page(page_num=page_num, page_size=page_size)
+        items = _extract_connector_page_items(payload)
+        for item in items:
+            connector = _normalize_connector_detail(item)
+            connector_name_key = _normalize_lookup_key(connector.get("name"))
+            if connector_name_key:
+                lookup[connector_name_key] = connector
+
+        if len(items) < page_size:
+            break
+        page_num += 1
+
+    return lookup
+
+
+def _apply_enabled_connector_sources(
+    filters: dict[str, Any] | None,
+    *,
+    connector_snapshot: dict[str, dict[str, Any]],
+) -> dict[str, Any] | None:
+    """Restrict sources only when the refreshed snapshot has disabled nodes.
+
+    ``None`` signals a known-empty result, avoiding a dataset-page request whose
+    empty ``sources`` value might otherwise be interpreted as no filter.
+    """
+    normalized_filters = dict(filters or {})
+    if all(_is_connector_enabled(connector) for connector in connector_snapshot.values()):
+        return normalized_filters
+
+    enabled_names = {
+        str(connector.get("name", "") or "").strip()
+        for connector in connector_snapshot.values()
+        if _is_connector_enabled(connector) and str(connector.get("name", "") or "").strip()
+    }
+    requested_sources = normalized_filters.get("sources")
+    if requested_sources is None:
+        selected_sources = enabled_names
+    elif isinstance(requested_sources, (list, tuple, set)):
+        selected_sources = {
+            str(source).strip()
+            for source in requested_sources
+            if str(source).strip() in enabled_names
+        }
+    else:
+        selected_sources = {
+            str(requested_sources).strip()
+        } & enabled_names
+
+    if not selected_sources:
+        return None
+    normalized_filters["sources"] = sorted(selected_sources)
+    return normalized_filters
+
+
+def _normalize_dataset_source_filter(filters: dict[str, Any] | None) -> dict[str, Any]:
+    """Use the multi-value ``sources`` filter for legacy single ``source`` input."""
+    normalized_filters = dict(filters or {})
+    sources = normalized_filters.pop("sources", None)
+    source = str(normalized_filters.pop("source", "") or "").strip()
+
+    if isinstance(sources, (list, tuple, set)):
+        normalized_sources = [str(item).strip() for item in sources if str(item).strip()]
+        if normalized_sources:
+            normalized_filters["sources"] = normalized_sources
+        return normalized_filters
+
+    if sources is not None and str(sources).strip():
+        normalized_filters["sources"] = [str(sources).strip()]
+        return normalized_filters
+
+    if source:
+        normalized_filters["sources"] = [source]
+    return normalized_filters
+
+
+def _add_connector_resources_by_name(
+    connector_snapshot: dict[str, dict[str, Any]],
+    *,
+    connector_names: set[str],
+) -> dict[str, dict[str, Any]]:
+    """Enrich referenced snapshot entries without another connector query."""
+    lookup: dict[str, dict[str, Any]] = {}
+    for connector_name in connector_names:
+        connector_name_key = _normalize_lookup_key(connector_name)
+        connector = connector_snapshot.get(connector_name_key)
+        if connector is None:
+            continue
+        remote_grpc_target, resource = _resolve_remote_resource(
+            connector,
+            grpc_port=DEFAULT_REMOTE_GRPC_PORT,
+        )
+        lookup[connector_name_key] = {
+            **connector,
+            "remote_grpc_target": remote_grpc_target,
+            "resource": resource,
+        }
+    return lookup
+
+
+def _empty_dataset_page(*, page_num: int, page_size: int, total: int) -> dict[str, Any]:
+    return {
+        "items": [],
+        "pagination": {
+            "pageNum": page_num,
+            "pageSize": page_size,
+            "total": total,
+        },
+    }
+
+
 def _fetch_connector_details_with_resources_by_connector_id(
     connector_ids: set[str],
 ) -> dict[str, dict[str, Any]]:
@@ -1334,6 +1964,53 @@ def _fetch_connector_details_with_resources_by_connector_id(
             grpc_port=DEFAULT_REMOTE_GRPC_PORT,
         )
         lookup[connector_id] = {
+            **connector,
+            "remote_grpc_target": remote_grpc_target,
+            "resource": resource,
+        }
+    return lookup
+
+
+def _fetch_connector_details_by_name(connector_names: set[str]) -> dict[str, dict[str, Any]]:
+    remaining_names = {
+        _normalize_lookup_key(connector_name)
+        for connector_name in connector_names
+        if _normalize_lookup_key(connector_name)
+    }
+    if not remaining_names:
+        return {}
+
+    lookup: dict[str, dict[str, Any]] = {}
+    page_num = 1
+    page_size = 100
+
+    while remaining_names:
+        payload = _fetch_connector_page(page_num=page_num, page_size=page_size)
+        items = _extract_connector_page_items(payload)
+        for item in items:
+            connector = _normalize_connector_detail(item)
+            connector_name_key = _normalize_lookup_key(connector.get("name"))
+            if connector_name_key and connector_name_key in remaining_names:
+                lookup[connector_name_key] = connector
+                remaining_names.remove(connector_name_key)
+
+        if len(items) < page_size:
+            break
+        page_num += 1
+
+    return lookup
+
+
+def _fetch_connector_details_with_resources_by_name(
+    connector_names: set[str],
+) -> dict[str, dict[str, Any]]:
+    lookup = _fetch_connector_details_by_name(connector_names)
+    for connector_name, connector in lookup.items():
+        remote_grpc_target, resource = _resolve_remote_resource(
+            connector,
+            grpc_port=DEFAULT_REMOTE_GRPC_PORT,
+        )
+        lookup[connector_name] = {
             **connector,
             "remote_grpc_target": remote_grpc_target,
             "resource": resource,
@@ -1365,30 +2042,34 @@ def _mark_recommended_connector_items(items: list[dict[str, Any]]) -> None:
             )
 
 
-def _mark_recommended_connectors(
-    connectors: list[dict[str, Any]],
-    connector_lookup: dict[str, dict[str, Any]],
-) -> None:
-    resource_items = [
+def _mark_recommended_connectors(connectors: list[dict[str, Any]]) -> None:
+    for connector in connectors:
+        connector["recommended"] = False
+
+    connectors_with_latency = [
         connector
         for connector in connectors
-        if _resource_is_available(
-            connector_lookup.get(str(connector.get("connectorId", "")).strip(), {}).get("resource")
-        )
-        and connector.get("status") == "可用"
+        if connector.get("latency_ms") is not None
     ]
-    if not resource_items:
+    if not connectors_with_latency:
         return
-    recommended_connector = max(
-        resource_items,
-        key=lambda item: _resource_sort_key(
-            connector_lookup[str(item["connectorId"])]["resource"]
+
+    recommended_connector = min(
+        connectors_with_latency,
+        key=lambda item: (
+            float(item.get("latency_ms") or 0.0),
+            str(item.get("connectorId", "") or "").strip(),
+            str(item.get("name", "") or "").strip(),
         ),
     )
-    recommended_id = str(recommended_connector.get("connectorId", "")).strip()
+    recommended_id = str(recommended_connector.get("connectorId", "") or "").strip()
+    recommended_name = str(recommended_connector.get("name", "") or "").strip()
     for connector in connectors:
-        connector["recommended"] = (
-            str(connector.get("connectorId", "")).strip() == recommended_id
+        connector_id = str(connector.get("connectorId", "") or "").strip()
+        connector_name = str(connector.get("name", "") or "").strip()
+        connector["recommended"] = bool(
+            (recommended_id and connector_id == recommended_id)
+            or (recommended_name and connector_name == recommended_name)
         )
 
 
@@ -1414,6 +2095,9 @@ def _extract_connector_institution(connector: dict[str, Any] | None) -> str:
 
 
 def _is_connector_enabled(connector: dict[str, Any]) -> bool:
+    status = connector.get("status")
+    if status is not None:
+        return _normalize_bool(status, default=False)
     enabled = connector.get("enabled")
     if isinstance(enabled, bool):
         return enabled
@@ -1422,6 +2106,14 @@ def _is_connector_enabled(connector: dict[str, Any]) -> bool:
     if isinstance(enabled, (int, float)):
         return enabled != 0
     return True
+
+
+def _normalize_connector_enabled(source: dict[str, Any]) -> Any:
+    if not isinstance(source, dict):
+        return None
+    if source.get("status") is not None:
+        return _normalize_bool(source.get("status"), default=False)
+    return source.get("enabled")
 
 
 def _extract_connector_organization(connector: dict[str, Any] | None) -> str:
@@ -1435,6 +2127,36 @@ def _extract_connector_organization(connector: dict[str, Any] | None) -> str:
         _extract_nested_text(connector, "orgName"),
         _extract_nested_text(connector, "companyName"),
     )
+
+
+def _normalize_lookup_key(value: Any) -> str:
+    return str(value or "").strip().lower()
+
+
+def _dataset_connector_ref_has_value(connector: dict[str, str]) -> bool:
+    return bool(
+        str(connector.get("connectorId", "") or "").strip()
+        or str(connector.get("name", "") or "").strip()
+    )
+
+
+def _dataset_connector_refs_match(left: dict[str, str], right: dict[str, str]) -> bool:
+    left_id = _normalize_lookup_key(left.get("connectorId"))
+    right_id = _normalize_lookup_key(right.get("connectorId"))
+    if left_id and right_id and left_id == right_id:
+        return True
+
+    left_name = _normalize_lookup_key(left.get("name"))
+    right_name = _normalize_lookup_key(right.get("name"))
+    return bool(left_name and right_name and left_name == right_name)
+
+
+def _merge_dataset_connector_ref(left: dict[str, str], right: dict[str, str]) -> dict[str, str]:
+    return {
+        "connectorId": _first_non_empty_string(left.get("connectorId"), right.get("connectorId")),
+        "fromName": _first_non_empty_string(left.get("fromName"), right.get("fromName")),
+        "name": _first_non_empty_string(left.get("name"), right.get("name")),
+    }
 
 
 def _extract_nested_text(source: dict[str, Any], key: str) -> str:
@@ -1617,3 +2339,360 @@ def _normalize_required_text(value: Any, *, field_name: str) -> str:
     if not text:
         raise ValueError(f"{field_name} is required")
     return text
+
+
+# File-producing MCP services. References are portable across MCP/QA processes;
+# only storage primitives, not an agent runtime or conversation state, are shared.
+_PUBCHEM_ROOT = "https://pubchem.ncbi.nlm.nih.gov/rest/pug"
+_COMPOUND_FIELDS = ("CID", "SMILES", "MolecularWeight", "XLogP")
+_FILTER_FIELDS = frozenset({"MolecularWeight", "XLogP"})
+_CANDIDATE_LIMIT = 20000
+_RESULT_BYTES = 64 * 1024 * 1024
+
+
+def _canonical(value):
+    return json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(",", ":"), allow_nan=False)
+
+
+def _digest(value):
+    return hashlib.sha256(_canonical(canonical_numbers(value)).encode()).hexdigest()
+
+
+def _signature(secret, domain, value):
+    return hmac.new(str(secret).encode(), (domain+"\n"+_canonical(value)).encode(), "sha256").hexdigest()
+
+
+def _check_execution(metadata, arguments, secret):
+    context = dict(metadata or {})
+    signature = context.pop("signature", "")
+    if (not secret or not hmac.compare_digest(str(signature), _signature(secret, "qa-execution-v1", context))
+            or context.get("arguments") != _digest(arguments)
+            or not isinstance(context.get("user"), str) or not context["user"]
+            or not isinstance(context.get("request_id"), str) or not context["request_id"]
+            or type(context.get("deadline")) not in {int, float}
+            or not time.time() < context["deadline"] <= time.time()+600):
+        raise ValueError("需要有效的调用方执行凭据")
+    return context
+
+
+def _checkpoint(deadline):
+    # anyio workers can observe cancellation between HTTP batches and before
+    # publishing a completed file. Direct service callers have no cancel scope.
+    import anyio
+    try:
+        anyio.from_thread.check_cancelled()
+    except RuntimeError:
+        pass
+    if time.time() >= deadline:
+        raise TimeoutError("本次数据获取时间预算已用完")
+
+
+@contextmanager
+def _file_execution_lock(path, deadline):
+    """Per-operation cross-process lock; independent requests do not block each other."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("a+b") as handle:
+        handle.seek(0, 2)
+        if handle.tell() == 0:
+            handle.write(b"0")
+            handle.flush()
+        while True:
+            _checkpoint(deadline)
+            try:
+                handle.seek(0)
+                if os.name == "nt":
+                    import msvcrt
+                    msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, 1)
+                else:
+                    import fcntl
+                    fcntl.flock(handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+                break
+            except (BlockingIOError, OSError):
+                time.sleep(0.1)
+        try:
+            yield
+        finally:
+            if os.name == "nt":
+                handle.seek(0)
+                msvcrt.locking(handle.fileno(), msvcrt.LK_UNLCK, 1)
+            else:
+                fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
+
+
+class _ResultFiles:
+    """Owned local resource handles and committed result manifests."""
+    def __init__(self, metadata, arguments):
+        self.config = StorageConfig.load()
+        self.secret = self.config.secret
+        self.context = _check_execution(metadata, arguments, self.secret)
+        self.owner = hashlib.sha256(self.context["user"].encode()).hexdigest()
+        self.root = self.config.root / ".execution"
+        self.storage = LocalArtifactStore(self.config, self.owner)
+        self.storage.prepare()
+        with storage_operation():
+            self.root.mkdir(parents=True, exist_ok=True, mode=0o700)
+
+    def token(self, key):
+        # Retain the existing local handle format so saved references stay valid.
+        body = {"owner": self.owner, "key": key, "backend": "local"}
+        return "v2."+sign_token(self.secret, "qa-resource-v2", body)
+
+    def resolve(self, token):
+        try:
+            version, signed = token.split(".", 1)
+            if version != "v2":
+                raise ValueError()
+            body = verify_token(self.secret, "qa-resource-v2", signed)
+            if set(body) != {"owner", "key", "backend"} or body["backend"] != "local":
+                raise ValueError()
+            check_identity(body.get("owner"), body.get("key"))
+            if body["owner"] != self.owner:
+                raise ValueError()
+            return body["key"]
+        except (ValueError, TypeError, KeyError, UnicodeError, AttributeError) as exc:
+            raise ValueError("请选择当前用户已经取得的有效结果文件") from exc
+
+    def previous(self, key):
+        with storage_operation():
+            value = self.storage.read_json(key)
+            if value and value.get("resource"):
+                resource = value["resource"]
+                if resource.get("format") not in {"csv", "jsonl"} or self.storage.stat_size(key, resource["format"]) != resource["size_bytes"]:
+                    raise ArtifactStorageError("已保存的结果文件需要重新核实")
+                resource["downloadUrl"] = self.storage.url(key, resource)
+                value["downloadUrl"] = resource["downloadUrl"]
+            return value
+
+    def save(self, key, path, value, fields, count, fmt, name):
+        _checkpoint(self.context["deadline"])
+        checksum = hashlib.sha256()
+        with path.open("rb") as data:
+            for chunk in iter(lambda: data.read(1024 * 1024), b""):
+                checksum.update(chunk)
+        size = path.stat().st_size
+        if size > _RESULT_BYTES:
+            raise ValueError("结果超过本次文件大小预算")
+        self.storage.put_file(key, path, fmt)
+        if self.storage.stat_size(key, fmt) != size:
+            raise ArtifactStorageError("结果文件尚未完整保存")
+        result = {**value, "record_count": count, "resource": {"source_ref": self.token(key),
+            "name": name, "format": fmt, "fields": list(fields), "record_count": count,
+            "size_bytes": size, "sha256": checksum.hexdigest()}}
+        return self.save_outcome(key, result)
+
+    def save_outcome(self, key, result):
+        body = _canonical(result).encode()
+        self.storage.put_json(key, body)
+        return self.previous(key)
+
+    def rows(self, source_ref, depth=0):
+        if depth > 8:
+            raise ValueError("结果文件的来源链超出支持范围")
+        key = self.resolve(source_ref)
+        result = self.previous(key)
+        if not result or not result.get("resource"):
+            raise ArtifactStorageError("所选结果文件当前不可用")
+        resource = result["resource"]
+        with storage_operation():
+            raw = self.storage.read_bytes(key, resource["format"], _RESULT_BYTES)
+        if len(raw) > _RESULT_BYTES or hashlib.sha256(raw).hexdigest() != resource["sha256"]:
+            raise ArtifactStorageError("所选文件与已保存版本不一致")
+        text = raw.decode("utf-8-sig")
+        if resource["format"] == "csv" and result.get("parent_source_ref"):
+            _, rows = self.rows(result["parent_source_ref"], depth+1)
+        else:
+            rows = [json.loads(line) for line in text.splitlines() if line.strip()] if resource["format"] == "jsonl" else list(csv.DictReader(io.StringIO(text)))
+        if len(rows) != resource["record_count"] or any(not isinstance(row, dict) for row in rows):
+            raise ArtifactStorageError("所选文件的记录信息不一致")
+        return result, rows
+
+
+def _pubchem_slot(root, deadline):
+    # Shared by workers on this backend host, rather than one limiter per user.
+    # A short SQLite transaction reserves a slot without holding it over HTTP.
+    root.mkdir(parents=True, exist_ok=True)
+    with closing(sqlite3.connect(str(root / "pubchem-rate.sqlite"), timeout=2)) as conn, conn:
+        conn.execute("CREATE TABLE IF NOT EXISTS rate (id INTEGER PRIMARY KEY, next_at REAL NOT NULL)")
+        conn.execute("BEGIN IMMEDIATE")
+        row = conn.execute("SELECT next_at FROM rate WHERE id=1").fetchone()
+        slot = max(time.time(), row[0] if row else 0)
+        if slot >= deadline:
+            raise TimeoutError("本次请求等待时间已达到预算")
+        conn.execute("INSERT OR REPLACE INTO rate VALUES (1, ?)", (slot+0.25,))
+    while time.time() < slot:
+        _checkpoint(deadline)
+        time.sleep(min(0.1, max(0, slot-time.time())))
+
+
+def _pubchem_request(session, route, data, params, root, deadline):
+    for attempt in range(2):
+        _checkpoint(deadline)
+        _pubchem_slot(root, deadline)
+        try:
+            with session.post(_PUBCHEM_ROOT+route, data=data, params=params,
+                    stream=True, timeout=(min(5, max(0.1, deadline-time.time())), min(30, max(0.1, deadline-time.time())))) as response:
+                if response.status_code == 404:
+                    return {"IdentifierList": {"CID": []}, "PropertyTable": {"Properties": []}}
+                if response.status_code in {429, 502, 503, 504} and attempt == 0:
+                    time.sleep(min(1, max(0, deadline-time.time())))
+                    continue
+                response.raise_for_status()
+                body = bytearray()
+                for chunk in response.iter_content(64 * 1024):
+                    _checkpoint(deadline)
+                    body.extend(chunk)
+                    if len(body) > 8 * 1024 * 1024:
+                        raise ValueError("数据源响应超过单批预算")
+                if any(state in response.headers.get("X-Throttling-Control", "") for state in ("Red", "Black")):
+                    time.sleep(min(1, max(0, deadline-time.time())))
+                value = json.loads(body)
+                if not isinstance(value, dict):
+                    raise ValueError("数据源响应不是有效的结果对象")
+                return value
+        except (requests.Timeout, requests.ConnectionError):
+            if attempt:
+                raise
+    raise RuntimeError("本次数据源暂未提供完整响应")
+
+
+def query_pubchem_records(smiles, similarity_threshold=80, filters=None, limit=None, *, execution=None):
+    """One bounded similarity query followed by property batches and deterministic filters."""
+    arguments = {"smiles": smiles, "similarity_threshold": similarity_threshold, "filters": filters, "limit": limit}
+    files = _ResultFiles(execution, arguments)
+    if (not isinstance(smiles, str) or not smiles.strip() or len(smiles) > 4000
+            or type(similarity_threshold) is not int or not 1 <= similarity_threshold <= 100
+            or limit is not None and (type(limit) is not int or not 1 <= limit <= _CANDIDATE_LIMIT)):
+        raise ValueError("请提供有效的结构、相似度阈值和目标数量")
+    rules = filters or []
+    if not isinstance(rules, list) or len(rules) > 8:
+        raise ValueError("属性筛选条件超出支持范围")
+    for rule in rules:
+        if (not isinstance(rule, dict) or set(rule)-{"field", "minimum", "maximum"}
+                or rule.get("field") not in _FILTER_FIELDS
+                or not any(rule.get(k) is not None for k in ("minimum", "maximum"))):
+            raise ValueError("筛选须使用支持的数值属性及范围")
+        for key in ("minimum", "maximum"):
+            value = rule.get(key)
+            if value is not None and (type(value) not in {int, float} or not math.isfinite(value)):
+                raise ValueError("属性范围须为有限数值")
+        if rule.get("minimum") is not None and rule.get("maximum") is not None and rule["minimum"] > rule["maximum"]:
+            raise ValueError("属性下限不能大于上限")
+    key = _digest(["pubchem-v1", files.context["request_id"], arguments])
+    with _file_execution_lock(files.root / (key+".lock"), files.context["deadline"]):
+        if previous := files.previous(key):
+            return previous
+        deadline = min(files.context["deadline"]-10, time.time()+300)
+        accepted, seen, reasons = [], set(), {}
+        checked, duplicate_count, candidate_count, output_bytes = 0, 0, 0, 0
+        stop, coverage = "candidates_exhausted", "complete"
+        cids = []
+        try:
+            with requests.Session() as client:
+                payload = _pubchem_request(client, "/compound/fastsimilarity_2d/smiles/cids/JSON",
+                    {"smiles": smiles}, {"Threshold": similarity_threshold, "MaxRecords": _CANDIDATE_LIMIT}, files.root, deadline)
+                identifiers = payload.get("IdentifierList")
+                raw = identifiers.get("CID") if isinstance(identifiers, dict) else None
+                if not isinstance(raw, list) or any(type(cid) is not int or cid <= 0 for cid in raw):
+                    raise ValueError("数据源返回的候选标识不完整")
+                cids = list(dict.fromkeys(raw))
+                duplicate_count = len(raw)-len(cids)
+                candidate_count = len(cids)
+                if len(raw) >= _CANDIDATE_LIMIT:
+                    stop, coverage = "candidate_limit", "partial"
+                for offset in range(0, len(cids), 200):
+                    _checkpoint(deadline)
+                    batch = cids[offset:offset+200]
+                    table = _pubchem_request(client, "/compound/cid/property/SMILES,MolecularWeight,XLogP/JSON",
+                        {"cid": ",".join(map(str, batch))}, {}, files.root, deadline).get("PropertyTable")
+                    properties = table.get("Properties") if isinstance(table, dict) else None
+                    if not isinstance(properties, list):
+                        raise ValueError("数据源返回的属性信息不完整")
+                    indexed = {row.get("CID"): row for row in properties if isinstance(row, dict) and row.get("CID") in batch}
+                    for cid in batch:
+                        checked += 1
+                        row = indexed.get(cid)
+                        reason = "missing_properties" if row is None else None
+                        record = {"CID": cid, "SMILES": (row or {}).get("SMILES") or (row or {}).get("CanonicalSMILES")}
+                        for field in _FILTER_FIELDS:
+                            try:
+                                raw_value = (row or {}).get(field)
+                                value = float(raw_value) if not isinstance(raw_value, bool) else float("nan")
+                                record[field] = value if math.isfinite(value) else None
+                            except (ValueError, TypeError):
+                                record[field] = None
+                        for rule in rules:
+                            value = record[rule["field"]]
+                            if reason:
+                                break
+                            if value is None:
+                                reason = "missing_"+rule["field"]
+                            elif ((rule.get("minimum") is not None and value < rule["minimum"])
+                                    or (rule.get("maximum") is not None and value > rule["maximum"])):
+                                reason = "outside_"+rule["field"]
+                        if reason:
+                            reasons[reason] = reasons.get(reason, 0)+1
+                        elif cid not in seen:
+                            size = len(_canonical(record).encode())+1
+                            if output_bytes+size > _RESULT_BYTES:
+                                checked -= 1
+                                stop, coverage = "output_limit", "partial"
+                                break
+                            output_bytes += size
+                            seen.add(cid)
+                            accepted.append(record)
+                        if limit and len(accepted) >= limit:
+                            stop = "target_reached"
+                            coverage = "partial" if checked < candidate_count or len(raw) >= _CANDIDATE_LIMIT else "complete"
+                            break
+                    if stop in {"target_reached", "output_limit"}:
+                        break
+        except (requests.RequestException, TimeoutError, ValueError) as exc:
+            logging.getLogger("flow.corpus.pubchem").info("Query interrupted: operation=%s code=%s checked=%s accepted=%s",
+                key[:12], type(exc).__name__, checked, len(accepted))
+            stop, coverage = "source_interrupted", "partial"
+        result = {"status": "ready" if accepted else "empty" if coverage == "complete" else "unavailable",
+            "source": "PubChem", "query": arguments, "coverage": coverage, "stop_reason": stop,
+            "record_count": len(accepted), "target_count": limit, "target_met": None if limit is None else len(accepted) >= limit,
+            "statistics": {"candidates": candidate_count, "checked": checked, "accepted": len(accepted),
+                "excluded": sum(reasons.values()), "exclusion_reasons": reasons, "duplicate_candidates": duplicate_count,
+                "reason_policy": "first_failed_condition"},
+            "message": "已按指定条件取得结果" if accepted else "当前条件下未取得匹配记录" if coverage == "complete" else "本次暂未取得可确认的记录",
+            "resource": None}
+        if not accepted:
+            return files.save_outcome(key, result)
+        with tempfile.TemporaryDirectory(dir=files.root) as temporary:
+            path = Path(temporary) / "records.jsonl"
+            with path.open("w", encoding="utf-8", newline="\n") as handle:
+                for row in accepted:
+                    handle.write(_canonical(row)+"\n")
+            return files.save(key, path, result, _COMPOUND_FIELDS, len(accepted), "jsonl", "pubchem-compounds.jsonl")
+
+
+def export_record_file(source_ref, format="csv", *, execution=None):
+    """Export a server-issued immutable record resource; never accept arbitrary paths/URLs."""
+    arguments = {"source_ref": source_ref, "format": format}
+    files = _ResultFiles(execution, arguments)
+    if format not in {"csv", "jsonl"}:
+        raise ValueError("当前支持导出 CSV 或 JSONL")
+    files.resolve(source_ref)
+    key = _digest(["export-v2", source_ref, format])
+    with _file_execution_lock(files.root / (key+".lock"), files.context["deadline"]):
+        if previous := files.previous(key):
+            return previous
+        original, rows = files.rows(source_ref)
+        fields = original["resource"]["fields"]
+        result = {key: value for key, value in original.items() if key not in {"resource", "downloadUrl"}}
+        result.update(status="ready", parent_source_ref=source_ref, message="结果文件已生成")
+        with tempfile.TemporaryDirectory(dir=files.root) as temporary:
+            path = Path(temporary) / ("records."+format)
+            with path.open("w", encoding="utf-8", newline="") as handle:
+                if format == "csv":
+                    writer = csv.DictWriter(handle, fieldnames=fields, extrasaction="raise", lineterminator="\n")
+                    writer.writeheader()
+                for row in rows:
+                    _checkpoint(files.context["deadline"])
+                    if format == "csv":
+                        writer.writerow({k: _canonical(v) if isinstance(v, (dict, list)) else v for k, v in row.items()})
+                    else:
+                        handle.write(_canonical(row)+"\n")
+            return files.save(key, path, result, fields, len(rows), format, "dataset."+format)

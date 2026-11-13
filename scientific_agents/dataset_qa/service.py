@@ -1,6 +1,7 @@
 """Persistent conversation runtime; every MCP tool follows the same path."""
 import asyncio
-from contextlib import aclosing
+from contextlib import aclosing, asynccontextmanager, nullcontext
+from copy import deepcopy
 import json
 import logging
 import time
@@ -9,28 +10,55 @@ from uuid import uuid4
 from langchain_core.messages import AIMessage, HumanMessage, ToolMessage, message_chunk_to_message
 from pydantic import ValidationError
 
-from .context import contains, encode, project, public_result, slice_result
+from .context import encode, project, public_result, slice_result
+from .context_budget import recovery_evidence
+from .capabilities import GOAL, OBJECT, SUPPORTING, TASK, adapted, inputs, profile, request_identifiers, resolve_tool, same_identity
 from .contracts import QAError
-from .dialogue import BUILTINS, INPUTS, Dialogue
+from .dialogue import INPUTS, Dialogue, OutcomeConfirmation, builtin_definitions
 from .execution import Execution, fingerprint
+from .operations import Operations
 from .mcp import MCPGateway
 from .persistence import Store
-from .results import combine_results, evidence
+from .results import collection_paths, combine_results, evidence, evidence_group, final_evidence_view
+from .references import all_references, apply_update, at_path, display_list, handle_order, pending_objects, preview, scoped_preview
+from .runtime import Waiting
+from .parallel import run_read_batch
+from .responses import public_completion, response_labels, response_operations, recovery_search_summary
+from .search import SearchRun, TaskDirective, normalize_keyword, ordered_keywords
+from .resource_index.manager import ResourceIndex
+from .resource_index.resolver import bind_target, resolve as resolve_resource
+from .planning import plan_view, outcome_status, require_delivery
+from .plan_runtime import install_plan, confirm_plan, scheduled_reply, workflow_definition
+from .artifacts import Artifacts, execution_metadata
 
 log = logging.getLogger("flow.dataset_qa")
 
 class DatasetQA:
-    def __init__(self, engine, dialogue=None, gateway=None):
+    def __init__(self, engine, dialogue=None, gateway=None, *, index_policy=None):
         self.store, self.gateway = Store(engine), gateway or MCPGateway()
+        self.artifacts = Artifacts(self.store)
         self.dialogue = dialogue or Dialogue(limits=self.gateway.limits)
         self.owner, self.jobs = uuid4().hex, {}
         self.summaries = {}
+        self.context_windows = {}  # Per-task recovery ceilings; never shared between users/turns.
         self.summary_slot = asyncio.Semaphore(1)
         self.stopping, self.changed = asyncio.Event(), asyncio.Condition()
         self.ticker, self.slots = None, asyncio.Semaphore(8)
+        self.active_mcp_calls = 0
+        self.resources = ResourceIndex(self.store, self.gateway, lambda: self.active_mcp_calls>0, index_policy)
+
+    @asynccontextmanager
+    async def _foreground_mcp(self):
+        self.active_mcp_calls += 1
+        try:
+            yield
+        finally:
+            self.active_mcp_calls -= 1
+            self.resources.wake.set()
 
     async def start(self):
         await asyncio.to_thread(self.store.heartbeat, self.owner, [])
+        self.resources.start()
 
         async def heartbeat():
             while not self.stopping.is_set():
@@ -48,6 +76,7 @@ class DatasetQA:
 
     async def close(self):
         self.stopping.set()
+        await self.resources.close()
         if self.ticker:
             await self.ticker
         for job in list(self.jobs.values()):
@@ -71,10 +100,7 @@ class DatasetQA:
             result["current_stage"] = row["stage"]
         if row["status"] in {"RUNNING", "WAITING_INPUT"}:
             result["available_actions"] = [{"action": "cancel_task", "label": "停止"}]
-        error = json.loads(row["payload"]).get("error")
-        if error:
-            result["error_message"] = error["message"]
-        return result
+        return public_completion(result, json.loads(row["payload"]))
 
     async def list_sessions(self, user, page, size, keyword=""):
         rows, total = await asyncio.to_thread(self.store.list_sessions, user, page, size, keyword)
@@ -164,11 +190,15 @@ class DatasetQA:
                         legacy_result_sent = True
                     value = {"type": "result", "items": [public_result(card) for card in cards],
                         "task_id": tid, "event_seq": cursor}
-                if value["type"]=="done" and value.get("status")=="FAILED" and "code" not in value:
+                if value["type"]=="interaction":
                     saved = await asyncio.to_thread(self.store.task, user, sid, tid)
-                    error = json.loads(saved["payload"]).get("error")
-                    if error:
-                        value.update(code=error.get("error_code", error.get("code")), message=error["message"])
+                    if saved["status"]!="WAITING_INPUT":
+                        continue
+                if value["type"]=="done":
+                    saved = await asyncio.to_thread(self.store.task, user, sid, tid)
+                    if value.get("status")=="WAITING_INPUT" and saved["status"]!="WAITING_INPUT":
+                        continue  # A later cancellation/continuation superseded this checkpoint.
+                    value = public_completion(value, json.loads(saved["payload"]))
                 last_activity = time.monotonic()
                 yield value
                 if value["type"]=="done":
@@ -177,10 +207,7 @@ class DatasetQA:
                 session = await asyncio.to_thread(self.store.session, user, sid)
                 value = {"type": "done", "task_id": tid, "status": task["status"],
                     "version": session["version"], "event_seq": cursor}
-                error = json.loads(task["payload"]).get("error")
-                if error:
-                    value.update(code=error.get("error_code", error.get("code")), message=error["message"])
-                yield value
+                yield public_completion(value, json.loads(task["payload"]))
                 return
             if values:
                 continue  # Drain persisted events without a polling delay.
@@ -217,6 +244,9 @@ class DatasetQA:
             older = await asyncio.to_thread(self.store.memory, user, sid, previous, recent[0]["id"] if recent else None, 24)
             if len(older)<8 or session["active_task_id"] or self.summary_slot.locked():
                 return
+            older = self.dialogue.summary_batch(context.get("summary", ""), older)
+            if not older:
+                return
             async with self.summary_slot, asyncio.timeout(self.gateway.limits.summary_timeout):
                 summary = await self.dialogue.summarize(context.get("summary", ""), older)
             await asyncio.to_thread(self.store.save_summary, user, sid, previous, summary, older[-1]["id"])
@@ -229,36 +259,118 @@ class DatasetQA:
     async def _context(self, user, sid, tid, options):
         session = await asyncio.to_thread(self.store.session, user, sid)
         saved = json.loads(session["context"])
-        context = {key: saved[key] for key in ("memory", "summary", "summary_after", "result_id", "pending", "tools") if key in saved}
+        context = {key: saved[key] for key in ("memory", "summary", "summary_after", "references", "pending", "tools") if key in saved}
         memory = context.setdefault("memory", {})
-        history = await asyncio.to_thread(self.store.memory, user, sid, 0, None, 12, True)
-        older = await asyncio.to_thread(self.store.memory, user, sid, context.get("summary_after", 0), history[0]["id"] if history else None, 24)
+        history = await asyncio.to_thread(self.store.memory, user, sid, 0, None, 12, True, tid)
+        # The summary cursor covers a prefix, not everything outside the recent
+        # window. Keep the adjacent unsummarized gap until a summary commits.
+        # A bounded tail prevents stalled background summaries growing requests
+        # without limit; the extra row detects omissions without counting all history.
+        unsummarized = []
+        if len(history) == 12 and context.get("summary_after", 0) < history[0]["id"]:
+            unsummarized = await asyncio.to_thread(self.store.memory, user, sid,
+                context.get("summary_after", 0), history[0]["id"], 25, True, tid)
+        history_coverage = {"incomplete": len(unsummarized) > 24,
+            "guidance": "If incomplete, earlier unsummarized messages may be absent. Do not infer missing prior requirements; clarify them when needed."}
+        unsummarized = unsummarized[-24:]
+        state = context.setdefault("references", {})
+        last = None
+        if "references" not in saved:
+            last = await asyncio.to_thread(self.store.latest_display, user, sid)
+            if last and (reference := display_list(last)):
+                state["candidates"] = reference
+        source_evidence = []
         if options.result_id:
-            context["result_id"] = options.result_id
-        evidence = await asyncio.to_thread(self.store.results, user, sid)
-        if context.get("result_id"):
-            pinned = await asyncio.to_thread(self.store.results, user, sid, None, context["result_id"])
+            pinned = await asyncio.to_thread(self.store.results, user, sid, None, options.result_id)
             if not pinned:
                 raise QAError("result_not_found", "当前会话中不存在此结果", 404)
-            evidence = [pinned[0], *[c for c in reversed(evidence) if c["result_id"]!=pinned[0]["result_id"]]]
-        else:
-            evidence = list(reversed(evidence))
-        if options.selected_dataset_id:
-            if not any(contains(c.get("data"), options.selected_dataset_id) for c in evidence):
+            if options.result_id not in {ref["result_id"] for ref in all_references(state)}:
+                source_evidence = [evidence(pinned[0], 1800)]
+        selection = options.selected_dataset_id or (memory.get("selected_dataset_id") if "references" not in saved and last else None)
+        issue = None
+        if selection:
+            matches = await asyncio.to_thread(self.store.object_reference, user, sid, selection,
+                all_references(state), options.result_id if options.selected_dataset_id else last["result_id"])
+            if not matches and options.selected_dataset_id and options.result_id:
+                matches = await asyncio.to_thread(self.store.object_reference, user, sid, selection, all_references(state))
+                if matches:
+                    issue = "Explicit selection conflicts with request_source; clarify the intended source before operating."
+            if not matches and options.selected_dataset_id:
                 raise QAError("reference_not_found", "选择不属于当前会话的结果", 404)
+            if len(matches)==1 and not issue:
+                state["current"] = matches[0]
+            elif len(matches)>1 and options.selected_dataset_id:
+                issue = issue or "Explicit selection matches multiple source records; resolve the intended record before operating."
+        if options.selected_dataset_id:
             memory["selected_dataset_id"] = options.selected_dataset_id
-        model_context = {"memory": memory, "pending": context.get("pending"), "summary": context.get("summary", ""),
-            "evidence": [self._evidence(c) for c in evidence[:3]], "history": history}
-        if older:
-            model_context["unsummarized_history"] = older
-        previous = context.pop("pending", None)
+        if not state and last and not source_evidence:
+            source_evidence = [evidence(last, 1800)]
+        model_context = {"memory": {key: value for key, value in memory.items() if key!="selected_dataset_id"},
+            "pending": context.get("pending"), "summary": context.get("summary", ""),
+            "references": await self._reference_view(user, sid, state), "evidence": source_evidence,
+            "history": history, "unsummarized_history": unsummarized, "history_coverage": history_coverage}
+        available_artifacts = await asyncio.to_thread(self.artifacts.recent, user)
+        if available_artifacts:
+            model_context["available_artifacts"] = available_artifacts
+            model_context["artifact_catalog"] = {"tool": "find_artifacts",
+                "guidance": "Owned saved files are searchable across sessions. Recent previews are incomplete; search/page if missing. Resolve ambiguity before selecting."}
+        published = await asyncio.to_thread(self.store.latest_displays, user, sid)
+        if len(published)>1:
+            model_context["published_results"] = evidence_group(published, Operations(),
+                min(2400, self.gateway.limits.context_chars//6))
+        if options.result_id:
+            model_context["request_source"] = options.result_id
+            source = display_list(pinned[0])
+            scoped = preview({"candidates": source} if source else {"current": {"result_id": options.result_id, "path": "", "kind": "object"}},
+                {options.result_id: pinned[0]}, 1200) if source or isinstance(pinned[0].get("data"), dict) else {}
+            for row in scoped.get("candidates", {}).get("items", []):
+                row["handle"] = "source:"+row["handle"].rsplit(":", 1)[-1]
+            if scoped.get("current"):
+                scoped["current"]["handle"] = "source"
+            model_context["request_objects"] = scoped
+        if issue:
+            model_context["references"].pop("current", None)
+            model_context["reference_issue"] = {"message": issue, "identifier": selection, "candidates": matches}
+        previous = context.get("pending")
         if previous:
-            await asyncio.to_thread(self.store.finish, user, sid, previous["task_id"], "COMPLETED")
             payload_parent = previous["task_id"]
+            waiting = await asyncio.to_thread(self.store.task, user, sid, payload_parent)
+            parent_payload = json.loads(waiting["payload"])
+            operations = parent_payload.get("operations", [])
+            if parent_payload.get("diagnostics_exposed"):
+                model_context["response_guard"] = {"labels": parent_payload.get("response_labels", {})}
+            elif any(attempt.get("error") for item in operations for attempt in item.get("attempts", [])):
+                model_context["response_guard"] = {"labels": {item["id"]: item["description"] for item in operations}}
+            if operations:
+                model_context["pending"] = {**previous, "operations": Operations(operations).view()}
+            handles = pending_objects(parent_payload)
+            if handles:
+                ids = list(dict.fromkeys(ref["result_id"] for ref in handles.values()))
+                cards = await asyncio.to_thread(self.store.selected_results, user, sid, ids)
+                model_context["pending"]["objects"] = scoped_preview(handles,
+                    {card["result_id"]: card for card in cards}, min(1800, self.gateway.limits.context_chars//8))
         else:
             payload_parent = None
         await self._write(user, sid, tid, context=context)
         return context, model_context, payload_parent
+
+    async def _reference_view(self, user, sid, state):
+        ids = list(dict.fromkeys(ref["result_id"] for ref in all_references(state)))
+        if not ids:
+            return {}
+        cards = await asyncio.to_thread(self.store.selected_results, user, sid, ids)
+        view = preview(state, {card["result_id"]: card for card in cards}, min(4000, self.gateway.limits.context_chars//4))
+        if any(state.get(key) and key not in view for key in ("current", "candidates")):
+            raise QAError("context_too_large", "对象来源引用超过上下文预算，请缩小请求范围")
+        return view
+
+    async def _validate_references(self, user, sid, state, patch, extra=()):
+        cards = {card["result_id"]: card for card in extra}
+        ids = list(dict.fromkeys(ref["result_id"] for ref in all_references(patch) if ref["result_id"] not in cards))
+        if ids:
+            cards.update((card["result_id"], card) for card in
+                await asyncio.to_thread(self.store.selected_results, user, sid, ids))
+        return apply_update(state, patch, cards)
 
     async def _read_result(self, user, sid, values):
         if values.result_id is None:
@@ -269,15 +381,54 @@ class DatasetQA:
             result = {"items": items}
             if more:
                 result["next_offset"] = values.offset+limit
+            saved = await asyncio.to_thread(self.store.session, user, sid)
+            selected = json.loads(saved["context"]).get("references", {}).get("selected", [])
+            if selected:
+                result.update(selected=selected[values.offset:values.offset+limit], selected_total=len(selected),
+                    selected_handles=["selected:"+str(index+1) for index in range(values.offset, min(len(selected), values.offset+limit))])
+                if values.offset+limit<len(selected):
+                    result["selected_next_offset"] = values.offset+limit
             return result
         cards = await asyncio.to_thread(self.store.results, user, sid, None, values.result_id)
         if not cards:
             raise QAError("result_not_found", "当前会话中不存在此结果", 404)
         data, more = slice_result(cards[0].get("data"), values.path, values.offset, values.limit)
-        data, truncated = project(data, self.gateway.limits.result_chars)
+        original = data
+        count = len(data) if isinstance(data, list) else None
+        field_paths = None
+        budget = self.gateway.limits.result_chars
+        if isinstance(data, dict) and len(encode(data))>budget:
+            field_paths, page = {}, {}
+            for key, value in data.items():
+                pointer = values.path+"/"+str(key).replace("~", "~0").replace("/", "~1")
+                proposed = {**field_paths, key: pointer}
+                if len(encode(proposed))>budget//2:
+                    break
+                field_paths, page = proposed, {**page, key: value}
+            if data and not page:
+                raise QAError("context_too_large", "字段目录超过读取预算，请缩小范围或指定字段路径")
+            more = more or len(page)<len(data)
+            data = page
+            budget = max(4, budget-len(encode(field_paths))-32)
+        page_count = len(data) if isinstance(data, dict) else values.limit
+        data, truncated = project(data, budget)
+        if count is not None and isinstance(data, list):
+            for index, row in enumerate(data):
+                if row in ({}, []) and original[index] not in ({}, []):
+                    data = data[:index]
+                    truncated = True
+                    break  # A budget placeholder is not a consumed source row.
         result = {"result_id": values.result_id, "data": data}
-        if more:
-            result["next_offset"] = values.offset+values.limit
+        if field_paths is not None:
+            result["field_paths"] = field_paths
+        if count is not None:
+            visible = len(data) if isinstance(data, list) else 0
+            if count and not visible:
+                raise QAError("context_too_large", "当前分页内容超过读取预算，请缩小分页或指定字段路径")
+            if more or visible<count:
+                result["next_offset"] = values.offset+visible
+        elif more:
+            result["next_offset"] = values.offset+page_count
         if truncated:
             result["truncated"] = True
         if cards[0].get("content"):
@@ -287,15 +438,77 @@ class DatasetQA:
     def _evidence(self, card):
         return evidence(card, self.gateway.limits.result_chars)
 
-    async def _reply(self, user, sid, tid, messages, definitions, answer=None, phase=None):
+    async def _reply(self, user, sid, tid, messages, definitions, answer=None, phase=None, waiting=None):
+        original_text = answer["text"] if answer is not None else None
+        deadline = asyncio.get_running_loop().time()+self.gateway.limits.model_timeout
+        current = messages
+        if tid in self.context_windows:
+            current = await self._rebuild_context(user, sid, tid, messages, definitions,
+                ceiling=self.context_windows[tid])
+        try:
+            return await self._reply_once(user, sid, tid, current, definitions, answer, phase, waiting, deadline)
+        except QAError as exc:
+            if exc.code!="context_too_large" or (answer is not None and answer["text"]!=original_text):
+                raise
+            rejected_size = (exc.detail or {}).get("input_tokens_estimate")
+            ceiling = min(self.context_windows.get(tid, self.dialogue.input_budget),
+                int(rejected_size*0.8) if rejected_size else self.dialogue.input_budget)
+            bounded = await self._rebuild_context(user, sid, tid, messages, definitions,
+                rejected_size=rejected_size, ceiling=ceiling)
+            if bounded==current:
+                raise exc  # Never send an unchanged rejected input.
+            self.context_windows[tid] = ceiling
+            return await self._reply_once(user, sid, tid, bounded, definitions, answer, phase, waiting, deadline)
+
+    async def _rebuild_context(self, user, sid, tid, messages, definitions, *, rejected_size=None, ceiling=None):
+        ids = []
+        for message in messages:
+            if isinstance(message, ToolMessage) and (message.name or "").startswith("mcp_"):
+                value = json.loads(message.content)
+                if isinstance(value, dict) and value.get("result_id"):
+                    ids.append(value["result_id"])
+        # Ownership and complete snapshots are checked here, outside the model.
+        # Recovery cannot dispatch MCP or change operation state.
+        cards = await asyncio.to_thread(self.store.selected_results, user, sid, list(dict.fromkeys(ids))) if ids else []
+        task = await asyncio.to_thread(self.store.task, user, sid, tid)
+        required = recovery_evidence(json.loads(task["payload"]), cards)
+        try:
+            bounded = self.dialogue.recover(messages, definitions, cards,
+                rejected_size=rejected_size, required=required, ceiling=ceiling)
+        except QAError as exc:
+            log.warning("Context recovery unavailable: task=%s budget=%s", tid, encode(exc.detail or {}))
+            raise
+        log.info("Context rebuilt: task=%s artifacts=%s input_estimate=%s provider_rejection=%s",
+            tid, len(cards), self.dialogue.input_size(bounded, definitions), rejected_size is not None)
+        return bounded
+
+    async def _reply_once(self, user, sid, tid, messages, definitions, answer=None, phase=None, waiting=None, deadline=None):
         started, first_chunk = time.monotonic(), None
         full, buffer, flushed, sent = None, "", time.monotonic(), False
+        deadline = deadline if deadline is not None else asyncio.get_running_loop().time()+self.gateway.limits.model_timeout
         try:
-            async with asyncio.timeout(self.gateway.limits.model_timeout), aclosing(self.dialogue.respond(messages, definitions)) as response:
-                async for chunk in response:
+            async with (waiting.during("仍在整理本轮需要的信息，请稍候。") if waiting else nullcontext()), aclosing(self.dialogue.respond(messages, definitions)) as response:
+                while True:
+                    try:
+                        async with asyncio.timeout_at(deadline):
+                            chunk = await anext(response)
+                    except StopAsyncIteration:
+                        break
+                    except TimeoutError as exc:
+                        raise QAError("model_timeout", "模型响应超时，请稍后重试", 504) from exc
+                    except QAError:
+                        raise
+                    except (ValidationError, json.JSONDecodeError) as exc:
+                        raise QAError("invalid_tool_call", "模型返回的工具参数无法解析", 502) from exc
+                    except Exception as exc:
+                        raise QAError("service_unavailable", "模型服务暂不可用，请稍后重试", 503,
+                            detail={"phase": "model"}) from exc
                     if first_chunk is None:
                         first_chunk = time.monotonic()-started
-                    full = chunk if full is None else full+chunk
+                    try:
+                        full = chunk if full is None else full+chunk
+                    except (ValidationError, ValueError, TypeError) as exc:
+                        raise QAError("invalid_tool_call", "模型返回的工具参数无法解析", 502) from exc
                     if answer is None:
                         continue  # Planning text and tool-call fragments stay internal.
                     content = str(chunk.text)[:max(0, 16000-len(answer["text"]))]
@@ -306,110 +519,1212 @@ class DatasetQA:
                         answer["text"] += content
                         buffer += content
                     if buffer and (not sent or len(buffer)>=40 or time.monotonic()-flushed>=0.1):
-                        await self._write(user, sid, tid, {"type": "message", "text": buffer})
-                        buffer, flushed, sent = "", time.monotonic(), True
-        except TimeoutError as exc:
-            raise QAError("model_timeout", "模型响应超时，请稍后重试", 504) from exc
+                        text, buffer = buffer, ""
+                        await self._write(user, sid, tid, {"type": "message", "text": text})
+                        flushed, sent = time.monotonic(), True
         finally:
             log.info("Model request: task=%s tools=%s final=%s first_chunk=%s elapsed=%.3fs",
                 tid, len(definitions), answer is not None, first_chunk, time.monotonic()-started)
-        if buffer:
-            await self._write(user, sid, tid, {"type": "message", "text": buffer})
-        reply = message_chunk_to_message(full) if full is not None else AIMessage(content="")
-        if reply.invalid_tool_calls:
-            raise QAError("invalid_tool_call", "模型返回的工具参数无法解析，请重新表述请求", 502)
-        return reply
+            if buffer:
+                await self._write(user, sid, tid, {"type": "message", "text": buffer})
+        try:
+            if full is not None:
+                self.dialogue.validate_calls(full)
+            return message_chunk_to_message(full) if full is not None else AIMessage(content="")
+        except (ValidationError, ValueError, TypeError) as exc:
+            raise QAError("invalid_tool_call", "模型返回的工具参数无法解析", 502) from exc
 
-    async def _deliver(self, user, sid, tid, arguments, payload):
+    async def _notice(self, user, sid, tid, answer, text):
+        text = ("\n\n" if answer["text"] else "")+text
+        answer["text"] += text
+        await self._write(user, sid, tid, {"type": "message", "text": text})
+
+    async def _failure_reply(self, user, sid, tid, answer, reason, operations, payload):
+        reason = operations.resolve_error(reason, payload.get("delivery_sources", []))
+        operations = response_labels(operations, payload.get("response_labels"))
+        for item in operations.items:
+            if item.get("inferred") or item["description"] == payload.get("message", "")[:240]:
+                item["description"] = item.get("public_label") or ""
+        required = operations.required
+        subject = required[0].get("public_label") if len(required)==1 else None
+        text = Execution.notice(reason, bool(payload.get("delivery")), subject)
+        if payload.get("delivery") and payload.get("delivery_sources"):
+            cards = await asyncio.to_thread(self.store.selected_results, user, sid, payload["delivery_sources"])
+            facts = recovery_search_summary(operations, cards)
+            if facts:
+                text = facts
+        summary = operations.notice(payload.get("delivery_sources", []))
+        if subject and reason.code=="tool_failed" and not payload.get("delivery"):
+            summary = ""  # The named outcome is already explained in the notice.
+        if not summary and not operations.required:
+            outstanding = list(dict.fromkeys(item["public_label"].strip().rstrip("。.;；") for item in operations.items
+                if item.get("inferred") and item["state"]!="succeeded" and item.get("public_label", "").strip()))
+            if outstanding:
+                summary = "尚待获取："+"；".join(outstanding)+"。"
+        await self._notice(user, sid, tid, answer, text+("\n\n"+summary if summary else ""))
+
+    async def _finish_task(self, user, sid, tid, payload, execution, answer, reason=None):
+        reason = execution.operations.resolve_error(reason, payload.get("delivery_sources", []))
+        error = {"code": reason.status, "error_code": reason.code, "message": Execution.notice(reason)} if reason else None
+        if reason and reason.detail:
+            error["detail"], _ = project(reason.detail, 1200)
+        await asyncio.to_thread(self.store.finish, user, sid, tid, "FAILED" if reason else "COMPLETED",
+            message=answer["text"], error=error)
+
+    @staticmethod
+    def _infer_delivery_goal(operations):
+        """A native receipt is not automatically an independently requested artifact.
+
+        Without declared outcomes, explicit delivery can confirm one unambiguous
+        terminal operation. Provenance identifies prerequisites, never call order.
+        Independent outcomes still need a semantic declaration.
+        """
+        if operations.required:
+            return
+        candidates = [item for item in operations.items if item.get("inferred")]
+        consumed = {item["target"]["result_id"] for item in candidates if item.get("target")}
+        terminal = [item for item in candidates if not consumed.intersection(operations.result_ids(item))]
+        if len(terminal)==1:
+            terminal[0]["required"] = True
+        elif terminal:
+            raise QAError("invalid_delivery", "存在多个独立成果，请明确它们分别满足的用户目标", detail={
+                "guidance": "For multiple outcomes load and submit remember.plan; retain existing source references so runtime can reuse successful receipts. For one advisory outcome use remember.goals and eligible deliver_results.confirmations. Do not re-execute already satisfied work.",
+                "candidates": [{"tool": item.get("capability"), "object": item.get("target")} for item in terminal]})
+
+    @staticmethod
+    def _definitions(definitions, tools, execution):
+        """Expose grounded choices for ambiguous calls and late outcome confirmation."""
+        result = []
+        visible = {definition["function"]["name"] for definition in definitions}
+        confirmations = execution.operations.confirmable({card["result_id"] for card in execution.cards.values()})
+        for definition in definitions:
+            definition = workflow_definition(definition, tools.loaded, visible)
+            if definition["function"]["name"]=="deliver_results" and confirmations:
+                # The model reviews semantic sufficiency; the runtime validates
+                # provenance. Offering this explicit association avoids both a
+                # second MCP execution and guessing by capability alone.
+                definition = deepcopy(definition)
+                item = OutcomeConfirmation.model_json_schema()
+                item["properties"]["goal"]["enum"] = list(confirmations)
+                item["properties"]["goal"]["description"] += " Choices: "+encode([
+                    {"goal": key, "description": execution.operations.get(key)["description"], "result_ids": ids}
+                    for key, ids in confirmations.items()])
+                item["properties"]["result_ids"]["items"]["enum"] = list(dict.fromkeys(
+                    rid for ids in confirmations.values() for rid in ids))
+                item["properties"]["result_ids"]["uniqueItems"] = True
+                definition["function"]["parameters"] = {"type": "object", "additionalProperties": False,
+                    "properties": {"confirmations": {"type": "array", "minItems": 1, "maxItems": len(confirmations),
+                        "items": item}}, "required": ["confirmations"]}
+            tool = tools.loaded.get(definition["function"]["name"])
+            if tool is not None and adapted(tool):
+                capability = {"server": tool.server, "name": tool.name}
+                goals = [item for item in execution.operations.required if item.get("capability")==capability]
+                if len(goals)>1:
+                    choices = [item for item in goals if item["id"] not in execution.blocked]
+                    if not choices:
+                        continue
+                    definition = deepcopy(definition)
+                    definition["function"]["parameters"].setdefault("properties", {})[GOAL] = {
+                        "type": "string", "enum": [item["id"] for item in choices],
+                        "description": "Choose the supplied outcome served by this call: "+encode(
+                            [{"id": item["id"], "description": item["description"]} for item in choices])}
+            result.append(definition)
+        return result
+
+    async def _deliver(self, user, sid, tid, arguments, payload, execution=None, partial=False, confirm=False):
+        if execution is not None and not partial:
+            require_delivery(payload.get("plan"), execution.operations, execution.cards.values())
         values = INPUTS["deliver_results"][0].model_validate(arguments)
         result_ids = list(dict.fromkeys(values.result_ids))
+        operations = Operations(execution.operations.items) if execution is not None else None
+        if values.confirmations and operations is None:
+            raise QAError("invalid_delivery", "确认已有结果需要本轮的执行证据")
+        if operations is not None:
+            available = {card["result_id"] for card in execution.cards.values()}
+            if values.confirmations:
+                operations.confirm([value.model_dump() for value in values.confirmations], available)
+            if confirm:
+                self._infer_delivery_goal(operations)
+            if "result_ids" not in values.model_fields_set:
+                result_ids = operations.delivery_ids()
+            try:
+                operations.validate_delivery(result_ids, partial)
+            except QAError as exc:
+                # Delivery is atomic: the clone's confirmations are discarded on
+                # rejection. Recovery must advertise the original choices, or
+                # partial confirmations alternate forever between pending goals.
+                choices = execution.operations.confirmable(available)
+                if choices:
+                    detail = dict(exc.detail or {})
+                    detail["pending"] = [item["id"] for item in execution.operations.required
+                        if item["state"] in {"pending", "running"}]
+                    detail.update(confirmations=[{"goal": key, "result_ids": ids} for key, ids in choices.items()],
+                        guidance="No confirmations from this rejected delivery were committed. Review the available evidence, then submit all applicable confirmations together as confirmations=[{goal: supplied_goal, result_ids: selected_successful_ids}]. Each selected receipt must satisfy its outcome. Otherwise execute genuinely missing work before delivery. An unchanged empty delivery call cannot resolve pending outcomes; do not rerun already satisfied MCP operations.")
+                    raise QAError(exc.code, "已有成功结果尚未与后补目标关联，请明确确认其满足的目标", exc.status, detail=detail) from exc
+                raise
         cards = await asyncio.to_thread(self.store.selected_results, user, sid, result_ids)
-        if values.merge_path is not None:
+        if any("resource" in card for card in cards):
+            raise QAError("invalid_delivery", "文件定位来源不能作为内容查询结果交付，请先执行所需工具")
+        patch = values.references.model_dump(exclude_unset=True) if values.references else {}
+        paths = values.merge_path
+        combined, lineage = [], {}
+        search_ids = {rid for item in operations.items if item.get("search") for rid in operations.result_ids(item)} if operations else set()
+
+        def merge(group, pointers, result_id):
+            sources = {}
+            card = combine_results(group, pointers, result_id, values.title, sources)
+            combined.append(card)
+            lineage[result_id] = sources
+            if (candidate := patch.get("candidates")) and candidate["result_id"] in {value["result_id"] for value in group}:
+                pointer = pointers[candidate["result_id"]] if isinstance(pointers, dict) else pointers
+                if candidate.get("path", "")== (pointer.get("path") if isinstance(pointer, dict) else pointer):
+                    patch["candidates"] = {**candidate, "result_id": result_id, "path": ""}
+            return card
+
+        if paths is None and (len(cards)>1 or search_ids.intersection(result_ids)):
+            if execution is None:
+                raise QAError("invalid_delivery", "自动汇总需要本轮操作及执行来源")
+            try:
+                paths = collection_paths(cards, operations)
+            except QAError as exc:
+                if exc.code!="invalid_delivery":
+                    raise
+                # Presentation compatibility is not execution validity. Independent
+                # outcomes (including random samples) retain their own artifacts.
+                paths = None
+        if paths is not None:
             if not cards:
                 raise QAError("invalid_delivery", "合并结果时必须选择已保存的结果")
-            cards = [combine_results(cards, values.merge_path, tid+":delivery", values.title)]
+            if execution is not None and len({card.get("view_type") for card in cards})>1:
+                raise QAError("invalid_delivery", "不同展示类型不能合并为一个结果；请保留必要产物并准确说明尚未完成的交付")
+            cards = [merge(cards, paths, tid+":delivery")]
+        elif search_ids.intersection(result_ids):
+            # Independent outcomes can have incompatible presentation types.
+            # Still consolidate each discovery's own pages, keeping unrelated
+            # artifacts and their order intact. Ordinals then address one list.
+            replacements, consumed = {}, set()
+            for item in operations.items:
+                ids = set((item.get("search") or {}).get("result_ids", []))
+                group = [card for card in cards if card["result_id"] in ids-consumed]
+                if not group:
+                    continue
+                pointers = collection_paths(group, operations)
+                replacements[group[0]["result_id"]] = merge(group, pointers, tid+":delivery:"+str(len(combined)))
+                consumed.update(card["result_id"] for card in group)
+            cards = [replacements.get(card["result_id"], card) for card in cards
+                if card["result_id"] not in consumed or card["result_id"] in replacements]
+        if cards and "candidates" not in patch:
+            candidates = [candidate for card in cards if (candidate := display_list(card))]
+            if len(candidates)==1:
+                patch["candidates"] = candidates[0]
+            elif len(candidates)>1:
+                # There is no single ordinal list when several lists are shown.
+                # A later request must use its source card or resolve the scope.
+                patch["candidates"] = None
+        if patch.get("candidates") and patch["candidates"]["result_id"] not in {card["result_id"] for card in cards}:
+            raise QAError("invalid_parameters", "候选列表必须来自本次实际交付的结果")
+        if patch:
+            saved = await asyncio.to_thread(self.store.session, user, sid)
+            await self._validate_references(user, sid, json.loads(saved["context"]).get("references", {}), patch, cards)
         if len(encode({"items": [public_result(card) for card in cards]}).encode("utf-8")) > self.gateway.limits.result_bytes:
             raise QAError("result_too_large", "展示结果超过运行预算，请缩小交付范围")
-        if values.merge_path is not None:
-            await self._write(user, sid, tid, card=cards[0])
+        for card in combined:
+            await self._write(user, sid, tid, card=card)
         payload["delivery"] = [card["result_id"] for card in cards]
+        if lineage:
+            payload["delivery_lineage"] = lineage
+        if execution is not None:
+            payload["delivery_sources"] = result_ids
+            payload["operations"] = operations.items
+        if patch:
+            payload["references"] = patch
         await self._write(user, sid, tid, payload=payload)
+        if execution is not None:
+            execution.operations = operations
         return {"result_ids": payload["delivery"]}
 
     async def _fallback_delivery(self, user, sid, tid, payload, execution, required=False):
         if "delivery" in payload:
             return
-        cards = {card["result_id"]: card for card in execution.cards.values()}
-        if len(cards)==1:
-            await self._deliver(user, sid, tid, {"result_ids": list(cards)}, payload)
+        cards = execution.operations.delivery_ids(partial=not required)
+        if cards:
+            try:
+                await self._deliver(user, sid, tid, {"result_ids": cards}, payload, execution, partial=not required)
+            except QAError as exc:
+                if required or exc.code!="invalid_delivery":
+                    raise
+        elif not cards and execution.operations.required and all(item["output"]=="answer" for item in execution.operations.required):
+            await self._deliver(user, sid, tid, {"result_ids": []}, payload, execution, partial=not required)
+        elif payload.get("plan") and execution.operations.required and all(
+                item["state"] == "unavailable" for item in execution.operations.required):
+            await self._deliver(user, sid, tid, {"result_ids": []}, payload, execution, partial=not required)
         elif required:
             raise QAError("invalid_delivery", "未明确选择需要展示的结果；原始工具结果已保存")
 
-    async def _builtin(self, user, sid, tid, name, arguments, tools, context):
+    async def _context_response(self, user, sid, tid, arguments, payload, execution, tools):
+        values = INPUTS["respond_from_context"][0].model_validate(arguments)
+        if execution.operations.items or execution.cards or execution.failures:
+            raise QAError("invalid_parameters", "本轮已有执行任务，请先完成或准确交付其结果，不能改为未执行答复")
+        ids = list(dict.fromkeys(values.result_ids))
+        if ids:
+            await asyncio.to_thread(self.store.selected_results, user, sid, ids)
+        if values.mode=="unsupported" and tools.servers and not tools.loaded:
+            raise QAError("invalid_parameters", "请先查看相关服务的能力定义，再说明当前能力限制")
+        payload["response_basis"] = {"mode": values.mode, "reason": values.reason,
+            "result_ids": ids, "executed": False}
+        if values.mode=="unsupported":
+            payload["response_basis"]["available_capabilities"] = [
+                {"server": tool.server, "name": tool.name, "description": tool.description[:400]}
+                for tool in tools.loaded.values()]
+        await self._write(user, sid, tid, payload=payload)
+        return {"ready": True, "executed": False, "evidence_ids": ids}
+
+    async def _save_tool_result(self, user, sid, tid, tool, output, operation_id, key, result_id, execution, payload, arguments=None):
+        descriptor = profile(tool)
+        marker = (key, fingerprint(output.payload()))
+        card = execution.cards.get(marker)
+        created = card is None
+        if created:
+            metadata = tool.meta.get("piflow", {})
+            view = metadata.get("view_type", "tool_result") if isinstance(metadata, dict) else "tool_result"
+            card = {"result_id": result_id, "view_type": view,
+                "title": f"{tool.server} · {tool.title}", **output.payload()}
+            if spec := descriptor.artifact:
+                aid = await asyncio.to_thread(self.artifacts.register, user, sid, card, tool, spec)
+                if aid:
+                    card["file_artifact"] = aid
+        execution.operations.finish(operation_id, key, result_id=card["result_id"])
+        self._register_objects(tool, card, payload)
+        if payload.get("plan"):
+            payload["plan"]["acceptance"] = outcome_status(payload["plan"], execution.operations,
+                [*execution.cards.values(), card])
+        await self._write(user, sid, tid, card=card if created else None, payload=payload)
+        execution.cards[marker] = card
+        execution.failures.pop(operation_id or key, None)
+        operation = execution.operations.get(operation_id) or {}
+        if created and arguments is not None and descriptor.directory:
+            try:
+                dataset = await self._target_record(user, sid, operation.get("target"))
+                indexed = await self.resources.observe(user, tool, arguments, output.data, dataset)
+                if indexed is not None:
+                    # A newly completed prerequisite changes the evidence.
+                    # Earlier negative location lookups must not mask it.
+                    payload.pop("resource_lookups", None)
+                    await self._write(user, sid, tid, payload=payload)
+            except Exception as exc:
+                # Indexing is auxiliary; the original MCP artifact stays valid.
+                log.warning("Directory index observation deferred: code=%s", getattr(exc, "code", type(exc).__name__))
+        log.info("Outcome recorded: task=%s operation=%s result=%s signature=%s required=%s inferred=%s",
+            tid, operation_id, card["result_id"], key[:12], operation.get("required", True), operation.get("inferred", False))
+        return card, created
+
+    async def _invoke_mcp(self, user, tid, key, tool, arguments, tools, artifact_deadline, *, isolated=False):
+        """Apply the same authorization and execution identity to every dispatch."""
+        descriptor = profile(tool)
+        async with self._foreground_mcp():
+            metadata = None
+            try:
+                if descriptor.artifact:
+                    if descriptor.artifact.consume:
+                        await asyncio.to_thread(self.artifacts.authorize, user, tool.server,
+                            arguments[descriptor.artifact.consume])
+                    if descriptor.artifact.execution_context:
+                        metadata = execution_metadata(user, tid+":"+key, arguments,
+                            artifact_deadline-time.monotonic())
+            except QAError as exc:
+                exc.detail = {**(exc.detail if isinstance(exc.detail, dict) else {}), "dispatched": False}
+                raise
+            invoke = tools.call_isolated if isolated else tools.call
+            return await invoke(tool.alias, arguments, **({"metadata": metadata} if metadata else {}))
+
+    async def _parallel_reads(self, user, sid, tid, calls, bindings, tools, execution, payload, first_result, phase, waiting, *, artifact_deadline):
+        """Only independent, fully validated, read-only/idempotent work overlaps.
+
+        Reserve calls and persist running receipts before dispatch. Each completed
+        result is then persisted serially, even while another read is still waiting.
+        """
+        if len(calls)<2 or self.gateway.limits.max_parallel_reads<2 or execution.calls+len(calls)>self.gateway.limits.max_calls:
+            return {}
+        proposed, specs, outcomes = Operations(execution.operations.items), {}, {}
+        identities, operation_ids = set(), set()
+        for index, call in enumerate(calls):
+            tool = tools.loaded.get(call["name"])
+            args, error, _ = execution.prepared.get(call["id"], (None, None, None))
+            operation_id = bindings.get(call["id"])
+            if (execution.operations.get(operation_id) or {}).get("search"):
+                return {}  # Discovery owns sequential, early-stopping pagination.
+            if not Execution.reusable(tool) or args is None or error or not operation_id or operation_id in operation_ids:
+                return {}
+            key = fingerprint([operation_id, call["name"], args])
+            invocation = fingerprint([tool.server, tool.name, args])
+            if invocation in identities or execution.completed(key) or proposed.receipt(invocation, operation_id):
+                return {}
+            descriptor = profile(tool)
+            presentation = ({"family": tool.server+"/"+tool.name, "kind": "collection", "path": descriptor.collection}
+                if descriptor.collection is not None else {"family": tool.server+"/"+tool.name, "kind": "object", "path": descriptor.object}
+                if descriptor.object is not None else None)
+            try:
+                proposed.start(operation_id, key, {"server": tool.server, "name": tool.name}, True, invocation, presentation)
+            except QAError:
+                return {}  # Serial handling retains the precise validation feedback.
+            specs[call["id"]] = (operation_id, key, args, f"{tid}:{first_result+index}")
+            identities.add(invocation)
+            operation_ids.add(operation_id)
+        execution.operations = proposed
+        payload["operations"] = proposed.items
+        execution.calls += len(calls)
+        await phase("execute", f"正在并行查询 {len(calls)} 项独立信息", payload=payload)
+
+        async def execute(call):
+            _, key, arguments, _ = specs[call["id"]]
+            return await self._invoke_mcp(user, tid, key, tools.loaded[call["name"]], arguments, tools,
+                artifact_deadline, isolated=True)
+
+        async def persist(call, result, error):
+            operation_id, key, args, result_id = specs[call["id"]]
+            if error is not None:
+                execution.operations.finish(operation_id, key, error=error)
+                execution.failures[operation_id] = error
+                await self._write(user, sid, tid, payload=payload)
+                outcomes[call["id"]] = {"error": error}
+            else:
+                tool, output = result
+                card, _ = await self._save_tool_result(user, sid, tid, tool, output, operation_id, key,
+                    result_id, execution, payload, args)
+                outcomes[call["id"]] = {"card": card}
+
+        async with waiting.during("正在等待并行查询返回，已完成的信息会及时保存。"):
+            await run_read_batch(calls, execute, persist, self.gateway.limits.max_parallel_reads)
+        return outcomes
+
+    async def _fast_delivery(self, user, sid, tid, payload, execution, context):
+        """Skip selection only for an unambiguous, fully satisfied atomic request."""
+        if payload.get("plan"):
+            try:
+                require_delivery(payload["plan"], execution.operations, execution.cards.values())
+            except QAError:
+                return False
+        goals = execution.operations.required
+        if any(item.get("search") and not item["search"]["done"] for item in execution.operations.items):
+            return False
+        if execution.finalizing and goals and all(item.get("planned") and item["output"]=="result" for item in goals) and not context.get("reference_issue"):
+            for item in goals:
+                cards = [card for card in execution.cards.values() if card["result_id"] in execution.operations.result_ids(item)]
+                surfaces = [at_path(card.get("data"), surface["path"]) for card in cards if (surface := display_list(card))]
+                if surfaces and not any(surfaces) and not item.get("direct") and not (item.get("search") or {}).get("done"):
+                    return False  # An empty retrieval deserves semantic review, not automatic closure.
+            try:
+                await self._deliver(user, sid, tid, {}, payload, execution)
+                log.info("Runtime delivery: task=%s goals=%s", tid, len(goals))
+                return True
+            except QAError as exc:
+                if exc.code!="invalid_delivery":
+                    raise
+                return False
+        if not execution.finalizing or len(execution.operations.items)!=1 or execution.failures or context.get("reference_issue"):
+            return False
+        item = execution.operations.items[0]
+        ids = execution.operations.result_ids(item)
+        if not item.get("direct") or item["output"]!="result" or len(ids)!=1:
+            return False
+        card = next((card for card in execution.cards.values() if card["result_id"]==ids[0]), None)
+        if card is None:
+            return False
+        current = context.get("references", {}).get("current")
+        if item.get("target"):
+            if item["target"]!=current:
+                return False  # Let the model ground an explicit focus switch first.
+        else:
+            surface = display_list(card)
+            rows = at_path(card.get("data"), surface["path"]) if surface else None
+            if current or len(execution.cards)!=1 or not isinstance(rows, list) or len(rows)==1 or any(not isinstance(row, dict) for row in rows):
+                return False
+        await self._deliver(user, sid, tid, {"result_ids": ids}, payload, execution)
+        log.info("Direct delivery: task=%s operation=%s", tid, item["id"])
+        return True
+
+    async def _search(self, user, sid, tid, tool, operation_id, tools, execution, payload, results, phase, waiting):
+        """Run a supplied keyword plan without extra model bookkeeping rounds.
+
+        Each actual page retains its normal receipt and artifact. The gateway
+        alone performs transport retries; a retry never advances search state.
+        The caller has already reserved the first business call budget slot.
+        """
+        operation = execution.operations.get(operation_id)
+        search, descriptor = SearchRun(operation["search"]), profile(tool)
+        first, last = True, None
+        while (arguments := search.arguments()) is not None:
+            try:
+                tools.validate(tool.alias, arguments)
+            except QAError as exc:
+                if exc.code=="invalid_parameters" and search.state["page"]>1:
+                    # Only the page number changed since the validated plan.
+                    # A schema pagination bound ends this keyword locally.
+                    search.close_keyword()
+                    await self._write(user, sid, tid, payload=payload)
+                    continue
+                raise
+            if not first:
+                if execution.calls>=self.gateway.limits.max_calls:
+                    raise QAError("step_limit", "本轮查询预算已用完，已取得的候选结果会保留")
+                execution.calls += 1
+            first = False
+            key = fingerprint([operation_id, tool.alias, arguments])
+            invocation = fingerprint([tool.server, tool.name, arguments])
+            started = time.monotonic()
+            try:
+                # Recover a persisted page only when it belongs to this outcome;
+                # never reuse a page belonging to an independent new request.
+                receipt = execution.operations.receipt(invocation, operation_id)
+                last = next((card for card in execution.cards.values()
+                    if receipt and card["result_id"]==receipt.get("result_id")), None)
+                if last is None:
+                    execution.operations.start(operation_id, key, {"server": tool.server, "name": tool.name},
+                        execution.reusable(tool), invocation, presentation={"family": tool.server+"/"+tool.name,
+                            "kind": "collection", "path": descriptor.collection, "identity": descriptor.search.identity})
+                    payload["operations"] = execution.operations.items
+                    await phase("execute", "正在检索数据集", payload=payload)
+                    async with waiting.during("正在获取候选数据集，收到结果后会继续整理。"), self._foreground_mcp():
+                        _, output = await tools.call(tool.alias, arguments)
+                    search.rows(output.data, descriptor.collection)
+                    last, created = await self._save_tool_result(user, sid, tid, tool, output,
+                        operation_id, key, f"{tid}:{results}", execution, payload, arguments)
+                    results += int(created)
+                    payload["result_sequence"] = results
+                else:
+                    execution.operations.reuse(operation_id, key, receipt)
+                search.record(last.get("data"), descriptor.collection, last["result_id"])
+                payload["operations"] = execution.operations.items
+                await self._write(user, sid, tid, payload=payload)
+                log.info("Search progress: task=%s operation=%s keyword=%s page=%s unique=%s completed_keywords=%s stop=%s elapsed=%.3fs",
+                    tid, operation_id, arguments[descriptor.search.query], arguments.get(descriptor.search.page, 1),
+                    len(search.state["records"]), len(search.state["completed"]), search.state["stop"], time.monotonic()-started)
+            except QAError as exc:
+                execution.operations.finish(operation_id, key, error=exc)
+                await self._write(user, sid, tid, payload=payload)
+                raise
+        if last is None:
+            last = next((card for card in reversed(execution.cards.values())
+                if card["result_id"] in search.state["result_ids"]), None)
+        value = self._evidence(last) if last else {}
+        return {**value, "search": search.view()}, results
+
+    async def _object_index(self, user, sid, context, payload, requested=()):
+        """Short handles are a view of owned sources, never model-created IDs."""
+        state = context.get("references", {})
+        handles = dict(payload.get("objects", {}))
+        for handle in requested:
+            if isinstance(handle, str) and handle.startswith("artifact-") and handle not in handles:
+                handles[handle] = await asyncio.to_thread(self.artifacts.reference, user, sid, handle)
+                payload.setdefault("objects", {})[handle] = handles[handle]
+        def indices(rows, prefix):
+            wanted = set(range(min(100, len(rows))))
+            for handle in requested:
+                if isinstance(handle, str) and handle.startswith(prefix+":"):
+                    ordinal = handle[len(prefix)+1:]
+                    if ordinal.isascii() and ordinal.isdecimal() and len(ordinal)<=9:
+                        index = int(ordinal)-1
+                        if 0<=index<len(rows) and str(index+1)==ordinal:
+                            wanted.add(index)
+            return sorted(wanted)
+        if payload.get("resume") is True:
+            handles.update(payload.get("pending_objects", {}))
+        if state.get("current"):
+            handles["current"] = state["current"]
+        handles.update(("selected:"+str(index+1), ref) for index, ref in enumerate(state.get("selected", [])))
+        if candidate := state.get("candidates"):
+            cards = await asyncio.to_thread(self.store.selected_results, user, sid, [candidate["result_id"]])
+            rows = at_path(cards[0].get("data"), candidate.get("path", ""))
+            handles.update(("candidate:"+str(index+1), {**candidate, "path": candidate.get("path", "")+"/"+str(index)})
+                for index in indices(rows, "candidate") if isinstance(rows[index], dict))
+        if source_id := payload.get("params", {}).get("result_id"):
+            cards = await asyncio.to_thread(self.store.selected_results, user, sid, [source_id])
+            card = cards[0]
+            if surface := display_list(card):
+                rows = at_path(card.get("data"), surface["path"])
+                handles.update(("source:"+str(index+1), {**surface, "path": surface["path"]+"/"+str(index)})
+                    for index in indices(rows, "source") if isinstance(rows[index], dict))
+            elif isinstance(card.get("data"), dict):
+                handles["source"] = {"result_id": source_id, "path": "", "kind": "object"}
+            if handles.get("current", {}).get("result_id")!=source_id:
+                handles.pop("current", None)
+                if "source" in handles:
+                    handles["current"] = handles["source"]
+        return handles
+
+    async def _target_record(self, user, sid, ref):
+        if ref is None:
+            return None
+        cards = await asyncio.to_thread(self.store.selected_results, user, sid, [ref["result_id"]])
+        value = at_path(cards[0].get("data"), ref.get("path", ""))
+        if not isinstance(value, dict):
+            raise QAError("invalid_parameters", "所选对象须对应完整的来源记录")
+        return value
+
+    def _register_objects(self, tool, card, payload):
+        descriptor = profile(tool)
+        collection = descriptor.collection is not None
+        path = descriptor.collection if descriptor.collection is not None else descriptor.object
+        if path is None and (surface := display_list(card)):
+            path, collection = surface["path"], True
+        if path is None:
+            return []
+        return self._register_source_objects(card, payload, path, collection)
+
+    def _register_source_objects(self, card, payload, path, collection, offset=0, limit=20):
+        try:
+            value = at_path(card.get("data"), path)
+        except QAError:
+            return []  # Output shape drift is not permission to invent an object.
+        rows = list(enumerate(value[offset:offset+limit], offset)) if collection and isinstance(value, list) else [(None, value)]
+        handles = payload.setdefault("objects", {})
+        result = []
+        for index, row in rows:
+            if not isinstance(row, dict):
+                continue
+            ref = {"result_id": card["result_id"], "path": path+("/"+str(index) if index is not None else ""), "kind": "object"}
+            handle = next((key for key, saved in handles.items() if saved==ref), None)
+            if handle is None:
+                handle = "object:"+str(len(handles)+1)
+                handles[handle] = ref
+            result.append({"handle": handle, "path": ref["path"]})
+        return result
+
+    async def _prepare_operations(self, user, sid, tid, reply, tools, execution, payload, context, model_context=None, scheduled=None):
+        """Accept native actions independently; runtime owns associations and IDs."""
+        native = [call for call in reply.tool_calls if call["name"] in tools.loaded]
+        memory = [INPUTS["remember"][0].model_validate(call["args"]) for call in reply.tool_calls if call["name"]=="remember"]
+        plans = [value.plan for value in memory if value.plan is not None]
+        if plans:
+            if (len(plans) != 1 or any(call["name"] != "remember" for call in reply.tool_calls)
+                    or any(value.goals or value.operations or value.calls or value.resume is not None for value in memory)):
+                raise QAError("invalid_parameters", "请单独提交完整计划，核对后由程序执行步骤")
+        if any(call["name"] == "review_plan" for call in reply.tool_calls) and len(reply.tool_calls) != 1:
+            raise QAError("invalid_parameters", "计划核对须使用已保存的当前版本，不能同时修改或执行")
+        if payload.get("plan") and not scheduled:
+            if native or any(value.goals or value.operations or value.calls for value in memory):
+                raise QAError("invalid_parameters", "已有执行计划，请修订必要步骤而非绕过计划重复调用工具", detail={
+                    "pending_steps": [item.get("plan_step") for item in execution.operations.items
+                        if item.get("planned") and item["state"] == "pending"],
+                    "guidance": "Copy context.plan.editable into remember.plan and change only the unresolved step's object/inputs or business arguments. Keep completed steps and the requested output format. Runtime will execute the repaired step; do not submit native MCP calls or legacy goals/calls."})
+        if not scheduled and any(profile(tools.loaded[call["name"]]).plan_required for call in native):
+            payload["planning"] = True
+            raise QAError("planning_required", "此操作通过计划执行，请登记本轮步骤", detail={
+                "guidance": "Submit remember.plan={steps:[{key,tool,arguments,object?}]} for the CURRENT request. Use object=source_step_key for file dependencies. Include the requested final format. Runtime derives kinds and producers; no MCP operation has run."})
+        if len(native)>1 and any(isinstance(call["args"].get(TASK), dict)
+                and call["args"][TASK].get("complete_request") is True for call in native):
+            raise QAError("invalid_parameters", "声明完成整个请求的操作不能同时追加其他MCP调用", detail={
+                "guidance": "Choose the one capability that completes this request. For genuinely multiple requested outcomes, declare those outcomes and mark each intermediate call complete_request=false."})
+        asking = any(call["name"]=="request_input" for call in reply.tool_calls)
+        execution.prepared = {}
+        if not native and not memory and not (context.get("pending") and asking):
+            return {}
+        original_operations, original_cards = execution.operations, dict(execution.cards)
+        original_references = deepcopy(context.get("references", {}))
+        original_pending, original_resume = deepcopy(context.get("pending")), payload.get("resume")
+        legacy = any(value.operations is not None or value.calls is not None or value.resume is not None for value in memory)
+        bindings = await self._prepare_legacy_operations(user, sid, tid, reply, tools, execution, payload, context) if legacy else {}
+        bindings.update(scheduled or {})
+        requested = [call["args"].get(OBJECT) for call in native]
+        requested.extend(value.focus for value in memory)
+        requested.extend(handle for value in memory for handle in value.selected or [])
+        requested.extend(goal.object for value in memory for goal in value.goals or [])
+        handles = await self._object_index(user, sid, context, payload, requested)
+        continuation = [value.continuation for value in memory if value.continuation is not None]
+        if len(set(continuation))>1:
+            raise QAError("invalid_parameters", "同一轮只能选择继续待补充任务或发起新请求")
+        resume, inherited = payload.get("resume"), None
+        if not legacy and payload.get("parent_task_id") and resume is None and (native or plans or any(value.goals for value in memory) or continuation or asking):
+            parent = await asyncio.to_thread(self.store.task, user, sid, payload["parent_task_id"])
+            if parent["status"]!="WAITING_INPUT":
+                if continuation and continuation[0]=="continue":
+                    raise QAError("invalid_parameters", "待补充任务已经结束，请作为新请求处理")
+                resume = False  # A reference to a completed task is not a pending question.
+            elif not continuation:
+                raise QAError("invalid_parameters", "请先区分这是补充上次问题还是独立的新请求", detail={
+                    "guidance": "Set remember.continuation to continue or new before or with the native action. No operation IDs or calls mapping is needed."})
+            else:
+                resume = continuation[0]=="continue"
+            if resume:
+                inherited = json.loads(parent["payload"])
+                restored = pending_objects(inherited)
+                if restored:
+                    await self._validate_references(user, sid, {}, {"selected": list(restored.values())})
+                    handles.update(restored)
+        elif continuation and resume is not None and (continuation[0]=="continue")!=resume:
+            raise QAError("invalid_parameters", "本轮与待补充任务的关系已经确定，不能中途切换")
+        reference_issue = (model_context or {}).get("reference_issue")
+        if reference_issue:
+            handles.pop("current", None)
+
+        def resolve(handle):
+            if not isinstance(handle, str) or handle not in handles:
+                raise QAError("invalid_parameters", "请选择已提供的对象，或先获取候选对象", detail={"object": handle, "available": list(handles)[:12]})
+            return handles[handle]
+
+        records = {}
+
+        async def source(ref):
+            if ref is None:
+                return None
+            key = (ref["result_id"], ref.get("path", ""))
+            if key not in records:
+                records[key] = await self._target_record(user, sid, ref)
+            return records[key]
+
+        async def same_target(tool, left, right):
+            left = await bind_target(self, user, sid, tool, profile(tool), left)
+            right = await bind_target(self, user, sid, tool, profile(tool), right)
+            if left==right:
+                return True
+            binding = profile(tool).bind
+            if left is None or right is None or not binding:
+                return False
+            a, b = inputs(tool, {}, await source(left)), inputs(tool, {}, await source(right))
+            return all(same_identity(a.get(key), b.get(key)) for key in binding)
+
+        # A focus-only response can precede execution. No co-emission is needed.
+        focus = None
+        has_focus = False
+        for value in memory:
+            if "focus" in value.model_fields_set:
+                focus, has_focus = resolve(value.focus) if value.focus else None, True
+        if has_focus:
+            state = await self._validate_references(user, sid, context.get("references", {}), {"current": focus})
+            context["references"] = state
+            if focus:
+                handles["current"] = focus
+            else:
+                handles.pop("current", None)
+
+        if not legacy:
+            goals = [goal for value in memory for goal in value.goals or []]
+            operations = Operations(inherited.get("operations", []) if inherited else execution.operations.items)
+            if goals and any(item.get("search") and not item["search"]["done"] for item in operations.items):
+                raise QAError("invalid_parameters", "本次检索目标已登记，请继续其关键词计划，无需再次登记目标", detail={
+                    "guidance": "Continue the existing discovery with its remaining keywords. Do not replace or re-register its outcome; declare additional independent goals after this discovery completes."})
+            if goals and not any(item.get("planned") for item in operations.items):
+                for item in operations.items:
+                    if "capability" in item:
+                        item["required"] = False
+            for goal in goals:
+                tool = resolve_tool(goal.tool, tools.loaded)
+                target = resolve(goal.object) if goal.object else handles.get("current") if profile(tool).bind else None
+                for item in operations.items:
+                    if item.get("capability")=={"server": tool.server, "name": tool.name} and await same_target(tool, item.get("target"), target):
+                        target = item.get("target")
+                        break
+                operations.register(goal.description, {"server": tool.server, "name": tool.name}, target, goal.output, planned=True)
+            execution.operations = operations
+
+        if plans:
+            if inherited and inherited.get("plan"):
+                payload["plan"] = deepcopy(inherited["plan"])
+            await install_plan(self, user, sid, plans[0], tools, execution, payload, context)
+
+        execution.prepared = {}
+        keyword_history = None
+        for call in native:
+            tool, arguments = tools.loaded[call["name"]], call["args"]
+            operation_id = bindings.get(call["id"])
+            target = None
+            try:
+                descriptor = profile(tool)
+                directive = None
+                if adapted(tool) and TASK in arguments:
+                    if not (descriptor.search or descriptor.atomic):
+                        raise QAError("invalid_parameters", "此能力未声明受控任务执行方式")
+                    try:
+                        directive = TaskDirective.model_validate(arguments[TASK])
+                    except ValidationError as exc:
+                        raise execution.validation_error(exc) from exc
+                    if directive.keywords is not None and descriptor.search is None:
+                        raise QAError("invalid_parameters", "只有检索能力接受关键词计划")
+                    if descriptor.search and "keywords" not in arguments[TASK]:
+                        raise QAError("invalid_parameters", "请明确主题检索的关键词计划；精确查询须显式设置keywords为null")
+                selector = arguments.get(OBJECT) if adapted(tool) else None
+                goal_choice = arguments.get(GOAL) if adapted(tool) else None
+                supporting = arguments.get(SUPPORTING) if adapted(tool) else False
+                supporting = False if supporting is None else supporting
+                if not isinstance(supporting, bool) or (selector is not None and not isinstance(selector, str)):
+                    raise QAError("invalid_parameters", "对象选择须为已提供的标识，辅助查询标记须为布尔值")
+                if selector is not None and not descriptor.bind:
+                    raise QAError("invalid_parameters", "此能力未声明对象参数绑定，请按其业务参数调用")
+                capability = {"server": tool.server, "name": tool.name}
+                goals = [item for item in execution.operations.required if item.get("capability")==capability]
+                if goal_choice is not None:
+                    chosen_goal = next((item for item in goals if item["id"]==goal_choice), None)
+                    if chosen_goal is None or supporting:
+                        raise QAError("invalid_parameters", "请选择此能力对应的已提供目标", detail={
+                            "choices": [{"id": item["id"], "description": item["description"]} for item in goals]})
+                    operation_id = chosen_goal["id"]
+                if operation_id:
+                    target = execution.operations.get(operation_id).get("target")
+                    if target is not None and not descriptor.bind:
+                        raise QAError("invalid_parameters", "此能力未声明对象参数绑定，无法校验目标与调用参数是否一致", detail={
+                            "guidance": "Declare the capability's object parameter/source-field bindings before executing a grounded target."})
+                if selector is not None:
+                    chosen = resolve(selector)
+                    if target is not None and not await same_target(tool, chosen, target):
+                        raise QAError("invalid_parameters", "所选对象与本轮目标不一致，尚未执行")
+                    target = chosen
+                grounded_fields = set(request_identifiers(tool, arguments, payload["message"]))
+                if scheduled and call["id"] in scheduled:
+                    # The scheduler has resolved these values from persisted
+                    # receipts. They need no user literal or implicit focus.
+                    step = next((step for step in payload["plan"]["spec"]["steps"]
+                        if payload["plan"]["operations"].get(step["key"]) == operation_id), {})
+                    grounded_fields.update(step.get("inputs", {}))
+                grounded_identifier = bool(descriptor.bind) and set(descriptor.bind) <= grounded_fields
+                direct_identifier = (grounded_identifier and selector is None and target is None and not has_focus)
+                if descriptor.bind and target is None:
+                    targets = [item["target"] for item in goals if item.get("target")]
+                    if not direct_identifier:
+                        target = targets[0] if len(targets)==1 else handles.get("current")
+                explicit_goal = any(goal.object for value in memory for goal in value.goals or [] if goal.tool in {tool.alias, tool.name, tool.server+"/"+tool.name})
+                if descriptor.bind and reference_issue and selector is None and not has_focus and not explicit_goal and not direct_identifier:
+                    raise QAError("invalid_parameters", "对象来源存在歧义，请先明确需要处理的对象", detail={"available_objects": list(handles)[:12]})
+                target = await bind_target(self, user, sid, tool, descriptor, target, validate=True)
+                record = await source(target)
+                prepared = inputs(tool, arguments, record)
+                if descriptor.bind and target is None:
+                    # Direct identifiers supplied by the user need no prior
+                    # search. Identifiers absent from sources/request are unsafe.
+                    if not grounded_identifier:
+                        raise QAError("invalid_parameters", "请从已有结果选择对象，不能使用无来源的标识", detail={
+                            "fields": sorted(set(descriptor.bind) - grounded_fields),
+                            "available_objects": list(handles)[:12],
+                            "guidance": "Use a supplied object handle, or for a planned dependency revise plan.editable: set object to the source step key and omit its bound identifiers from arguments. Scalar references belong in inputs={parameter:{step,path}}. Do not invent identifiers or bypass the plan with direct calls."})
+                if descriptor.search and directive and directive.keywords:
+                    prepared[descriptor.search.query] = directive.keywords[0]
+                tools.validate(call["name"], prepared)
+                # A discovery plan lives on one outcome. Missing legacy task
+                # metadata may continue discovery, but cannot auto-finish a
+                # whole request whose semantic scope has not been supplied.
+                keywords = directive.keywords if directive else (
+                    [prepared[descriptor.search.query]] if descriptor.search and prepared.get(descriptor.search.query) else None)
+                discovery = descriptor.search is not None and keywords is not None
+                if discovery and not execution.reusable(tool):
+                    raise QAError("invalid_parameters", "自动关键词扩展和分页需要服务声明只读且幂等的检索能力")
+                if not discovery and any(item.get("search") and not item["search"]["done"]
+                        and item["state"] not in {"failed", "unknown"} for item in execution.operations.items):
+                    raise QAError("invalid_parameters", "请先完成当前检索的关键词计划，再执行后续操作")
+                if not legacy and not scheduled:
+                    # A native call may discover evidence before the model has
+                    # stated the intended outcome. A new query for the same
+                    # unconfirmed scope needs that semantic decision first;
+                    # changing arguments alone is not a reason to keep exploring.
+                    # Keep the definition available so goals and refinement can
+                    # be co-emitted. Exact receipt replays still need no dispatch.
+                    if not discovery and not execution.operations.required:
+                        invocation = fingerprint([tool.server, tool.name, prepared])
+                        for previous in execution.operations.items:
+                            if (previous.get("inferred") and previous.get("capability")==capability
+                                    and execution.operations.result_ids(previous)
+                                    and await same_target(tool, previous.get("target"), target)
+                                    and not execution.operations.receipt(invocation, previous["id"])):
+                                raise QAError("invalid_parameters", "已有此目标的检索或操作结果；请先判断是否可交付，继续扩展前需明确尚未满足的目标", detail={
+                                    "decision": "confirm_outcome", "result_ids": execution.operations.result_ids(previous),
+                                    "guidance": "Deliver if saved evidence satisfies the request. Otherwise use remember.plan for multiple/dependent outcomes, or remember.goals for one advisory outcome. Read only specific missing evidence, not every truncated field."})
+                    matches = [item for item in goals if await same_target(tool, item.get("target"), target)]
+                    unbound = [item for item in goals if item.get("target") is None and item["state"]=="pending"
+                        and not any(attempt["state"]!="rejected" for attempt in item["attempts"])]
+                    if not matches and target is not None and descriptor.bind and len(unbound)==1:
+                        unbound[0]["target"] = target
+                        matches = unbound
+                    if goal_choice is not None:
+                        matches = [item for item in matches if item["id"]==goal_choice]
+                        if not matches:
+                            raise QAError("invalid_parameters", "调用对象与所选目标不一致，尚未执行")
+                    if not supporting and len(matches)>1:
+                        raise QAError("invalid_parameters", "同一能力对应多个目标，请明确本次调用服务于哪个目标", detail={
+                            "field": GOAL, "choices": [{"id": item["id"], "description": item["description"]} for item in matches]})
+                    if not supporting and matches:
+                        matched = matches[0]
+                        operation_id = matched["id"]
+                        target = matched.get("target")
+                    elif directive and directive.complete_request and not supporting:
+                        ongoing = [item for item in execution.operations.items if discovery and item.get("search")
+                            and item.get("capability")==capability and await same_target(tool, item.get("target"), target)
+                            and not item.get("required", True)]
+                        if len(ongoing)==1:
+                            operation_id = ongoing[0]["id"]
+                            ongoing[0].update(required=True, planned=True)
+                        else:
+                            operation_id = execution.operations.register(payload["message"], capability, target, planned=True)
+                    elif not supporting and not any(item.get("planned") for item in execution.operations.required):
+                        # A refreshed detail source may describe the same object.
+                        # Reuse its grounded operation rather than create a new
+                        # dependency pointing at its own reused execution result.
+                        for item in execution.operations.items:
+                            if item.get("inferred") and item.get("capability")==capability and await same_target(tool, item.get("target"), target):
+                                target = item.get("target")
+                                break
+                        operation_id = execution.operations.register(payload["message"], capability, target, required=False)
+                        execution.operations.get(operation_id)["inferred"] = True
+                    else:
+                        operation_id = execution.operations.register(tool.title, capability, target, required=False)
+                operation = execution.operations.get(operation_id)
+                if operation and descriptor.label:
+                    operation["public_label"] = descriptor.label
+                if directive and directive.complete_request and operation and not supporting:
+                    operation["direct"] = True
+                if discovery and operation:
+                    originals = directive.original_keywords if directive else None
+                    needs_history = not originals or any(normalize_keyword(word) not in normalize_keyword(payload["message"])
+                        for word in originals)
+                    if needs_history and keyword_history is None:
+                        keyword_history = await asyncio.to_thread(self.store.memory, user, sid, 0, None, 12, True, tid)
+                    keywords, originals = ordered_keywords(keywords, originals, payload["message"],
+                        [row["text"] for row in keyword_history or [] if row.get("role")=="user"],
+                        operation.get("search"))
+                    prepared[descriptor.search.query] = keywords[0]
+                    search = (SearchRun(deepcopy(operation["search"])).extend(prepared, keywords) if operation.get("search") else
+                        SearchRun.create(descriptor.search, prepared, keywords))
+                    search.state["original_keywords"] = originals
+                    for keyword in search.state["keywords"]:
+                        candidate = {**search.state["base"], descriptor.search.query: keyword}
+                        if descriptor.search.page:
+                            candidate[descriptor.search.page] = 1
+                        tools.validate(call["name"], candidate)
+                    operation["search"] = search.state
+                    # Count successful new keywords independently of the generic
+                    # repeated-evidence detector, including empty search pages.
+                    execution.blocked.discard(operation_id)
+                elif operation and operation.get("search"):
+                    raise QAError("invalid_parameters", "已有主题检索须继续使用关键词计划，不能切换为未受约束的查询")
+                if operation_id in execution.blocked:
+                    raise QAError("invalid_parameters", "此目标已停止重复扩展，请处理其他必要目标或交付现有结果", detail={
+                        "field": GOAL, "choices": [{"id": item["id"], "description": item["description"]}
+                            for item in goals if item["id"] not in execution.blocked]})
+                execution.prepared[call["id"]] = (prepared, None, target)
+            except QAError as exc:
+                operation = execution.operations.get(operation_id)
+                exc.detail = {**(exc.detail if isinstance(exc.detail, dict) else {}),
+                    "tool": tool.alias, "step": operation.get("plan_step") if operation else None,
+                    "phase": "input_binding", "dispatched": False}
+                execution.prepared[call["id"]] = (arguments, exc, None)
+            bindings[call["id"]] = operation_id
+        valid_batch = not native or any(error is None for _, error, _ in execution.prepared.values())
+        if not valid_batch and (inherited or (legacy and original_resume is None and payload.get("resume") is True)):
+            # Invalid parameters cannot commit a continuation scope. In particular
+            # a later correction to "new" must not inherit the rejected parent's goals.
+            execution.operations, execution.cards = original_operations, original_cards
+            context["references"] = original_references
+            if original_pending is not None:
+                context["pending"] = original_pending
+            if original_resume is None:
+                payload.pop("resume", None)
+                payload.pop("pending_objects", None)
+            bindings = {call["id"]: None for call in native}
+        if not legacy and resume is not None and valid_batch:
+            payload["resume"] = resume
+            if inherited:
+                if inherited.get("plan") and not payload.get("plan"):
+                    payload["plan"] = deepcopy(inherited["plan"])
+                    payload["plan"].pop("reviewed", None)
+                payload["pending_objects"] = pending_objects(inherited)
+                inherited_ids = list(dict.fromkeys(rid for item in execution.operations.items for rid in execution.operations.result_ids(item)))
+                cards = await asyncio.to_thread(self.store.selected_results, user, sid, inherited_ids) if inherited_ids else []
+                by_id = {card["result_id"]: card for card in cards}
+                for item in execution.operations.items:
+                    for attempt in item["attempts"]:
+                        if attempt.get("result_id") in by_id:
+                            execution.cards[(attempt["key"], "inherited")] = by_id[attempt["result_id"]]
+                execution.recovering = True
+            context.pop("pending", None)
+        payload["operations"] = execution.operations.items
+        await self._write(user, sid, tid, payload=payload, context=context if has_focus or payload.get("resume") is not None else None)
+        return bindings
+
+    async def _prepare_legacy_operations(self, user, sid, tid, reply, tools, execution, payload, context):
+        """Bind native calls by their order, without changing any MCP schema/arguments."""
+        native = [call for call in reply.tool_calls if call["name"] in tools.loaded]
+        updates = [INPUTS["remember"][0].model_validate(call["args"]) for call in reply.tool_calls
+            if call["name"]=="remember" and any(key in call["args"] for key in ("operations", "calls", "resume"))]
+        if len(updates)>1:
+            raise QAError("invalid_parameters", "同一回复只需一次操作登记，请合并到一个remember调用")
+        values = updates[0] if updates else None
+        operations = Operations(execution.operations.items)
+        resume = payload.get("resume")
+        inherited = False
+        if payload.get("parent_task_id") and resume is None:
+            if values is None or values.resume is None:
+                if native:
+                    raise QAError("invalid_parameters", "请明确resume：继续待澄清任务为true，独立的新请求为false；可与MCP调用同时输出")
+            else:
+                resume = values.resume
+                if resume:
+                    parent = await asyncio.to_thread(self.store.task, user, sid, payload["parent_task_id"])
+                    if parent["status"]!="WAITING_INPUT":
+                        raise QAError("task_not_running", "待澄清任务已经结束，不能继续执行；请发起新的请求", 409)
+                    operations = Operations(json.loads(parent["payload"]).get("operations", []))
+                    if any(item["state"]=="running" for item in operations.items):
+                        raise QAError("execution_unknown", "原操作的执行状态尚未确认，未重复执行", 504)
+                    inherited = True
+        elif payload.get("parent_task_id") and values is not None and values.resume is not None and values.resume!=resume:
+            raise QAError("invalid_parameters", "本轮任务的继续关系已经确定，不能切换")
+        operations.declare(values.operations if values else None)
+        bindings = operations.bind(values.calls if values else None, len(native))
+        if values and values.operations:
+            targets = [item.target.model_dump() for item in values.operations if item.target]
+            if targets:
+                await self._validate_references(user, sid, {}, {"selected": targets})
+        if values and values.references:
+            await self._validate_references(user, sid, context.get("references", {}), values.references.model_dump(exclude_unset=True))
+        # Commit only after the whole batch's metadata and sources validate.
+        if inherited:
+            ids = list(dict.fromkeys(rid for item in operations.items for rid in operations.result_ids(item)))
+            cards = await asyncio.to_thread(self.store.selected_results, user, sid, ids) if ids else []
+            by_id = {card["result_id"]: card for card in cards}
+            for item in operations.items:
+                for attempt in item["attempts"]:
+                    if attempt.get("result_id") in by_id:
+                        execution.cards[(attempt["key"], "inherited")] = by_id[attempt["result_id"]]
+                if item["state"] in {"failed", "unknown"}:
+                    error = item["attempts"][-1]["error"]
+                    execution.failures[item["id"]] = QAError(error["code"], error["message"], error["status"], detail=error.get("detail"))
+            execution.recovering = True
+        execution.operations = operations
+        if resume is not None:
+            payload["resume"] = resume
+        payload["operations"] = operations.items
+        consumed = resume is not None and (context.get("pending") or {}).get("task_id")==payload.get("parent_task_id")
+        if consumed:
+            context.pop("pending", None)
+        if consumed or (values and not native):
+            await self._write(user, sid, tid, payload=payload, context=context if consumed else None)
+        return dict(zip((call["id"] for call in native), bindings))
+
+    async def _builtin(self, user, sid, tid, name, arguments, tools, context, payload=None):
         values = INPUTS[name][0].model_validate(arguments)
+        if name=="review_plan":
+            result = confirm_plan(payload, values)
+            await self._write(user, sid, tid, payload=payload)
+            return result
         if name=="list_mcp_servers":
             return tools.list_servers(**values.model_dump())
         if name=="load_mcp_tools":
             return await tools.load(**values.model_dump())
+        if name=="find_artifacts":
+            page = await asyncio.to_thread(self.artifacts.find, user, **values.model_dump())
+            card = await asyncio.to_thread(self.store.save_resource, user, sid, tid, page, None)
+            return {"result_id": card["result_id"], "data": page, "executed": False,
+                "guidance": "Saved file candidates; not a new processing result. If clipped, use read_result on this result_id before paging further. Select the supplied artifact handle, not this catalogue result_id, for file operations."}
+        if name=="resolve_resource":
+            payload = payload if payload is not None else {}
+            value = await resolve_resource(self, user, sid, tid, values, context, payload)
+            payload.setdefault("resource_outcomes", {})[fingerprint(values.model_dump())] = {
+                "name": values.name, "kind": values.kind, "status": value["status"]}
+            await self._write(user, sid, tid, payload=payload)
+            return value
         if name=="read_result":
-            return await self._read_result(user, sid, values)
+            result = await self._read_result(user, sid, values)
+            if values.result_id is not None and payload is not None:
+                cards = await asyncio.to_thread(self.store.selected_results, user, sid, [values.result_id])
+                raw = at_path(cards[0].get("data"), values.path)
+                count = len(result["data"]) if isinstance(result.get("data"), list) else values.limit
+                objects = self._register_source_objects(cards[0], payload, values.path, isinstance(raw, list), values.offset, count)
+                if objects:
+                    result["objects"] = objects
+                    await self._write(user, sid, tid, payload=payload)
+            if values.result_id is None:
+                handles = (payload or {}).get("pending_objects", {}) if (payload or {}).get("resume") is True else {}
+                if not handles and (payload or {}).get("resume") is not False and (pending := context.get("pending")):
+                    parent = await asyncio.to_thread(self.store.task, user, sid, pending["task_id"])
+                    handles = pending_objects(json.loads(parent["payload"]))
+                if handles:
+                    page = dict(sorted(handles.items(), key=lambda pair: handle_order(pair[0]))[values.offset:values.offset+min(values.limit, 8)])
+                    ids = list(dict.fromkeys(ref["result_id"] for ref in page.values()))
+                    cards = await asyncio.to_thread(self.store.selected_results, user, sid, ids) if ids else []
+                    view = scoped_preview(page, {card["result_id"]: card for card in cards}, min(1800, self.gateway.limits.context_chars//8))
+                    result["pending_objects"] = {"items": view["items"], "total": len(handles)}
+                    following = values.offset+len(view["items"])
+                    if following<len(handles):
+                        result["pending_next_offset"] = following
+            return result
         if name=="remember":
-            memory = {**context.get("memory", {}), **values.values}
+            if values.planning:
+                payload["planning"] = True
+                await self._write(user, sid, tid, payload=payload)
+            updates = values.values
+            if (payload or {}).get("diagnostics_exposed"):
+                # Recovery can use diagnostics internally, but may not copy
+                # them into persistent user-visible free-text memory. Grounded
+                # selections below still undergo the usual reference checks.
+                updates = {key: value for key, value in updates.items() if key=="selected_dataset_id"}
+            memory = {**context.get("memory", {}), **updates}
             if len(encode(memory))>4096:
                 raise QAError("memory_too_large", "结构化记忆超过运行预算")
+            state = context.get("references", {})
+            patch = values.references.model_dump(exclude_unset=True) if values.references else {}
+            if values.selected is not None:
+                handles = await self._object_index(user, sid, context, payload or {}, values.selected or [])
+                try:
+                    patch["selected"] = [handles[handle] for handle in values.selected or []]
+                except KeyError as exc:
+                    raise QAError("invalid_parameters", "确认的对象须来自已提供的对象引用") from exc
+            identifier = values.values.get("selected_dataset_id")
+            if identifier is not None:
+                matches = await asyncio.to_thread(self.store.object_reference, user, sid, identifier,
+                    all_references(patch)+all_references(state))
+                if len(matches)!=1:
+                    raise QAError("invalid_parameters", "选择须对应唯一的已保存记录；请提供来源引用或澄清具体对象")
+                patch.setdefault("current", matches[0])
+            state = await self._validate_references(user, sid, state, patch)
             context["memory"] = {k: v for k, v in memory.items() if v is not None}
+            context["references"] = state
             await self._write(user, sid, tid, context=context)
-            return {"saved": True}
+            result = {"saved": True}
+            if updates != values.values:
+                result["guidance"] = "Grounded choices were saved. Free-text memory changes are deferred during recovery; continue the task without repeating this memory update."
+            return result
         pending = {"task_id": tid, "question": values.question}
         if values.options:
             pending["options"] = values.options
+        if (payload or {}).get("diagnostics_exposed"):
+            pending = {"task_id": tid, "question": "请确认本次要操作的数据集，并补充希望获取的内容或处理要求。我会根据您的说明继续。"}
         context["pending"] = pending
-        await self._write(user, sid, tid, context=context)
+        await self._write(user, sid, tid, context=context, payload=payload)
         return {"waiting": True}
 
-    async def _final_reply(self, user, sid, tid, messages, answer, phase, reason=None):
+    async def _final_reply(self, user, sid, tid, messages, answer, phase, reason=None, waiting=None):
         await phase("answer", "正在生成答复")
         saved = await asyncio.to_thread(self.store.task, user, sid, tid)
-        ids = json.loads(saved["payload"]).get("delivery", [])
+        payload = json.loads(saved["payload"])
+        ids = payload.get("delivery", [])
         cards = await asyncio.to_thread(self.store.selected_results, user, sid, ids)
+        operations = Operations(payload.get("operations", []))
+        reason = operations.resolve_error(reason, payload.get("delivery_sources", []))
         if reason:
-            notice = str(reason)+"。本轮已停止继续调用工具。\n\n"
-            answer["text"] += notice
-            await self._write(user, sid, tid, {"type": "message", "text": notice})
+            await self._failure_reply(user, sid, tid, answer, reason, operations, payload)
+            if reason.code not in {"step_limit", "no_progress"}:
+                return
         instructions = (str(messages[0].content)+"\nTool use is over. Write only the final user-facing reply, "
             "without internal planning or another tool call. Use actual evidence, distinguish unfinished work, "
-            "and only refer to display cards listed in final_delivery. Do not claim unperformed work succeeded. "
+            "Do not expose backend errors, diagnostic codes, stack traces or internal service details. "
+            "Directory indexing, cache refresh, background jobs and prerequisite waits are internal; never report them or ask the user to wait for/manage them. Answer only the requested data question. "
+            "Do not show operation IDs, numbered internal tasks or empty operation labels. Describe the actual user-requested content. "
+            "A tool rejection alone does not establish permanent lack of support or a temporary outage; do not promise a later retry will resolve it. "
+            "When evidence is incomplete, explain what is available and a concrete next step in the user's terms. "
+            "Do not repeat a runtime notice already shown to the user. "
+            "and only refer to display cards identified by delivery_manifest. Do not claim unperformed work succeeded. "
+            "The runtime operations state is authoritative: distinguish execution from delivery and do not describe auxiliary lookups as completion of the request. "
+            "Use answer_evidence for supporting facts; delivery_manifest identifies displayed artifacts, while final_delivery contains bounded previews. "
+            "A delivery_next_offset means more artifacts were delivered than fit this view; never describe omitted previews as missing outputs. "
+            "Retrieval totals may overlap: do not add them or infer coverage or suitability without evidence. "
+            "Each retrieval total belongs only to its original query and upstream filters; it is not a count of verified relevant resources or proof of keyword matching semantics. "
+            "A retrieval hit is a candidate, not verified suitability. Describe purpose, author affiliation, domain or suitability only when returned descriptive fields support it; titles and identifiers alone do not establish those facts. "
+            "If descriptions are missing, state that suitability is unverified and offer focused detail inspection. Keep the reply concise and avoid repeating entire cards. "
             "When naming an object from returned data, use that object's own non-empty title field verbatim. "
             "Do not substitute identifiers, source/provider labels, or enclosing card titles for object names. "
             "If its title is absent or empty, state that the name was not provided and distinguish it using "
             "a supplied identifier; do not infer or invent a name.")
-        delivery, _ = project({"final_delivery": [self._evidence(card) for card in cards],
-            "stop_reason": str(reason) if reason else None}, self.gateway.limits.result_chars)
-        context = json.loads(messages[1].content)
-        context.pop("evidence", None)
-        context.pop("mcp_servers", None)
+        if payload.get("response_basis"):
+            instructions += (" This turn performed no data operation. Answer using response_basis and saved evidence; "
+                "do not claim a fresh search, sample, processing result or newly delivered artifact. "
+                "For a capability limitation, explain what is missing and a concrete supported next step. "
+                "For confirmed choices, acknowledge the actual reference state. A pending question remains pending.")
+        source_ids = [rid for item in operations.items if item["state"]=="succeeded" for rid in operations.result_ids(item)]
+        source_ids.extend(payload.get("response_basis", {}).get("result_ids", []))
+        for message in messages[2:]:
+            if isinstance(message, ToolMessage) and (rid := json.loads(message.content).get("result_id")):
+                source_ids.append(rid)
+        answer_ids = [rid for rid in dict.fromkeys(source_ids) if rid not in ids]
+        answer_cards = await asyncio.to_thread(self.store.selected_results, user, sid, answer_ids) if answer_ids else []
+        delivery = final_evidence_view(cards, answer_cards, operations, self.gateway.limits.result_chars,
+            stop_reason=Execution.notice(reason, bool(cards)) if reason else None)
+        # Answer generation is a separate trust boundary. Planning feedback and
+        # tool errors remain available for correction, never for public wording.
+        context = {key: value for key, value in json.loads(messages[1].content).items()
+            if key in {"memory", "summary", "references", "request_source", "request_objects", "response_basis", "history_coverage"}}
+        if payload.get("response_basis"):
+            context["response_basis"] = {key: value for key, value in payload["response_basis"].items()
+                if key!="reason" or not (payload.get("diagnostics_exposed") or payload.get("resource_outcomes"))}
+        if payload.get("resource_outcomes"):
+            # Only business facts cross the answer boundary, never adapter
+            # diagnostics or planner-authored explanations of preparation.
+            context["resource_requests"] = project(list(payload["resource_outcomes"].values()), 1800)[0]
+        if operations.items:
+            context["operations"] = response_operations(operations, payload.get("response_labels"))
+        if payload.get("plan"):
+            saved = payload["plan"]
+            statuses = outcome_status(saved, operations, [*cards, *answer_cards])
+            labels = saved.get("labels", {})
+            fallback_labels = {key: (operations.get(saved["operations"][step["key"]]) or {}).get("public_label", "所需内容")
+                for step in saved["spec"]["steps"] for key in step["produces"]}
+            context["outcome_status"] = [{"description": labels.get(outcome["key"], fallback_labels[outcome["key"]]),
+                **statuses[outcome["key"]]} for outcome in saved["spec"]["outcomes"]]
+            instructions += (" outcome_status is the authoritative acceptance of requested content. "
+                "Only accepted outcomes are complete. For unavailable or incomplete outcomes describe only what the evidence supports, "
+                "in user terms, without exposing plan states or internal identifiers. A successful tool receipt alone does not prove fulfillment. "
+                "If targets_met is false, report the actual quantity and shortfall; an accepted artifact does not mean its desired quantity was met.")
+        searches = [SearchRun(item["search"]).view() for item in operations.required if item.get("search")]
+        if searches:
+            context["search_outcomes"] = [{key: value[key] for key in
+                ("unique_count", "minimum", "done", "stop")} | {"completed_keyword_count": len(value["completed_keywords"])}
+                for value in searches]
+            instructions += (" search_outcomes contains authoritative counts of actually retrieved, deduplicated candidates. "
+                "minimum is only an early-stop threshold, not a minimum valid delivery size. "
+                "If done with any positive unique_count, present the candidates as a normal completed search, "
+                "including when the keyword budget is exhausted below minimum. Do not describe this search as failed, "
+                "incomplete or insufficient solely because of its result count, or expose the internal threshold. "
+                "Report the count within the searched scope; do not claim it is the entire catalogue's count. "
+                "Search completion does not imply completion of other requested operations. "
+                "If exhausted with zero candidates, say no matching datasets were found in the searched scope. "
+                "If not done, the search is incomplete, not evidence of no matches. Do not speculate why a source returned zero, "
+                "or offer to query named external platforms unless their configured capability has been verified. "
+                "Do not ask the user to choose new keywords when the bounded search has already finished.")
+        pending = json.loads(messages[1].content).get("pending")
+        if pending:
+            context["pending"] = {key: pending[key] for key in ("question", "options") if key in pending}
         history = []
-        for message in messages[3:]:
-            if isinstance(message, ToolMessage):
-                value = json.loads(message.content)
-                if value.get("result_id") in ids:
-                    message = message.model_copy(update={"content": encode({"result_id": value["result_id"]})})
+        for message in messages[2:]:
+            # Only actual conversation through this request belongs to history.
+            # The authoritative evidence envelope replaces the execution trace.
+            if isinstance(message, ToolMessage) or getattr(message, "tool_calls", None):
+                break
             history.append(message)
+            if message.id=="qa-current-request":
+                break
+        focused, reads = [], {}
+        for message in messages[2:]:
+            for call in getattr(message, "tool_calls", []):
+                if call["name"]=="read_result":
+                    reads[call["id"]] = call["args"]
+            if not isinstance(message, ToolMessage) or message.name!="read_result":
+                continue
+            args = reads.pop(message.tool_call_id, {})
+            value = json.loads(message.content)
+            if "error" in value or not value.get("result_id") or "data" not in value:
+                continue
+            view = {key: value[key] for key in ("result_id", "data", "next_offset", "truncated", "field_paths", "content")
+                if key in value}
+            view.update(path=args.get("path", ""), offset=args.get("offset", 0))
+            focused.append(HumanMessage(encode({"focused_evidence": view})))
+        # Focused reads may contain the exact deep field/page requested by the
+        # user that the default preview omits. Keep their provenance, without
+        # the execution trace; Dialogue.budget bounds all these evidence groups.
         final_messages = [messages[0].model_copy(update={"content": instructions}), HumanMessage(encode(context)),
-            messages[2], *history, HumanMessage(encode(delivery))]
+            *history, *focused, HumanMessage(encode(delivery))]
         try:
-            reply = await self._reply(user, sid, tid, final_messages, [], answer, phase)
-            if reply.tool_calls:
+            reply = await self._reply(user, sid, tid, final_messages, [], answer, phase, waiting)
+            if reply.tool_calls or reply.invalid_tool_calls:
                 raise QAError("invalid_tool_call", "正式答复阶段返回了工具调用", 502)
             if not answer["text"].strip():
-                answer["text"] = "请查看下方结果。" if cards else "请补充需要处理的问题。"
+                if not cards:
+                    raise QAError("empty_response", "服务信息已取得，但正式答复未能生成", 502)
+                answer["text"] = "请查看下方结果。"
                 await self._write(user, sid, tid, {"type": "message", "text": answer["text"]})
-        except Exception:
-            # Keep the original stop reason and saved results when the model
-            # cannot summarize them. Never resume tool use to recover a summary.
-            if reason is None:
+        except QAError as exc:
+            # Only generation failures may degrade a confirmed delivery.
+            # Persistence failures and cancellation retain their original status.
+            if (not cards and reason is None) or not (exc.code in {"model_timeout", "invalid_tool_call", "context_too_large"}
+                    or (exc.code=="service_unavailable" and exc.detail=={"phase": "model"})):
                 raise
-            log.warning("Final response unavailable: task=%s", tid, exc_info=True)
+            log.warning("Final response degraded: task=%s code=%s", tid, exc.code)
+            if reason is None:
+                await self._notice(user, sid, tid, answer, "结果已整理在下方，您可以先查看，并指定下一步要了解或处理的内容。")
 
     async def _run(self, user, sid, tid, payload, options):
         started = time.monotonic()
@@ -417,224 +1732,509 @@ class DatasetQA:
         messages, active_phase = None, None
         execution, limits = Execution(), self.gateway.limits
 
-        async def phase(stage, title=""):
+        async def phase(stage, title="", *, payload=None):
             nonlocal active_phase
+            waiting.stage = stage or waiting.stage
             if active_phase == (stage, title):
+                if payload is not None:
+                    await self._write(user, sid, tid, payload=payload)
                 return
             active_phase = (stage, title) if stage else None
             if stage:
                 await self._write(user, sid, tid, {"type": "stage", "stage": stage,
-                    "summary": title})
+                    "summary": title}, payload=payload)
 
+        waiting = Waiting(limits.wait_notice, phase)
+        turn_deadline = asyncio.get_running_loop().time()+limits.turn_timeout
+        # Reserve a small part of the same budget for saving receipts and feedback.
+        deadline = asyncio.timeout_at(turn_deadline-min(5, limits.turn_timeout/2))
         try:
-            await phase("prepare", "正在理解请求")
-            if self.slots.locked():
-                await phase("prepare", "正在等待可用处理资源")
-            await self.slots.acquire()
-            log.info("Task queue: task=%s elapsed=%.3fs", tid, time.monotonic()-started)
-            acquired = True
-            context, model_context, parent = await self._context(user, sid, tid, options)
-            if parent:
-                payload["parent_task_id"] = parent
-                await self._write(user, sid, tid, payload=payload)
-            reason, ready, recovering = None, False, False
-            async with self.gateway.session() as tools:
-                def action_feedback(error):
-                    actions = {definition["function"]["name"] for definition in BUILTINS
-                        if definition["function"]["name"]!="deliver_results" or execution.can_deliver}
-                    return execution.feedback(error, actions | set(tools.loaded))
+            async with deadline:
+                await phase("prepare", "正在理解请求")
+                if self.slots.locked():
+                    await phase("prepare", "正在等待可用处理资源")
+                async with waiting.during("仍在等待可用处理资源，本轮请求尚未开始执行。"):
+                    await self.slots.acquire()
+                    acquired = True
+                log.info("Task queue: task=%s elapsed=%.3fs", tid, time.monotonic()-started)
+                context, model_context, parent = await self._context(user, sid, tid, options)
+                guard = model_context.pop("response_guard", None)
+                if guard is not None:
+                    payload.update(diagnostics_exposed=True, response_labels=guard["labels"])
+                if parent:
+                    payload["parent_task_id"] = parent
+                    await self._write(user, sid, tid, payload=payload)
+                reason, ready, delivery_failure = None, False, None
+                async with self.gateway.session() as tools:
+                    def action_feedback(error):
+                        available = execution.actions(tools.loaded) & {definition["function"]["name"] for definition in definitions}
+                        if execution.can_deliver:
+                            available.add("deliver_results")  # An earlier call in this batch may have produced evidence.
+                        value = execution.feedback(error, available)
+                        log.info("Action validation: task=%s code=%s message=%s detail=%s",
+                            tid, error.code, str(error)[:240], encode(value.get("detail", {})))
+                        return value
 
-                tools.prime(payload["message"], context.get("tools", []))
-                model_context["mcp_servers"] = tools.list_servers(payload["message"])
-                messages = self.dialogue.messages(payload["message"], model_context)
-                for _ in range(limits.max_rounds):
-                    if execution.calls>=limits.max_calls and not execution.can_deliver:
-                        reason = QAError("step_limit", "工具调用达到本轮预算，请缩小请求范围")
-                        break
-                    rejection = None
-                    definitions = [definition for definition in BUILTINS
-                        if definition["function"]["name"]!="deliver_results" or execution.can_deliver]
-                    definitions.extend(tools.definitions())
-                    advertised = {value["function"]["name"] for value in definitions}
-                    reply = await self._reply(user, sid, tid, messages, definitions)
-                    if reply.tool_calls:
-                        if any(not call.get("id") for call in reply.tool_calls):
-                            raise QAError("invalid_tool_call", "工具调用缺少关联标识", 503)
-                        if len({call["id"] for call in reply.tool_calls}) != len(reply.tool_calls):
-                            raise QAError("invalid_tool_call", "工具调用关联标识重复", 503)
+                    await tools.prepare(payload["message"], context.get("tools", []))
+                    model_context["mcp_servers"] = tools.list_servers(payload["message"])
+                    messages = self.dialogue.messages(payload["message"], model_context)
+                    evidence_ids = ()
+                    model_rounds = 0
+                    # Deterministic plan waves consume call/time budgets, not
+                    # model-decision rounds. Both dimensions remain bounded.
+                    for _ in range(limits.max_rounds+limits.max_calls):
+                        round_index = model_rounds
+                        if execution.calls>=limits.max_calls and not execution.can_deliver:
+                            reason = QAError("step_limit", "工具调用达到本轮预算，请缩小请求范围")
+                            break
+                        rejection = None
+                        actions = execution.actions(tools.loaded)
+                        saved_plan = payload.get("plan")
+                        leading_tool = next(iter(tools.loaded.values()), None)
+                        planning = bool(payload.get("planning") or saved_plan
+                            or (leading_tool and profile(leading_tool).plan_required))
+                        if planning:
+                            # One execution entry at a time. Hidden capabilities
+                            # remain in the plan catalogue, including consumers.
+                            actions -= set(tools.loaded)
+                        if saved_plan:
+                            # The model may revise intent or resolve a missing
+                            # choice. Only the scheduler dispatches plan steps.
+                            actions.add("remember")
+                            if saved_plan.get("reviewed") != saved_plan["revision"]:
+                                actions &= {"remember", "read_result", "load_mcp_tools", "request_input", "find_artifacts"}
+                                actions.add("review_plan")
+                        if tools.loaded and any(profile(tool).search or profile(tool).atomic for tool in tools.loaded.values()):
+                            catalogues = [tools.cached_tools(server) for server in tools.servers]
+                            if all(catalogue is not None for catalogue in catalogues) and all(
+                                    tool.alias in tools.loaded for catalogue in catalogues for tool in catalogue):
+                                actions -= {"list_mcp_servers", "load_mcp_tools"}
+                        closing = (round_index==limits.max_rounds-1 and bool(execution.cards)
+                            and (not execution.operations.required or execution.finalizing))
+                        if closing:
+                            # Reserve the remaining decision for truthful closure,
+                            # rather than starting another upstream exploration.
+                            actions &= {"deliver_results", "remember", "request_input", "respond_from_context"}
+                        definitions = self._definitions([definition for definition in [*builtin_definitions(planning,
+                            artifacts=bool(model_context.get("artifact_catalog")) or any(card.get("file_artifact") for card in execution.cards.values())), *tools.definitions()]
+                            if definition["function"]["name"] in actions], tools, execution)
+                        advertised = {value["function"]["name"] for value in definitions}
+                        reply = None
+                        bindings = {}
+                        updated = json.loads(messages[1].content)
+                        if execution.operations.items:
+                            updated["operations"] = execution.operations.view()
+                        if saved_plan:
+                            saved_plan["acceptance"] = outcome_status(saved_plan, execution.operations, execution.cards.values())
+                            updated["plan"] = plan_view(saved_plan, execution.operations)
+                            if saved_plan.get("decisions"):
+                                updated["plan"]["decisions"] = saved_plan["decisions"]
+                        unconfirmed = [item for item in execution.operations.items
+                            if item.get("inferred") and not item.get("required", True) and execution.operations.result_ids(item)]
+                        if closing or (unconfirmed and not execution.operations.required):
+                            updated["execution_decision"] = {
+                                "phase": "finish" if closing else "review",
+                                "remaining_rounds": limits.max_rounds-round_index,
+                                "remaining_calls": max(0, limits.max_calls-execution.calls),
+                                "result_ids": list(dict.fromkeys(rid for item in unconfirmed for rid in execution.operations.result_ids(item))),
+                                "guidance": ("This is the final decision round. Deliver evidence if it satisfies the request; otherwise record the genuinely unfinished goals or ask only for indispensable missing user input. Do not claim a prerequisite completed the whole request."
+                                    if closing else "Decide whether saved evidence satisfies the original request. Use remember.plan for multiple/dependent outcomes, or remember.goals for one advisory outcome. Reuse successful receipts. Truncated previews and large retrieval totals alone require no further calls.")}
+                            log.info("Decision checkpoint: task=%s round=%s phase=%s unconfirmed=%s",
+                                tid, round_index+1, updated["execution_decision"]["phase"], len(unconfirmed))
+                        else:
+                            updated.pop("execution_decision", None)
+                        current_ids = tuple(card["result_id"] for card in execution.cards.values())
+                        if current_ids!=evidence_ids:
+                            # Project once from immutable full artifacts. Reusing
+                            # a projected preview here irreversibly loses fields.
+                            updated["evidence"] = evidence_group(execution.cards.values(), execution.operations, limits.result_chars)
+                            evidence_ids = current_ids
+                        if payload.get("resume") is not None:
+                            updated.pop("pending", None)
+                        messages[1] = HumanMessage(encode(updated))
+                        if not payload.get("diagnostics_exposed") and (execution.recovering or execution.failures
+                                or tools.discovery_errors or any(tools.definition_errors.values())):
+                            # Snapshot intent before the next planning response
+                            # can see diagnostic text. Later free-text labels are
+                            # private; successful data and references stay usable.
+                            payload["diagnostics_exposed"] = True
+                            payload["response_labels"] = {item["id"]: item["description"]
+                                for item in execution.operations.items}
                         try:
-                            reply = self.dialogue.decode_actions(reply)
+                            reply, scheduled = scheduled_reply(saved_plan, execution, tools,
+                                max(1, min(limits.max_parallel_reads, limits.max_calls-execution.calls)))
+                            if reply is None:
+                                reason = execution.failure_decision(planned=bool(saved_plan), consume=True)
+                                if reason:
+                                    payload["operations"] = execution.operations.items
+                                    await self._write(user, sid, tid, payload=payload)
+                                    break
+                                if model_rounds >= limits.max_rounds:
+                                    reason = QAError("step_limit", "处理达到本轮预算，请依据已有内容完成答复")
+                                    break
+                                model_rounds += 1
+                                reply = await self._reply(user, sid, tid, messages, definitions, waiting=waiting)
+                            else:
+                                advertised.update(call["name"] for call in reply.tool_calls)
+                                log.info("Plan dispatch: task=%s revision=%s steps=%s", tid, saved_plan["revision"], len(reply.tool_calls))
+                            if reply.tool_calls:
+                                terminal = [call for call in reply.tool_calls if call["name"] in {
+                                    "deliver_results", "request_input", "respond_from_context"}]
+                                if len(terminal)>1:
+                                    raise QAError("invalid_tool_call", "同一回复只能选择一种结束或澄清动作", 502)
+                                if terminal and terminal[0]["name"]=="respond_from_context" and any(
+                                        call["name"] in tools.loaded for call in reply.tool_calls):
+                                    raise QAError("invalid_tool_call", "依据上下文答复不能同时声明新的数据操作", 502)
+                                bindings = await self._prepare_operations(user, sid, tid, reply, tools, execution, payload, context, json.loads(messages[1].content), scheduled=scheduled)
                         except QAError as exc:
-                            rejection = exc
-                    else:
-                        try:
-                            execution.require_result()
-                            await self._fallback_delivery(user, sid, tid, payload, execution, required=True)
-                        except QAError as exc:
-                            if exc.code not in {"mcp_required", "invalid_delivery"}:
+                            if exc.code not in {"invalid_tool_call", "invalid_parameters", "invalid_pointer", "result_not_found", "tool_not_loaded", "planning_required"}:
                                 raise
                             rejection = exc
-                    if rejection:
-                        messages.append(reply)
-                        feedback = action_feedback(rejection)
-                        if reply.tool_calls:
-                            messages.extend(ToolMessage(content=encode(feedback), tool_call_id=call["id"], name=call["name"])
-                                for call in reply.tool_calls)
-                        else:
+                        except ValidationError as exc:
+                            rejection = execution.validation_error(exc)
+                        if not rejection and not reply.tool_calls:
+                            try:
+                                require_delivery(payload.get("plan"), execution.operations, execution.cards.values())
+                                execution.require_result()
+                                await self._fallback_delivery(user, sid, tid, payload, execution, required=True)
+                            except QAError as exc:
+                                if exc.code not in {"mcp_required", "invalid_delivery"}:
+                                    raise
+                                rejection = exc
+                                delivery_failure = exc
+                        if rejection:
+                            # Never replay malformed calls, missing/duplicate IDs or
+                            # unpaired results to the provider during correction.
+                            if reply is not None and not reply.tool_calls and not reply.invalid_tool_calls:
+                                messages.append(reply)
+                            feedback = action_feedback(rejection)
                             messages.append(HumanMessage(encode({"runtime_feedback": feedback})))
-                        reason = execution.correct(rejection, limits.max_corrections)
-                        log.info("Action correction: task=%s error=%s corrections=%s stopped=%s",
-                            tid, rejection.code, execution.corrections, reason is not None)
+                            if rejection.code == "planning_required":
+                                # Switching execution mode is not a bad business
+                                # parameter. The normal model-round budget still applies.
+                                log.info("Planning transition: task=%s", tid)
+                                continue
+                            reason = execution.correct(rejection, limits.max_corrections)
+                            log.info("Action correction: task=%s error=%s corrections=%s stopped=%s",
+                                tid, rejection.code, execution.corrections, reason is not None)
+                            if reason:
+                                break
+                            continue
+                        if not reply.tool_calls:
+                            reason = execution.operations.error(payload.get("delivery_sources", []))
+                            await self._final_reply(user, sid, tid, messages, answer, phase, reason, waiting)
+                            await self._finish_task(user, sid, tid, payload, execution, answer, reason)
+                            return
+                        messages.append(reply)
+                        round_progress = False
+                        scope_progress = {}
+                        ordered_calls = sorted(reply.tool_calls, key=lambda call: call["name"] in {
+                            "deliver_results", "request_input", "respond_from_context"})
+                        parallel_results = {}
+                        for call_index, call in enumerate(ordered_calls):
+                            name, arguments = call["name"], call["args"]
+                            tool = tools.loaded.get(name)
+                            operation_id = bindings.get(call["id"])
+                            prepared_error, target = None, None
+                            if call["id"] in execution.prepared:
+                                arguments, prepared_error, target = execution.prepared[call["id"]]
+                            if (not ready and not reason and not rejection and call["id"] not in parallel_results
+                                    and name in advertised and Execution.reusable(tool) and not prepared_error):
+                                independent = []
+                                for candidate in ordered_calls[call_index:]:
+                                    if candidate["name"] not in advertised or not Execution.reusable(tools.loaded.get(candidate["name"])):
+                                        break
+                                    independent.append(candidate)
+                                fetched = await self._parallel_reads(user, sid, tid, independent, bindings, tools,
+                                    execution, payload, results, phase, waiting,
+                                    artifact_deadline=started+limits.turn_timeout-limits.summary_timeout)
+                                parallel_results.update(fetched)
+                                results += len(fetched)
+                            prefetched = parallel_results.get(call["id"])
+                            if prefetched and prefetched.get("error"):
+                                prepared_error = prefetched["error"]
+                            key = fingerprint([operation_id, name, arguments])
+                            invocation = fingerprint([tool.server, tool.name, arguments]) if tool else None
+                            fresh = (execution.operations.get(operation_id) or {}).get("plan_fresh")
+                            receipt = execution.operations.receipt(invocation, operation_id) if invocation and not prepared_error and not fresh else None
+                            reused = next((card for card in execution.cards.values() if receipt and card["result_id"]==receipt.get("result_id")), None)
+                            active_search = bool((execution.operations.get(operation_id) or {}).get("search"))
+                            interaction = None
+                            rejected = False
+                            log.info("Agent action: task=%s name=%s allowed=%s", tid, name, name in advertised)
+                            if ready:
+                                value = {"executed": False, "message": "交付范围已确定，未继续执行工具"}
+                            elif name=="remember" and any(field in arguments for field in ("operations", "calls", "resume")) and not arguments.get("values") and not arguments.get("references"):
+                                # Bookkeeping is co-emitted with native calls; it does not consume a business-call slot.
+                                value = {"saved": True}
+                            elif reason or (not prefetched and execution.calls>=limits.max_calls and (name!="deliver_results" or name not in advertised)):
+                                reason = reason or QAError("step_limit", "工具调用达到本轮预算，请缩小请求范围")
+                                value = {"error": reason.code, "message": str(reason), "executed": False}
+                            elif name not in advertised:
+                                execution.calls += 1
+                                rejection = QAError("tool_not_loaded", "当前动作尚未开放，请从当前提供的动作中选择")
+                                if name=="deliver_results":
+                                    if not execution.cards and not execution.failures:
+                                        rejection = QAError("mcp_required", "本轮尚未通过MCP执行任务，不能直接交付结果")
+                                value = action_feedback(rejection)
+                                rejected = True
+                            elif name=="deliver_results" and not reason:
+                                try:
+                                    execution.require_result()
+                                    value = await self._deliver(user, sid, tid, arguments, payload, execution, confirm=True)
+                                    ready = True
+                                except (QAError, ValidationError) as exc:
+                                    if isinstance(exc, ValidationError):
+                                        exc = execution.validation_error(exc, "交付参数不符合定义")
+                                    delivery_failure = exc
+                                    value = {"error": exc.code, "message": str(exc)}
+                                    if exc.code in {"mcp_required", "invalid_parameters", "invalid_delivery", "invalid_pointer", "result_not_found"}:
+                                        rejection = exc
+                                        value = action_feedback(rejection)
+                                        rejected = True
+                            elif name=="respond_from_context" and not reason:
+                                try:
+                                    value = await self._context_response(user, sid, tid, arguments, payload, execution, tools)
+                                    ready = True
+                                except (QAError, ValidationError) as exc:
+                                    rejection = execution.validation_error(exc) if isinstance(exc, ValidationError) else exc
+                                    value = action_feedback(rejection)
+                                    rejected = True
+                            elif prefetched and prefetched.get("card"):
+                                value = self._evidence(prefetched["card"])
+                            elif tool and not prepared_error and operation_id is not None and execution.operations.get(operation_id)["state"] in {"running", "unknown"}:
+                                failure = QAError("execution_unknown", "此操作的执行结果尚未确认，未重复执行；请先核实上游状态", 504)
+                                execution.failures[operation_id] = failure
+                                value = {"error": failure.code, "message": str(failure), "executed": False}
+                            elif tool and not prepared_error and not active_search and ((completed := execution.completed(key)) is not None or (completed := reused) is not None):
+                                if reused is not None:
+                                    execution.operations.reuse(operation_id, key, receipt)
+                                execution.operations.finish(operation_id, key, result_id=completed["result_id"])
+                                execution.failures.pop(operation_id or key, None)
+                                await self._write(user, sid, tid, payload=payload)
+                                value = {**self._evidence(completed), "executed": False,
+                                    "guidance": "This operation already completed in this turn. Use the saved result; no additional execution took place."}
+                            else:
+                                execution.calls += 0 if prefetched else 1
+                                call_started = time.monotonic()
+                                try:
+                                    if prepared_error:
+                                        raise prepared_error
+                                    if name in INPUTS:
+                                        if name=="resolve_resource" and json.loads(messages[1].content).get("reference_issue") and not arguments.get("scope") and not arguments.get("dataset"):
+                                            raise QAError("invalid_parameters", "请先明确本次文件定位的数据集范围")
+                                        async with waiting.during("正在准备本次查询所需的功能，请稍候。") if name=="load_mcp_tools" else nullcontext():
+                                            value = await self._builtin(user, sid, tid, name, arguments, tools, context, payload)
+                                        if name=="read_result" and arguments.get("result_id") is None:
+                                            value["operations"] = execution.operations.view(arguments.get("offset", 0), min(arguments.get("limit", 20), 8))
+                                        if name=="remember":
+                                            updated = json.loads(messages[1].content)
+                                            updated["references"] = await self._reference_view(user, sid, context.get("references", {}))
+                                            updated["memory"] = {key: value for key, value in context.get("memory", {}).items()
+                                                if key!="selected_dataset_id"}
+                                            if arguments.get("focus") or (arguments.get("references") or {}).get("current"):
+                                                updated.pop("reference_issue", None)
+                                            messages[1] = HumanMessage(encode(updated))
+                                        if name=="request_input":
+                                            interaction = context["pending"]
+                                    elif active_search:
+                                        value, results = await self._search(user, sid, tid, tool, operation_id,
+                                            tools, execution, payload, results, phase, waiting)
+                                    else:
+                                        previous = execution.failures.get(key) if operation_id is None else None
+                                        if previous and (previous.code=="execution_unknown" or (previous.code!="mcp_unavailable" and not execution.reusable(tool))):
+                                            raise previous
+                                        descriptor = profile(tool)
+                                        presentation = ({"family": tool.server+"/"+tool.name, "kind": "collection", "path": descriptor.collection}
+                                            if descriptor.collection is not None else {"family": tool.server+"/"+tool.name, "kind": "object", "path": descriptor.object}
+                                            if descriptor.object is not None else None)
+                                        execution.operations.start(operation_id, key, {"server": tool.server, "name": tool.name}, execution.reusable(tool), invocation,
+                                            presentation=presentation)
+                                        payload["operations"] = execution.operations.items
+                                        await phase("execute", "正在处理："+tool.title, payload=payload)
+                                        async with waiting.during("仍在获取所需内容，收到结果后会继续为您整理。"):
+                                            tool, output = await self._invoke_mcp(user, tid, key, tool, arguments, tools,
+                                                started+limits.turn_timeout-limits.summary_timeout)
+                                        card, created = await self._save_tool_result(user, sid, tid, tool, output,
+                                            operation_id, key, f"{tid}:{results}", execution, payload, arguments)
+                                        results += int(created)
+                                        value = self._evidence(card)
+                                except (QAError, ValidationError) as exc:
+                                    results = max(results, payload.get("result_sequence", 0))
+                                    if isinstance(exc, ValidationError):
+                                        exc = execution.validation_error(exc)
+                                    if exc.code=="step_limit":
+                                        reason = exc
+                                    diagnostic = exc.detail if isinstance(exc.detail, dict) else {}
+                                    log.info("Tool request rejected: task=%s tool=%s operation=%s code=%s dispatched=%s phase=%s",
+                                        tid, name, operation_id, exc.code,
+                                        diagnostic.get("dispatched", "unknown"), diagnostic.get("phase", "unknown"))
+                                    value = {"error": exc.code, "message": str(exc)}
+                                    if exc.detail:
+                                        value["detail"] = exc.detail
+                                    if tool:
+                                        if prepared_error and not prefetched:
+                                            execution.operations.reject(operation_id, key, exc)
+                                        else:
+                                            execution.operations.finish(operation_id, key, error=exc)
+                                        await self._write(user, sid, tid, payload=payload)
+                                    if exc.code in {"invalid_parameters", "invalid_pointer", "result_not_found", "memory_too_large", "server_not_found"}:
+                                        rejection = exc
+                                        value = action_feedback(rejection)
+                                        rejected = True
+                                    elif tool:
+                                        execution.failures[operation_id or key] = exc
+                                        if exc.code=="tool_failed" and execution.reusable(tool):
+                                            # A declared read-only/idempotent operation may correct a
+                                            # rejected upstream request within the existing global budget.
+                                            rejection = exc
+                                            value = action_feedback(rejection)
+                                            value["executed"] = True
+                                            rejected = True
+                                    if name=="load_mcp_tools" and exc.code=="mcp_unavailable":
+                                        value.update(server=arguments.get("server"), executed=False,
+                                            guidance="Only this service's discovery failed. Use already loaded tools or discover another configured service. Discovery does not execute a user operation.")
+                                    elif not tool and exc.code in {"mcp_unavailable", "tool_failed", "execution_unknown", "result_too_large"}:
+                                        reason = exc
+                                finally:
+                                    log.info("Tool request: task=%s tool=%s mcp=%s operation=%s elapsed=%.3fs",
+                                        tid, name, tool is not None, operation_id, time.monotonic()-call_started)
+                            if tool and value.get("result_id"):
+                                card = next(card for card in execution.cards.values() if card["result_id"]==value["result_id"])
+                                objects = self._register_objects(tool, card, payload)
+                                if objects:
+                                    value["objects"] = objects
+                                reference = {"server": tool.server, "name": tool.name}
+                                context["tools"] = [reference, *[ref for ref in context.get("tools", []) if ref!=reference]][:4]
+                                explicit_focus = any(item["name"]=="remember" and ("references" in item["args"] or "focus" in item["args"]) for item in reply.tool_calls)
+                                descriptor = profile(tool)
+                                ref = {"result_id": card["result_id"], "path": descriptor.object, "kind": "object"} if descriptor.object is not None and objects else target
+                                operation = execution.operations.get(operation_id) if operation_id else None
+                                if ref is not None and operation and (operation.get("required", True) or operation.get("inferred")) and (descriptor.bind or descriptor.object is not None) and not explicit_focus:
+                                    context.setdefault("references", {})["current"] = ref
+                                    updated = json.loads(messages[1].content)
+                                    updated["references"] = await self._reference_view(user, sid, context["references"])
+                                    updated.pop("reference_issue", None)
+                                    messages[1] = HumanMessage(encode(updated))
+                                await self._write(user, sid, tid, context=context)
+                            if interaction:
+                                answer["text"] = (answer["text"]+"\n"+interaction["question"]).strip()
+                                await asyncio.to_thread(self.store.finish, user, sid, tid, "WAITING_INPUT",
+                                    message=answer["text"], interaction=interaction)
+                                return
+                            if not rejected:
+                                progress = execution.observe(key, value, name, arguments, context, scope=operation_id, tool=tool)
+                                if tool and operation_id and not active_search:
+                                    scope_progress[operation_id] = scope_progress.get(operation_id, False) or progress
+                                if active_search:
+                                    progress = progress or bool(value.get("search"))
+                                round_progress = round_progress or progress
+                                if not progress:
+                                    value = {**value, "repeated": True,
+                                        "guidance": "This call provided no new evidence. Use the saved result, change the request if needed, or answer the user."}
+                            messages.append(ToolMessage(content=encode(value), tool_call_id=call["id"], name=name))
+                        newly_blocked = execution.progress(scope_progress, limits.max_stalled_calls)
+                        if not ready and not reason and not rejection and any(call["id"] in bindings for call in reply.tool_calls):
+                            fast_context = {**context, "reference_issue": json.loads(messages[1].content).get("reference_issue")}
+                            ready = await self._fast_delivery(user, sid, tid, payload, execution, fast_context)
+                        if ready:
+                            reason = execution.operations.error(payload.get("delivery_sources", []))
+                            await self._final_reply(user, sid, tid, messages, answer, phase, reason, waiting)
+                            await self._finish_task(user, sid, tid, payload, execution, answer, reason)
+                            return
+                        if not reason and not tools.loaded and tools.discovery_errors and all(server in tools.discovery_errors for server in tools.servers):
+                            reason = next(reversed(tools.discovery_errors.values()))
+                        if not rejection:
+                            execution.stalled = 0 if round_progress else execution.stalled+1
+                        if newly_blocked:
+                            messages.append(HumanMessage(encode({"runtime_feedback": {
+                                "guidance": "These outcomes gained no new evidence in repeated rounds; stop expanding them. Complete other necessary outcomes or deliver the saved evidence.",
+                                "closed_scopes": sorted(newly_blocked)}})))
+                            outstanding = [item for item in execution.operations.required
+                                if item["state"]!="succeeded" and item["id"] not in execution.blocked]
+                            if outstanding:
+                                execution.stalled = 0
+                            elif not reason and not rejection:
+                                reason = QAError("no_progress", "现有结果没有进一步增加，已停止重复查询")
+                        if not reason and not rejection and execution.stalled>=limits.max_stalled_calls:
+                            reason = QAError("no_progress", "连续调用未获得新信息，当前无法继续推进；请补充条件或调整请求")
+                        if not rejection and execution.operations.required and all(item["state"] in {"succeeded", "failed", "unknown"} for item in execution.operations.required) and any(
+                                item["state"] in {"failed", "unknown"} for item in execution.operations.required):
+                            reason = execution.operations.error()
+                        if rejection and not reason:
+                            reason = execution.correct(rejection, limits.max_corrections)
+                            log.info("Action correction: task=%s error=%s corrections=%s stopped=%s",
+                                tid, rejection.code, execution.corrections, reason is not None)
                         if reason:
                             break
-                        recovering = True
-                        continue
-                    if not reply.tool_calls:
-                        await self._final_reply(user, sid, tid, messages, answer, phase)
-                        await asyncio.to_thread(self.store.finish, user, sid, tid, "COMPLETED", message=answer["text"])
-                        return
-                    messages.append(reply)
-                    for call in reply.tool_calls:
-                        name, arguments = call["name"], call["args"]
-                        key = fingerprint([name, arguments])
-                        tool = tools.loaded.get(name)
-                        interaction = None
-                        rejected = False
-                        log.info("Agent action: task=%s name=%s allowed=%s", tid, name, name in advertised)
-                        if ready:
-                            value = {"executed": False, "message": "交付范围已确定，未继续执行工具"}
-                        elif reason or (execution.calls>=limits.max_calls and (name!="deliver_results" or name not in advertised)):
-                            reason = reason or QAError("step_limit", "工具调用达到本轮预算，请缩小请求范围")
-                            value = {"error": reason.code, "message": str(reason), "executed": False}
-                        elif name not in advertised:
-                            execution.calls += 1
-                            rejection = QAError("tool_not_loaded", "当前动作尚未开放，请从当前提供的动作中选择")
-                            if name=="deliver_results":
-                                if execution.failures:
-                                    reason = next(iter(execution.failures.values()))
-                                elif not execution.cards:
-                                    rejection = QAError("mcp_required", "本轮尚未通过MCP执行任务，不能直接交付结果")
-                            value = action_feedback(rejection)
-                            rejected = True
-                        elif name=="deliver_results" and not reason:
-                            try:
-                                execution.require_result()
-                                value = await self._deliver(user, sid, tid, arguments, payload)
-                                ready = True
-                            except (QAError, ValidationError) as exc:
-                                value = {"error": exc.code if isinstance(exc, QAError) else "invalid_parameters",
-                                    "message": str(exc) if isinstance(exc, QAError) else "交付参数不符合定义"}
-                                if isinstance(exc, QAError) and (exc.code=="mcp_required" or execution.failures):
-                                    reason = exc
-                                elif isinstance(exc, ValidationError) or exc.code in {"invalid_delivery", "invalid_pointer", "result_not_found"}:
-                                    rejection = exc if isinstance(exc, QAError) else QAError("invalid_parameters", "交付参数不符合定义")
-                                    value = action_feedback(rejection)
-                                    rejected = True
-                        elif (recovering or rejection is not None) and tool and (completed := execution.completed(key)) is not None:
-                            value = {**self._evidence(completed), "executed": False,
-                                "guidance": "This operation already completed in this turn. Use the saved result; no additional execution took place."}
-                        elif key in execution.cached and name in advertised:
-                            value = execution.cached[key]
-                        else:
-                            execution.calls += 1
-                            call_started = time.monotonic()
-                            try:
-                                if name in INPUTS:
-                                    value = await self._builtin(user, sid, tid, name, arguments, tools, context)
-                                    if name=="request_input":
-                                        interaction = context["pending"]
-                                else:
-                                    await phase("execute", "正在处理："+tool.title)
-                                    tool, output = await tools.call(name, arguments)
-                                    marker = (key, fingerprint(output.payload()))
-                                    card = execution.cards.get(marker)
-                                    if card is None:
-                                        metadata = tool.meta.get("piflow", {})
-                                        view = metadata.get("view_type", "tool_result") if isinstance(metadata, dict) else "tool_result"
-                                        card = {"result_id": f"{tid}:{results}", "view_type": view,
-                                            "title": f"{tool.server} · {tool.title}", **output.payload()}
-                                        results += 1
-                                        await self._write(user, sid, tid, card=card)
-                                        execution.cards[marker] = card
-                                    value = self._evidence(card)
-                                    execution.failures.pop(name, None)
-                                    recovering = False
-                                    reference = {"server": tool.server, "name": tool.name}
-                                    context["tools"] = [reference, *[ref for ref in context.get("tools", []) if ref!=reference]][:4]
-                                    await self._write(user, sid, tid, context=context)
-                                    if execution.reusable(tool):
-                                        execution.cached[key] = value
-                            except (QAError, ValidationError) as exc:
-                                log.info("Tool request rejected: task=%s tool=%s code=%s",
-                                    tid, name, exc.code if isinstance(exc, QAError) else "invalid_parameters")
-                                value = {"error": exc.code if isinstance(exc, QAError) else "invalid_parameters",
-                                    "message": str(exc) if isinstance(exc, QAError) else "参数不符合工具定义"}
-                                if isinstance(exc, QAError) and exc.detail:
-                                    value["detail"] = exc.detail
-                                if isinstance(exc, ValidationError) or exc.code in {"invalid_parameters", "invalid_pointer", "result_not_found", "memory_too_large"}:
-                                    rejection = exc if isinstance(exc, QAError) else QAError("invalid_parameters", "参数不符合工具定义")
-                                    value = action_feedback(rejection)
-                                    rejected = True
-                                elif tool and isinstance(exc, QAError):
-                                    execution.failures[name] = exc
-                                if isinstance(exc, QAError) and exc.code=="mcp_unavailable":
-                                    execution.cached[key] = value  # No repeated connection attempts in this turn.
-                                if isinstance(exc, QAError) and (exc.code in {"execution_unknown", "result_too_large"}
-                                        or (exc.code=="tool_failed" and not (tool and tool.annotations.get("idempotentHint") is True))):
-                                    reason = exc
-                            finally:
-                                log.info("Tool request: task=%s tool=%s mcp=%s elapsed=%.3fs",
-                                    tid, name, tool is not None, time.monotonic()-call_started)
-                        if interaction:
-                            answer["text"] = (answer["text"]+"\n"+interaction["question"]).strip()
-                            await asyncio.to_thread(self.store.finish, user, sid, tid, "WAITING_INPUT",
-                                message=answer["text"], interaction=interaction)
-                            return
-                        if not rejected:
-                            progress = execution.observe(key, value)
-                            execution.stalled = 0 if progress else execution.stalled+1
-                            if not progress:
-                                value = {**value, "repeated": True,
-                                    "guidance": "This call provided no new evidence. Use the saved result, change the request if needed, or answer the user."}
-                        messages.append(ToolMessage(content=encode(value), tool_call_id=call["id"], name=name))
-                        if not rejected and not ready and not reason and execution.stalled>=limits.max_stalled_calls:
-                            reason = QAError("no_progress", "连续调用没有获得新信息")
-                    if ready:
-                        await self._final_reply(user, sid, tid, messages, answer, phase)
-                        await asyncio.to_thread(self.store.finish, user, sid, tid, "COMPLETED", message=answer["text"])
-                        return
-                    if rejection and not reason:
-                        reason = execution.correct(rejection, limits.max_corrections)
-                        log.info("Action correction: task=%s error=%s corrections=%s stopped=%s",
-                            tid, rejection.code, execution.corrections, reason is not None)
-                    recovering = recovering or (rejection is not None and reason is None)
-                    if reason:
-                        break
-                reason = reason or QAError("step_limit", "处理达到本轮预算，请缩小请求范围")
-                # Delivery selection never executes MCP; final text has no tools.
-                if results and "delivery" not in payload:
+                    reason = reason or QAError("step_limit", "处理达到本轮预算，请缩小请求范围")
+                    if reason.code in {"mcp_required", "step_limit", "no_progress"} and not tools.loaded and tools.discovery_errors:
+                        reason = next(reversed(tools.discovery_errors.values()))
+                    # Delivery selection never executes MCP; final text has no tools.
+                    if execution.cards and "delivery" not in payload:
+                        try:
+                            await self._fallback_delivery(user, sid, tid, payload, execution)
+                        except Exception:
+                            log.warning("Partial delivery unavailable: task=%s", tid, exc_info=True)
+                    acceptance_error = None
                     try:
-                        await self._fallback_delivery(user, sid, tid, payload, execution)
-                    except Exception:
-                        log.warning("Partial delivery unavailable: task=%s", tid, exc_info=True)
-                await self._final_reply(user, sid, tid, messages, answer, phase, reason)
-                await asyncio.to_thread(self.store.finish, user, sid, tid, "FAILED", message=answer["text"],
-                    error={"code": reason.status, "error_code": reason.code, "message": str(reason)})
+                        require_delivery(payload.get("plan"), execution.operations, execution.cards.values())
+                    except QAError as exc:
+                        acceptance_error = exc
+                    if not acceptance_error and (reason is delivery_failure or reason.code=="no_progress") and "delivery" in payload and execution.operations.required and execution.operations.error(payload.get("delivery_sources", [])) is None:
+                        log.info("Delivery recovered from saved evidence: task=%s", tid)
+                        reason = None
+                    await self._final_reply(user, sid, tid, messages, answer, phase, reason, waiting)
+                    await self._finish_task(user, sid, tid, payload, execution, answer, reason)
         except asyncio.CancelledError:
             try:
                 await asyncio.to_thread(self.store.finish, user, sid, tid, "CANCELLED", message=answer["text"])
             except QAError:
                 pass
         except Exception as exc:
+            failure = exc if isinstance(exc, QAError) else QAError("service_unavailable", "服务暂不可用，请稍后重试", 503)
+            expired = deadline.expired()
+            if expired:
+                unknown = QAError("execution_unknown", "MCP服务未在本轮等待上限内返回，暂时无法确认执行结果；未自动重复执行", 504)
+                for item in execution.operations.items:
+                    if item["state"]=="running":
+                        execution.operations.finish(item["id"], item["attempts"][-1]["key"], error=unknown)
+                payload["operations"] = execution.operations.items
+                message = ("本次请求超过本轮等待上限，暂时无法完成；已取得的有效信息将保留。" if acquired else
+                    "等待可用处理资源超过本轮上限，本次请求尚未开始执行。")
+                failure = QAError("task_timeout", message, 504, detail={"phase": "execution" if acquired else "queue"})
             log.exception("Agent task failed: task=%s", tid)
-            error = {"code": exc.status if isinstance(exc, QAError) else 503,
-                "error_code": exc.code if isinstance(exc, QAError) else "service_unavailable",
-                "message": str(exc) if isinstance(exc, QAError) else "服务暂不可用，请稍后重试"}
             try:
-                await asyncio.to_thread(self.store.finish, user, sid, tid, "FAILED", message=answer["text"], error=error)
-            except QAError:
-                pass
+                final_deadline = min(turn_deadline,
+                    asyncio.get_running_loop().time()+min(5, limits.turn_timeout/2))
+                async with asyncio.timeout_at(final_deadline):
+                    if expired:
+                        await self._write(user, sid, tid, payload=payload)
+                    if execution.cards and "delivery" not in payload:
+                        try:
+                            await self._fallback_delivery(user, sid, tid, payload, execution)
+                        except (QAError, ValidationError):
+                            pass
+                    if expired and payload.get("delivery") and execution.operations.required and execution.operations.error(payload.get("delivery_sources", [])) is None:
+                        await self._notice(user, sid, tid, answer, "结果已整理在下方，您可以先查看，并指定下一步要了解或处理的内容。")
+                        await self._finish_task(user, sid, tid, payload, execution, answer)
+                        return
+                    await self._failure_reply(user, sid, tid, answer, failure, execution.operations, payload)
+                    await self._finish_task(user, sid, tid, payload, execution, answer, failure)
+            except Exception:
+                log.warning("Task finalization interrupted: task=%s", tid, exc_info=True)
+                # One bounded persistence-only fallback. It cannot execute tools
+                # or restart model waiting; a stale RUNNING task would otherwise
+                # leave clients polling until the lease expires.
+                try:
+                    async with asyncio.timeout(1):
+                        await asyncio.to_thread(self.store.finish, user, sid, tid, "FAILED",
+                            error={"code": failure.status, "error_code": failure.code,
+                                   "message": Execution.notice(failure)})
+                except Exception:
+                    log.exception("Terminal persistence unavailable: task=%s", tid)
         finally:
+            self.context_windows.pop(tid, None)
             if acquired:
                 self.slots.release()
                 if not asyncio.current_task().cancelling():
