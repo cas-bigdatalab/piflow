@@ -15,13 +15,14 @@ import pytest
 from sqlalchemy import create_engine, update
 from sqlalchemy.pool import StaticPool
 
-from .context import encode, project, slice_result
-from .contracts import Limits, Options, QAError, Server
-from .dialogue import BUILTINS, SYSTEM, Dialogue as SemanticDialogue
-from .mcp import MCPGateway, Tool
-from .service import DatasetQA
-from ..unified.adapters.dataset_qa import DatasetQAAdapter
-from ..unified.api import Native, install_unified
+from .assertions import assert_completed, assert_handled
+from ..context import encode, project, slice_result
+from ..contracts import Limits, Options, QAError, Server
+from ..dialogue import BUILTINS, SYSTEM, Dialogue as SemanticDialogue
+from ..mcp import MCPGateway, Tool
+from ..service import DatasetQA
+from ...unified.adapters.dataset_qa import DatasetQAAdapter
+from ...unified.api import Native, install_unified
 
 
 def definition(name, properties=None, required=None, annotations=None):
@@ -100,6 +101,28 @@ def load(server="data", **kwargs):
     return action("load_mcp_tools", server=server, **kwargs)
 
 
+def with_operations(response, messages, definitions, *, output="result", resume=None):
+    """Scripted models co-emit the new private bookkeeping with native calls."""
+    names = {value["function"]["name"] for value in definitions if value["function"]["name"].startswith("mcp_")}
+    native = [call for call in response.tool_calls if call["name"] in names]
+    if not native or response.invalid_tool_calls or any(call["name"]=="remember" and any(
+            key in call["args"] for key in ("operations", "calls", "resume")) for call in response.tool_calls):
+        return response
+    context = json.loads(messages[1].content)
+    previous = context.get("operations", {}).get("items", []) or (context.get("pending") or {}).get("operations", {}).get("items", [])
+    if resume is False:
+        previous = []
+    operation_id = previous[0]["id"] if previous else "task"
+    arguments = {"calls": [operation_id]*len(native)}
+    if not context.get("operations", {}).get("items"):
+        arguments["operations"] = [{key: item[key] for key in ("id", "description", "target", "output", "direct") if key in item} for item in previous] if previous else [
+            {"id": operation_id, "description": "完成当前请求", "output": output}]
+    if context.get("pending"):
+        arguments["resume"] = True if resume is None else resume
+    registration = {"name": "remember", "args": arguments, "id": "operation-bookkeeping"}
+    return response.model_copy(update={"tool_calls": [registration, *response.tool_calls]})
+
+
 class Dialogue(SemanticDialogue):
     def __init__(self, *responses):
         super().__init__(model=object())
@@ -126,7 +149,7 @@ class Dialogue(SemanticDialogue):
             self.responses.insert(0, response)
             # Default mock delivery selects one artifact; explicit calls test merging.
             response = action("deliver_results", result_ids=result_ids[:1])
-        yield response
+        yield with_operations(response, messages, definitions)
 
     async def summarize(self, summary, messages):
         self.summaries.append(messages)
@@ -248,7 +271,9 @@ def test_schema_and_tool_budgets_evict_definitions_consistently():
             aliases = {v["function"]["name"] for v in tools.definitions()}
             assert len(aliases)==2
             assert {v["name"] for v in page["items"]}==aliases
-            evicted = Tool("data", "search", "", {}, {}, {}).alias
+            assert {tool.name for tool in tools.loaded.values()}=={"search", "inspect"}
+            assert {row["tool"] for row in page["not_loaded"]}=={"preview", "sample"}
+            evicted = Tool("data", "sample", "", {}, {}, {}).alias
             with pytest.raises(QAError, match="未加载"):
                 await tools.call(evicted, {})
         backend.catalog["compute"][0].description = "x"*20000
@@ -299,12 +324,17 @@ def test_saved_result_is_paged_without_repeating_sample(engine):
         sid = session(service)
         values = await collect(service, sid)
         card = result_cards(values)[0]
-        dialogue.responses = [action("read_result", result_id=card["result_id"], path="/data", offset=2, limit=1)]
-        await collect(service, sid, rid="read")
-        tool = next(m for m in dialogue.inputs[-1][0] if isinstance(m, ToolMessage))
-        value = json.loads(tool.content)
-        assert value=={"result_id": card["result_id"], "data": [{"row": 2, "batch": 1}], "next_offset": 3}
+        dialogue.responses = [action("read_result", result_id=card["result_id"], path="/data", offset=2, limit=1)]*2
+        read = await collect(service, sid, rid="read")
+        pages = [json.loads(m.content) for m in dialogue.inputs[-1][0]
+            if isinstance(m, ToolMessage) and m.name=="read_result"]
+        assert len(pages)==2 and all(pages[1][key]==value for key, value in pages[0].items())
+        assert pages[0]=={"result_id": card["result_id"], "data": [{"row": 2, "batch": 1}], "next_offset": 3,
+            "objects": [{"handle": "object:1", "path": "/data/2"}]}
+        saved = json.loads(service.store.task("alice", sid, read[-1]["task_id"])["payload"])
+        assert saved["objects"]["object:1"]=={"result_id": card["result_id"], "path": "/data/2", "kind": "object"}
         assert len(backend.calls)==1
+        await service.close()
     asyncio.run(run())
 
 
@@ -319,6 +349,7 @@ def test_clarification_resume_and_cancel_keep_one_active_interaction(engine):
         view = await service.get_session("alice", sid)
         assert view["interaction"]["question"]=="请选择对象"
         assert not any(i["item_type"]=="INTERACTION" for i in view["items"])
+        dialogue.responses = [load(), remote("inspect", reference="a")]
         await collect(service, sid, "甲", "reply")
         assert dialogue.contexts[-1]["pending"]["task_id"]==tid
         assert service.store.task("alice", sid, tid)["status"]=="COMPLETED"
@@ -328,7 +359,7 @@ def test_clarification_resume_and_cancel_keep_one_active_interaction(engine):
         await service.cancel("alice", sid, waiting[-1]["task_id"])
         assert (await service.get_session("alice", sid))["interaction"] is None
         dialogue.responses = [load(), remote("search")]
-        assert (await collect(service, sid, rid="next"))[-1]["status"]=="COMPLETED"
+        assert_completed(service, None, (await collect(service, sid, rid="next"))[-1])
     asyncio.run(run())
 
 
@@ -338,6 +369,9 @@ def test_replay_versions_and_cursors_never_repeat_upstream(engine):
         service = DatasetQA(engine, Dialogue(load(), remote("sample", reference="a", count=2)), backend.gateway())
         sid = session(service)
         first = await collect(service, sid, rid="sample", expected_version=0)
+        # Simulate a restart after background reads release SQLite's single test connection.
+        await asyncio.gather(*list(service.summaries.values()))
+        await service.close()
         recovered = DatasetQA(engine, Dialogue(), backend.gateway())
         assert first==await collect(recovered, sid, rid="sample", expected_version=0)
         assert len(backend.calls)==1
@@ -348,6 +382,7 @@ def test_replay_versions_and_cursors_never_repeat_upstream(engine):
             with pytest.raises(QAError):
                 await collect(recovered, sid, message, rid, **opts)
         assert len(backend.calls)==1
+        await recovered.close()
     asyncio.run(run())
 
 
@@ -369,7 +404,7 @@ def test_disconnect_keeps_task_cancel_fences_late_result(engine):
         assert service.store.session("alice", sid)["active_task_id"] is None
         assert not service.store.results("alice", sid, first["task_id"])
         service.dialogue.responses = [load(), remote("search"), AIMessageChunk(content="继续处理新问题。")]
-        assert (await collect(service, sid, rid="next"))[-1]["status"]=="COMPLETED"
+        assert_completed(service, None, (await collect(service, sid, rid="next"))[-1])
     asyncio.run(run())
 
 
@@ -380,10 +415,12 @@ def test_unknown_execution_not_retried_and_partial_results_retained(engine):
         service = DatasetQA(engine, Dialogue(load(), remote("search"), remote("sample", reference="a", count=1)), backend.gateway())
         sid = session(service)
         values = await collect(service, sid)
-        assert sum(v["type"]=="result" for v in values)==1
-        assert values[-1]["code"]=="execution_unknown"
+        assert len(result_cards(values))==1  # Retained evidence never implies sampling succeeded.
+        assert len(service.store.results("alice", sid))==1
+        assert_handled(service, None, values[-1], "execution_unknown")
         assert all(v["type"] in {"stage", "message", "result", "done"} for v in values)
-        assert values[-1]["status"]=="FAILED" and len(backend.calls)==2
+        assert_handled(service, None, values[-1])
+        assert len(backend.calls)==2
         assert values==await collect(service, sid)
         assert len(backend.calls)==2
     asyncio.run(run())
@@ -396,14 +433,14 @@ def test_invalid_tool_arguments_can_be_corrected_without_bad_dispatch(engine):
             remote("multiply", x=3, y=2)), backend.gateway())
         sid = session(service)
         values = await collect(service, sid)
-        assert values[-1]["status"]=="COMPLETED"
+        assert_completed(service, None, values[-1])
         assert backend.calls==[("compute", "multiply", {"x": 3, "y": 2})]
         assert all("status" not in v for v in values if v["type"]=="stage")
     asyncio.run(run())
 
 
 @pytest.mark.parametrize("idempotent", [False, True])
-def test_protocol_error_retry_policy_uses_annotations(engine, idempotent):
+def test_protocol_business_error_is_not_retried_even_if_idempotent(engine, idempotent):
     async def run():
         backend = Backend()
         backend.protocol_error = True
@@ -412,13 +449,13 @@ def test_protocol_error_retry_policy_uses_annotations(engine, idempotent):
         service = DatasetQA(engine, dialogue, backend.gateway())
         sid = session(service)
         values = await collect(service, sid)
-        assert values[-1]["status"]=="FAILED" and values[-1]["code"]=="tool_failed"
+        assert_handled(service, None, values[-1], "tool_failed")
         assert len(backend.calls)==1
         assert not service.store.results("alice", sid)
-        if idempotent:
-            error = next(json.loads(m.content) for m in dialogue.inputs[-1][0]
-                if isinstance(m, ToolMessage) and "error" in json.loads(m.content))
-            assert error["detail"]==["Invalid operation"]
+        assert len(dialogue.inputs)==2
+        shown = "".join(v["text"] for v in values if v["type"]=="message")
+        assert shown.strip() and "Invalid operation" not in shown and "选择其他数据集" in shown
+        assert "稍后" not in shown and "调整查询范围" not in shown
     asyncio.run(run())
 
 
@@ -428,9 +465,8 @@ def test_model_failure_after_tool_preserves_card_without_claiming_completion(eng
         service = DatasetQA(engine, Dialogue(load(), remote("search"), RuntimeError("model offline")), backend.gateway())
         sid = session(service)
         values = await collect(service, sid)
-        assert values[-1]["status"]=="FAILED"
-        assert not result_cards(values)  # Unselected intermediate artifacts stay internal.
-        assert values[-1]["code"]=="service_unavailable"
+        assert len(result_cards(values))==1  # Unique goal-bound evidence survives model failure.
+        assert_handled(service, None, values[-1], "service_unavailable")
         assert len(service.store.results("alice", sid))==1
     asyncio.run(run())
 
@@ -445,7 +481,7 @@ def test_foreign_results_and_user_isolation_never_dispatch(engine):
         other = session(service, request="other")
         for params in ({"result_id": card["result_id"]}, {"selected_dataset_id": "a"}):
             values = await collect(service, other, rid=next(iter(params)), **params)
-            assert values[-1]["status"]=="FAILED"
+            assert_handled(service, None, values[-1])
         with pytest.raises(QAError):
             service.store.session("bob", sid)
         assert len(backend.calls)==1
@@ -523,9 +559,11 @@ def test_partial_stream_survives_cancel(engine):
         await asyncio.gather(*list(service.jobs.values()), return_exceptions=True)
         view = await service.get_session("alice", sid)
         reply = next(i for i in view["items"] if i["item_type"]=="ASSISTANT_MESSAGE")
-        assert reply["payload"]["text"]==value["text"]
+        assert reply["payload"]["text"].startswith(value["text"])
+        assert "已停止继续处理" in reply["payload"]["text"]
         events = service.store.replay("alice", sid, value["task_id"], 0)
         assert events[-1]["type"]=="done" and events[-1]["status"]=="CANCELLED"
+        assert "".join(event["text"] for event in events if event["type"]=="message")==reply["payload"]["text"]
     asyncio.run(run())
 
 
@@ -558,12 +596,12 @@ def test_first_text_is_streamed_before_model_finishes_and_reasoning_blocks_hidde
         gate.set()
         rest = [v async for v in stream if v is not None]
         assert first["text"]+"".join(v["text"] for v in rest if v["type"]=="message")=="首尾"
-        assert rest[-1]["status"]=="COMPLETED"
+        assert_completed(service, None, rest[-1])
     asyncio.run(run())
 
 
 def test_fragmented_tool_arguments_never_create_empty_messages(engine, monkeypatch):
-    from . import service as runtime
+    from .. import service as runtime
 
     async def run():
         clock = [0.0]
@@ -591,12 +629,12 @@ def test_fragmented_tool_arguments_never_create_empty_messages(engine, monkeypat
             assert all(v["text"] for v in events if v["type"]=="message")
             assert not any(v.get("stage")=="list_mcp_servers" for v in events)
             assert all(v.get("stage") in {None, "prepare", "answer"} for v in events)
-        assert values[-1]["status"]=="FAILED" and values[-1]["code"]=="mcp_required"
+        assert_handled(service, None, values[-1], "mcp_required")
     asyncio.run(run())
 
 
 def test_heartbeat_uses_idle_interval_and_progress_resets_it(engine, monkeypatch):
-    from . import service as runtime
+    from .. import service as runtime
 
     async def run():
         clock, gate = [0.0], asyncio.Event()
@@ -665,8 +703,8 @@ def test_old_empty_events_are_skipped_without_stalling_replay(engine):
             service.store.write("alice", sid, task["id"], {"type": "message", "text": "", "mode": "append"})
         service.store.finish("alice", sid, task["id"], "COMPLETED", message="已有回答")
         values = await asyncio.wait_for(collect(service, sid, rid="old"), 2)
-        assert not any(v["type"]=="message" for v in values)
-        assert values[-1]["status"]=="COMPLETED"
+        assert [v["text"] for v in values if v["type"]=="message"]==["已有回答"]
+        assert_completed(service, None, values[-1])
     asyncio.run(run())
 
 
@@ -709,8 +747,8 @@ def test_real_sdk_disables_thinking_in_stream_and_summary_requests(monkeypatch, 
 
     asyncio.run(run())
     assert len(requests)==3 and requests[0]["stream"] and requests[0]["tools"]
-    assert requests[0]["tool_choice"]=={"type": "function", "function": {"name": "agent_action"}}
-    assert len(requests[0]["tools"])==1
+    assert requests[0]["tool_choice"]=="required"
+    assert len(requests[0]["tools"])==len(BUILTINS)
     assert requests[1]["stream"] and "tools" not in requests[1]
     assert "tool_choice" not in requests[1] and "tool_choice" not in requests[2]
     assert all({k: body[k] for k in ("enable_thinking", "thinking", "reasoning", "extra_body") if k in body}==expected for body in requests)
@@ -724,7 +762,8 @@ def test_all_task_results_returned_even_when_more_than_recent_evidence(engine):
         sid = session(service)
         values = await collect(service, sid)
         cards = service.store.results("alice", sid, values[-1]["task_id"])
-        assert values[-1]["status"]=="COMPLETED" and len(result_cards(values))==1
+        assert_completed(service, None, values[-1])
+        assert len(result_cards(values))==1
         assert len(cards)==10 and [c["data"] for c in cards]==list(range(0, 20, 2))
     asyncio.run(run())
 
@@ -766,7 +805,7 @@ def test_context_budget_retains_complete_call_result_groups():
     # Keep history space fixed as instructions/schemas evolve; still prune it.
     dialogue = SemanticDialogue(model=object(), limits=Limits(
         context_chars=len(encode(BUILTINS))+len(SYSTEM)+2500, result_chars=800))
-    messages = dialogue.messages("请继续", {"history": [{"text": "x"*10000}], "memory": {"chosen": "a"}})
+    messages = dialogue.messages("请继续", {"history": [{"role": "user", "text": "x"*10000}], "memory": {"chosen": "a"}})
     for i in range(6):
         messages.extend([AIMessage(content="", tool_calls=[{"name": "any", "args": {"i": i}, "id": str(i)}]),
             ToolMessage(content=encode({"result_id": str(i), "data": {"rows": ["x"*1000]*10}}), tool_call_id=str(i))])
@@ -791,10 +830,9 @@ def test_malformed_model_call_is_failed_without_dispatch(engine):
     async def run():
         backend = Backend()
         chunk = AIMessageChunk(content="", invalid_tool_calls=[{"name": "anything", "args": "{bad", "id": "bad", "error": "invalid JSON"}])
-        service = DatasetQA(engine, Dialogue(chunk), backend.gateway())
+        service = DatasetQA(engine, Dialogue(chunk, chunk, chunk), backend.gateway())
         values = await collect(service, session(service))
-        assert values[-1]["status"]=="FAILED"
-        assert values[-1]["code"]=="invalid_tool_call"
+        assert_handled(service, None, values[-1], "invalid_tool_call")
         assert not backend.calls
     asyncio.run(run())
 
@@ -806,8 +844,7 @@ def test_unloaded_tools_and_loop_budget_cannot_dispatch(engine):
             action("list_mcp_servers"), action("list_mcp_servers"))
         service = DatasetQA(engine, dialogue, backend.gateway(limits=Limits(max_rounds=2)))
         values = await collect(service, session(service))
-        assert values[-1]["status"]=="FAILED"
-        assert values[-1]["code"]=="step_limit"
+        assert_handled(service, None, values[-1], "step_limit")
         assert not backend.calls and not backend.connections
     asyncio.run(run())
 
@@ -889,7 +926,8 @@ def test_unified_routes_minimal_contract_and_authorization(engine, monkeypatch):
             values = [json.loads(line[6:]) for line in response.text.splitlines() if line.startswith("data: ")]
             assert all(v["session_id"]==sid and v["request_id"]=="search" for v in values)
             card = result_cards(values)[0]
-            assert "error" not in values[-1] and values[-1]["status"]=="COMPLETED"
+            assert_completed(service, None, values[-1])
+            assert "error" not in values[-1]
             result = (await client.get(prefix+f"/sessions/{sid}/tasks/{values[-1]['task_id']}/results")).json()["result"]
             assert set(result)=={"items"}
             assert result["items"][0]["data"]==card["data"]
@@ -914,8 +952,8 @@ def test_default_registry_only_exposes_enabled_dataset_qa():
     assert app.state.unified_adapters=={"dataset_qa": DatasetQAAdapter}
 
 
-def test_host_lifecycle_registers_and_closes_dataset_qa(engine, monkeypatch):
-    from ..integration import install_scientific_agents
+def test_host_lifecycle_registers_and_closes_dataset_qa(engine, monkeypatch, tmp_path):
+    from ...integration import HostResources, install_scientific_agents
 
     async def run():
         events = []
@@ -929,6 +967,7 @@ def test_host_lifecycle_registers_and_closes_dataset_qa(engine, monkeypatch):
         @asynccontextmanager
         async def forecast_lifespan(app):
             app.state.store, app.state.sessions = SimpleNamespace(engine=engine), object()
+            app.state.delete_host_session = None
             events.append("forecast.start")
             yield
             events.append("forecast.close")
@@ -944,9 +983,11 @@ def test_host_lifecycle_registers_and_closes_dataset_qa(engine, monkeypatch):
         monkeypatch.setitem(sys.modules, "scientific_agents.forecast.api",
             SimpleNamespace(PREFIX="/api/piflow/v1", create_app=lambda **kwargs: extension))
         app, qa = FastAPI(lifespan=host_lifespan), Service()
-        install_scientific_agents(app, resources=lambda: None, dataset_qa=qa)
+        resources = HostResources(tmp_path, f"sqlite:///{(tmp_path / 'shared.sqlite').as_posix()}")
+        install_scientific_agents(app, resources=resources, dataset_qa=qa,
+            enabled_agents=["forecast", "dataset_qa"])
         async with app.router.lifespan_context(app):
-            assert app.state.scientific_agents.session_services["dataset_qa"] is qa
+            assert app.state.scientific_agents.session_services["dataset_qa"].service is qa
         assert not hasattr(app.state, "scientific_agents")
         assert events==["host.start", "forecast.start", "qa.start", "qa.close", "forecast.close", "host.close"]
     asyncio.run(run())

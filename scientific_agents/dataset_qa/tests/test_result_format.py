@@ -7,11 +7,12 @@ from types import SimpleNamespace
 from langchain_core.messages import ToolMessage
 import pytest
 
-from .service import DatasetQA
-from .contracts import Server
-from .mcp import MCPGateway
+from .assertions import assert_completed
+from ..service import DatasetQA
+from ..contracts import Server
+from ..mcp import MCPGateway
 from .test_dataset_qa import Backend, Dialogue, collect, engine, load, remote, result_cards, session
-from ..unified.adapters.dataset_qa import DatasetQAAdapter
+from ...unified.adapters.dataset_qa import DatasetQAAdapter
 
 
 @pytest.mark.parametrize("server,operation,arguments,payload,expected", [
@@ -48,7 +49,7 @@ def test_sse_history_results_and_replay_share_one_list_path(engine, server, oper
         values = await collect(service, sid)
         card, = result_cards(values)
         tid = values[-1]["task_id"]
-        assert values[-1]["status"]=="COMPLETED"
+        assert_completed(service, None, values[-1])
         assert card["data"]["items"]==expected
         assert set(card)=={"result_id", "view_type", "title", "data"} and card["view_type"]=="tool_result"
         if operation=="search":
@@ -90,7 +91,8 @@ def test_media_only_result_has_empty_items_and_preserves_resource(engine):
         service = DatasetQA(engine, Dialogue(load(), remote("preview", reference="a")), gateway)
         values = await collect(service, session(service))
         card, = result_cards(values)
-        assert values[-1]["status"]=="COMPLETED" and card["data"]=={"items": []}
+        assert_completed(service, None, values[-1])
+        assert card["data"]=={"items": []}
         assert card["content"][0]["url"]==url and card["content"][0]["type"]=="image"
         await service.close()
     asyncio.run(run())
@@ -98,12 +100,12 @@ def test_media_only_result_has_empty_items_and_preserves_resource(engine):
 
 @pytest.mark.parametrize("operation,helper,arguments,payload,view,title", [
     ("search_corpus_datasets", "list_dataset_details", {"query": "science"},
-        {"items": [{"cstr": "a"}], "pagination": {"total": 7}}, "data", "数据集检索"),
+        {"items": [{"cstr": "a"}], "pagination": {"total": 7}}, "detail", "数据集检索"),
     ("get_corpus_dataset_detail", "get_dataset_detail_by_cstr", {"cstr": "a"},
         {"cstr": "a", "title": "Dataset"}, "data", "数据集详情"),
     ("get_corpus_dataset_directory", "get_dataset_directory", {"cstr": "a", "file_id": "folder-1"},
         {"code": 200, "data": [{"fileId": "file-1", "fileName": "observations.csv", "isFile": True}]},
-        "directory", "查看数据内容"),
+        "table", "查看数据内容"),
     ("sample_corpus_dataset", "get_dataset_sampler", {"cstr": "a", "size": 5},
         {"code": 200, "data": {"url": "https://example.invalid/sample.json", "size": 5}}, "url", "数据集随机采样"),
 ])
@@ -121,13 +123,15 @@ def test_real_mcp_view_type_survives_sse_history_results_and_replay(engine, monk
     monkeypatch.setattr(corpus_mcp, helper, upstream)
 
     async def run():
-        dialogue = Dialogue(load("corpus"), remote(operation, **arguments))
+        # The live catalogue now has more than one page; load the capability
+        # under test instead of assuming it is among the first four tools.
+        dialogue = Dialogue(load("corpus", query=operation), remote(operation, **arguments))
         service = DatasetQA(engine, dialogue, MCPGateway({"corpus": Server(corpus_mcp.mcp)}))
         sid = session(service)
         values = await collect(service, sid)
         card, = result_cards(values)
         tid = values[-1]["task_id"]
-        assert values[-1]["status"]=="COMPLETED"
+        assert_completed(service, None, values[-1])
         assert card=={"result_id": tid+":0", "view_type": view, "title": "corpus · "+title,
             "data": payload if "items" in payload else {"items": [payload]}}
         saved, = service.store.results("alice", sid, tid)

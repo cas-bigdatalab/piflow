@@ -2,14 +2,23 @@
 
 from __future__ import annotations
 
+from contextlib import nullcontext
 from functools import partial
 from typing import Annotated, Any, Literal
 
 import anyio
-from fastmcp import FastMCP
+from aiohttp.web_fileresponse import FileResponse
+from anthropic import BaseModel
+from fastmcp import FastMCP, Context
 from fastmcp.exceptions import ToolError
-from pydantic import Field
+from fastmcp.server.dependencies import get_http_request
+from mcp.types import CallToolResult, TextContent, Request
+from pydantic import Field, ConfigDict
+from starlette.responses import JSONResponse
 
+from infra import logging
+from scientific_agents.dataset_qa.artifact_storage import request_download_base, download_base_context, \
+    ArtifactStorageError, local_download
 from services.chemical_data_access import (
     download_compounds,
     register_file_as_dataset as register_workspace_file_as_dataset,
@@ -26,6 +35,7 @@ from services.chemical_data_access.models import (
     NumericRange,
     PubChemDownloadRequest,
 )
+from services.corpus_connector_service import export_record_file, query_pubchem_records
 from services.dataset_service import (
     create_dataset_sample_download,
     get_dataset_detail,
@@ -34,6 +44,7 @@ from services.dataset_service import (
     preview_dataset_records,
     resolve_dataset_file,
 )
+from tools import ToolResult
 
 PUBLIC_DOWNLOAD_BASE_URL = "http://10.0.87.111:8082"
 
@@ -458,71 +469,71 @@ async def preview_corpus_dataset_records(
     return await _call_dataset_service(preview_dataset_records, cstr, limit=count)
 
 
-@mcp.tool(
-    annotations={"title": "PubChem 化合物下载", "readOnlyHint": True, "destructiveHint": False, "idempotentHint": False, "openWorldHint": True},
-    meta={"piflow": {"displayName": "PubChem 化合物下载", "category": "数据获取", "icon": "flask-conical", "view_type": "url", "riskLevel": "medium", "version": "1.0.0", "tags": ["chemical", "pubchem", "download", "structure"], "usageExample": _PUBHCHEM_USAGE_EXAMPLE}},
-)
-async def pubchem_download_compounds(
-    include_structures: Annotated[
-        list[IncludeStructure] | None,
-        Field(description="正向结构条件列表，最多 8 个；多个条件按 include_combine 组合。相似度模式的 threshold 为 0-100 百分比整数且必填"),
-    ] = None,
-    include_combine: Annotated[
-        Literal["and", "or"],
-        Field(description="正向结构条件之间的关系：and=全部满足；or=满足任意一个"),
-    ] = "and",
-    exclude_structures: Annotated[
-        list[ExcludeStructure] | None,
-        Field(description="排除结构条件列表，最多 8 个，多个条件取并集后整体排除（NOT）；仅支持子结构匹配，format 可为 smiles/smarts"),
-    ] = None,
-    filters: Annotated[
-        dict[str, NumericRange] | None,
-        Field(description="数值属性闭区间过滤，键为 PubChem 字段名（如 MolecularWeight、XLogP、TPSA、HBondDonorCount、HeavyAtomCount、Charge），值为 {min, max}"),
-    ] = None,
-    properties: Annotated[
-        list[str] | None,
-        Field(description="需要导出的 PubChem 属性名列表；不传使用默认属性集合，传了不支持的属性名会报错"),
-    ] = None,
-    max_records: Annotated[
-        int | None,
-        Field(ge=1, le=1000000, description="最多导出记录条数，默认 10000；传 null 表示不限制（仍受 candidate_limit 约束）"),
-    ] = 10000,
-    candidate_limit: Annotated[
-        int,
-        Field(ge=1, le=1000000, description="候选集上限，默认 100000；结构搜索返回的 CID 超过该值会被截断"),
-    ] = 100000,
-    allow_partial: Annotated[
-        bool,
-        Field(description="候选集被截断或结果不完整时是否允许返回部分数据；默认 false 会直接报错"),
-    ] = False,
-    output_filename: Annotated[
-        str | None,
-        Field(description="可选输出文件名（不含目录，自动补 .csv），不传则自动生成"),
-    ] = None,
-) -> dict[str, Any]:
-    """按结构条件与数值属性范围从 PubChem 检索化合物，并返回 CSV 临时下载地址。
-
-    语义为 `(正向结构组) MINUS (排除结构并集) AND (数值属性范围)`：
-    正向条件按 `include_combine` 做 AND/OR 组合，排除条件只支持子结构匹配并在本地做差集（NOT）。
-    相似度阈值统一使用 0-100 的百分比整数。结果写入 `workspace/dataset/temp`，24 小时后自动清理。
-    返回 `recordCount` 为实际导出条数，`extractionComplete=false` 表示结果被上限截断。
-    """
-    request = PubChemDownloadRequest(
-        include_structures=include_structures or [],
-        include_combine=include_combine,
-        exclude_structures=exclude_structures or [],
-        filters=filters or {},
-        properties=properties,
-        max_records=max_records,
-        candidate_limit=candidate_limit,
-        allow_partial=allow_partial,
-        output_filename=output_filename,
-    )
-    return await _call_chemical_service(
-        download_compounds,
-        request,
-        public_base_url=PUBLIC_DOWNLOAD_BASE_URL,
-    )
+# @mcp.tool(
+#     annotations={"title": "PubChem 化合物下载", "readOnlyHint": True, "destructiveHint": False, "idempotentHint": False, "openWorldHint": True},
+#     meta={"piflow": {"displayName": "PubChem 化合物下载", "category": "数据获取", "icon": "flask-conical", "view_type": "url", "riskLevel": "medium", "version": "1.0.0", "tags": ["chemical", "pubchem", "download", "structure"], "usageExample": _PUBHCHEM_USAGE_EXAMPLE}},
+# )
+# async def pubchem_download_compounds(
+#     include_structures: Annotated[
+#         list[IncludeStructure] | None,
+#         Field(description="正向结构条件列表，最多 8 个；多个条件按 include_combine 组合。相似度模式的 threshold 为 0-100 百分比整数且必填"),
+#     ] = None,
+#     include_combine: Annotated[
+#         Literal["and", "or"],
+#         Field(description="正向结构条件之间的关系：and=全部满足；or=满足任意一个"),
+#     ] = "and",
+#     exclude_structures: Annotated[
+#         list[ExcludeStructure] | None,
+#         Field(description="排除结构条件列表，最多 8 个，多个条件取并集后整体排除（NOT）；仅支持子结构匹配，format 可为 smiles/smarts"),
+#     ] = None,
+#     filters: Annotated[
+#         dict[str, NumericRange] | None,
+#         Field(description="数值属性闭区间过滤，键为 PubChem 字段名（如 MolecularWeight、XLogP、TPSA、HBondDonorCount、HeavyAtomCount、Charge），值为 {min, max}"),
+#     ] = None,
+#     properties: Annotated[
+#         list[str] | None,
+#         Field(description="需要导出的 PubChem 属性名列表；不传使用默认属性集合，传了不支持的属性名会报错"),
+#     ] = None,
+#     max_records: Annotated[
+#         int | None,
+#         Field(ge=1, le=1000000, description="最多导出记录条数，默认 10000；传 null 表示不限制（仍受 candidate_limit 约束）"),
+#     ] = 10000,
+#     candidate_limit: Annotated[
+#         int,
+#         Field(ge=1, le=1000000, description="候选集上限，默认 100000；结构搜索返回的 CID 超过该值会被截断"),
+#     ] = 100000,
+#     allow_partial: Annotated[
+#         bool,
+#         Field(description="候选集被截断或结果不完整时是否允许返回部分数据；默认 false 会直接报错"),
+#     ] = False,
+#     output_filename: Annotated[
+#         str | None,
+#         Field(description="可选输出文件名（不含目录，自动补 .csv），不传则自动生成"),
+#     ] = None,
+# ) -> dict[str, Any]:
+#     """按结构条件与数值属性范围从 PubChem 检索化合物，并返回 CSV 临时下载地址。
+#
+#     语义为 `(正向结构组) MINUS (排除结构并集) AND (数值属性范围)`：
+#     正向条件按 `include_combine` 做 AND/OR 组合，排除条件只支持子结构匹配并在本地做差集（NOT）。
+#     相似度阈值统一使用 0-100 的百分比整数。结果写入 `workspace/dataset/temp`，24 小时后自动清理。
+#     返回 `recordCount` 为实际导出条数，`extractionComplete=false` 表示结果被上限截断。
+#     """
+#     request = PubChemDownloadRequest(
+#         include_structures=include_structures or [],
+#         include_combine=include_combine,
+#         exclude_structures=exclude_structures or [],
+#         filters=filters or {},
+#         properties=properties,
+#         max_records=max_records,
+#         candidate_limit=candidate_limit,
+#         allow_partial=allow_partial,
+#         output_filename=output_filename,
+#     )
+#     return await _call_chemical_service(
+#         download_compounds,
+#         request,
+#         public_base_url=PUBLIC_DOWNLOAD_BASE_URL,
+#     )
 
 
 @mcp.tool(
@@ -625,6 +636,139 @@ async def register_file_as_dataset(
         public_base_url=PUBLIC_DOWNLOAD_BASE_URL,
     )
 
+def _file_capability(kind, group, source, operations, inputs, outputs, *, consume=None, plan_required=False):
+    label = "PubChem 化合物检索与筛选" if source == "PubChem" else "导出数据文件"
+    return {"piflow": {"displayName": label, "category": "化合物发现" if source else "数据处理",
+        "icon": "database-search" if source else "download", "riskLevel": "low", "version": "1.0.0",
+        "tags": [group, *operations], "view_type": "url", "qa": {
+        "label": label,
+        "atomic": True, "object": "/resource", "plan_required": plan_required,
+        "bind": {consume: ["/source_ref"]} if consume else {},
+        "routing": {"group": group, "source": source, "operations": operations, "inputs": inputs, "outputs": outputs},
+        "artifact": {"path": "/resource", "consume": consume, "execution_context": True, "replay_safe": True},
+        "result": {"kind": kind, "requires": [{"path": "/resource/source_ref"},
+            {"path": "/record_count", "test": "at_least", "value": 1}],
+            "unavailable_when": [{"path": "/resource", "test": "equals", "value": None}],
+            "argument_paths": {"format": "/resource/format"} if consume else {},
+            "target_paths": ["/record_count"]}}}}
+
+
+def _execution_context(ctx):
+    request = ctx.request_context
+    meta = request.meta.model_dump() if request and request.meta else {}
+    return meta.get("piflow_execution", {})
+
+
+def _artifact_download_context():
+    # Use this transport's mount and the shared deployment-aware origin resolver.
+    # Remote MCP must not inherit the QA server's unrelated public file route.
+    try:
+        request = get_http_request()
+    except RuntimeError:
+        # Keep the original QA HTTP adapter's public origin for in-process MCP.
+        return nullcontext()
+    base = request.url.replace(path=request.scope.get("root_path", ""), query="", fragment="")
+    return download_base_context(request_download_base(str(base), request=request))
+
+
+
+class _ToolFailure(ToolResult):
+    """Preserve typed error metadata through FastMCP's result conversion."""
+    def to_mcp_result(self):
+        return CallToolResult(isError=True, content=self.content, _meta=self.meta)
+
+
+def _artifact_error(error):
+    phase = getattr(error, "phase", "storage")
+    logging.getLogger("flow.corpus.artifacts").warning("Artifact storage unavailable: phase=%s", phase, exc_info=True)
+    return _ToolFailure(
+        content=[TextContent(type="text", text="本次结果文件尚未准备好，当前还不能提供下载。")],
+        meta={"piflow": {"error_code": "artifact_unavailable", "phase": phase}})
+
+
+class CompoundPropertyRange(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True, allow_inf_nan=False)
+    field: Literal["MolecularWeight", "XLogP"]
+    minimum: int | float | None = None
+    maximum: int | float | None = None
+
+
+@mcp.tool(annotations={"title": "PubChem 化合物检索与筛选", "readOnlyHint": False,
+    "destructiveHint": False, "idempotentHint": True, "openWorldHint": True},
+    meta=_file_capability("record_resource", "pubchem", "PubChem", ["similarity_search", "property_filter"],
+        ["SMILES"], ["jsonl", "record_resource"], plan_required=True))
+async def query_pubchem_compounds(
+    ctx: Context,
+    smiles: Annotated[str, Field(min_length=1, max_length=4000, description="用户提供的查询分子 SMILES，不改写结构")],
+    similarity_threshold: Annotated[int, Field(ge=1, le=100, description="PubChem 二维 Tanimoto 相似度百分比下限，80 表示 80%；结果不提供每条相似度分数")]=80,
+    filters: Annotated[list[CompoundPropertyRange] | None, Field(max_length=8, description="AND 数值范围条件；上下限至少一个，包含边界。XLogP 是计算值；缺失值不通过指定条件")]=None,
+    limit: Annotated[int | None, Field(ge=1, le=20000, description="筛选后期望条数；不是最低交付条数。省略时处理本次候选直到完成或预算截止，不承诺全库穷尽")]=None,
+) -> dict[str, Any]:
+    """从 PubChem 按分子结构检索相似化合物并筛选属性，不检索数据集目录。
+
+    工具内部批量获取属性、筛选、按 CID 去重并保存 JSONL；不是让模型逐条计算。
+    返回 resource、record_count、target_count/target_met、statistics、coverage、stop_reason。
+    任意数量的合格结果均可交付；不足目标不改条件重搜，截断不代表数据源穷尽。
+    需要 CSV 时将 resource 引用交给 export_dataset；不要重跑检索或调用随机采样。
+    文件写入有副作用，使用调用方签名的 _meta.piflow_execution 进行身份、期限和重放校验；不是模型参数。
+    """
+    try:
+        rules = [value.model_dump(exclude_unset=True) for value in filters] if filters is not None else None
+        with _artifact_download_context():
+            return await anyio.to_thread.run_sync(partial(query_pubchem_records, smiles,
+                similarity_threshold, rules, limit, execution=_execution_context(ctx)))
+    except (ArtifactStorageError, OSError) as exc:
+        return _artifact_error(exc)
+    except ValueError as exc:
+        raise ToolError(str(exc)) from exc
+    except Exception as exc:
+        raise ToolError("本次结果文件暂未准备完成，已有查询条件已保留") from exc
+
+
+@mcp.tool(annotations={"title": "导出数据文件", "readOnlyHint": False,
+    "destructiveHint": False, "idempotentHint": True, "openWorldHint": False},
+    meta=_file_capability("exported_file", "data_processing", "", ["export"],
+        ["record_resource"], ["csv", "jsonl"], consume="source_ref"))
+async def export_dataset(
+    ctx: Context,
+    source_ref: Annotated[str, Field(min_length=1, max_length=4000, description="本服务已生成 resource 中的 source_ref 原值；QA 可以用其产物对象绑定。不是 artifact_id、文件路径或自行构造的 URL")],
+    format: Literal["csv", "jsonl"]="csv",
+) -> dict[str, Any]:
+    """将已取得的结构化记录资源导出为 CSV 或 JSONL；与原数据来源无关。
+
+    本期接收本服务签发的资源引用，不接受任意文件路径或外部 URL，不执行额外检索/筛选。
+    原文件保留，返回 resource、downloadUrl、record_count 和继承的筛选统计。
+    同一源文件与格式复用已校验的导出，刷新下载地址不重新检索。需签名执行上下文，同查询工具。
+    """
+    try:
+        with _artifact_download_context():
+            return await anyio.to_thread.run_sync(partial(export_record_file, source_ref, format,
+                execution=_execution_context(ctx)))
+    except (ArtifactStorageError, OSError) as exc:
+        return _artifact_error(exc)
+    except ValueError as exc:
+        raise ToolError(str(exc)) from exc
+    except Exception as exc:
+        raise ToolError("本次导出文件暂未准备完成，已取得的数据仍可继续使用") from exc
+
+
+@mcp.custom_route("/artifacts/{token}/{name}", methods=["GET"], include_in_schema=False)
+async def download_artifact(request: Request):
+    """Download capability, separate from model tools and arbitrary file paths."""
+    headers = {"Cache-Control": "private, no-store", "Referrer-Policy": "no-referrer",
+               "X-Content-Type-Options": "nosniff"}
+    try:
+        path, name, fmt = await anyio.to_thread.run_sync(partial(local_download,
+            request.path_params["token"], request.path_params["name"], 64 * 1024 * 1024))
+        return FileResponse(path, filename=name, headers=headers,
+            media_type="text/csv; charset=utf-8" if fmt == "csv" else "application/x-ndjson")
+    except ArtifactStorageError:
+        logging.getLogger("flow.corpus.artifacts").warning("Artifact download unavailable", exc_info=True)
+        return JSONResponse({"message": "结果文件暂不可下载，您可以返回对话继续获取。"}, status_code=503, headers=headers)
+    except FileNotFoundError:
+        return JSONResponse({"message": "当前结果文件不可用，您可以返回对话重新获取。"}, status_code=404, headers=headers)
+    except ValueError:
+        return JSONResponse({"message": "下载链接已过期或无效，请返回对话获取新的链接。"}, status_code=403, headers=headers)
 
 def create_mcp_app():
     """Create the Streamable HTTP ASGI app mounted by ``server.py``."""

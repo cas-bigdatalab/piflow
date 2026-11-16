@@ -10,14 +10,15 @@ from pydantic import ValidationError
 import pytest
 from sqlalchemy import insert, update
 
-from .contracts import Options, QAError
-from .context import public_result
-from .dialogue import BUILTINS, Deliver
-from .persistence import dumps
-from .results import combine_results
-from .service import DatasetQA
-from .test_dataset_qa import Backend, Dialogue, action, collect, engine, load, remote, result_cards, session
-from ..unified.adapters.dataset_qa import DatasetQAAdapter
+from .assertions import assert_completed
+from ..contracts import Options, QAError
+from ..context import public_result
+from ..dialogue import BUILTINS, Deliver
+from ..persistence import dumps
+from ..results import combine_results
+from ..service import DatasetQA
+from .test_dataset_qa import Backend, Dialogue, action, collect, engine, load, remote, result_cards, session, with_operations
+from ...unified.adapters.dataset_qa import DatasetQAAdapter
 
 
 def deliver(indices=None, **arguments):
@@ -42,7 +43,7 @@ def test_only_selected_artifacts_are_public_after_final_reply(engine):
         sid = session(service)
         values = await collect(service, sid)
         tid = values[-1]["task_id"]
-        assert values[-1]["status"]=="COMPLETED"
+        assert_completed(service, None, values[-1])
         assert {v["type"] for v in values}=={"stage", "message", "result", "done"}
         assert sum(v["type"]=="result" for v in values)==1
         assert "".join(v["text"] for v in values if v["type"]=="message")=="这是选中数据集的预览。"
@@ -74,22 +75,29 @@ def test_only_selected_artifacts_are_public_after_final_reply(engine):
     ({"result_ids": ["a"], "merge_path": None}, True),
     ({"result_ids": ["a"], "merge_path": ""}, True),
     ({"result_ids": ["a", "b"], "merge_path": "/items", "title": "Combined"}, True),
-    ({"result_ids": ["a", "b"]}, False),
-    ({"result_ids": ["a", "b"], "merge_path": None}, False),
+    ({"result_ids": ["a", "b"]}, True),
+    ({"result_ids": ["a", "b"], "merge_path": None}, True),
     ({"result_ids": [], "merge_path": "/items"}, False),
     ({"merge_path": ""}, False),
     ({"result_ids": [""]}, False),
     ({"result_ids": ["a"], "unknown": True}, False),
 ])
-def test_delivery_constraints_reach_the_model_schema_and_runtime(arguments, valid):
-    schema = Dialogue.action_tool(BUILTINS)["function"]["parameters"]
+def test_legacy_delivery_constraints_remain_valid_for_persisted_callers(arguments, valid):
+    schema = Deliver.model_json_schema()
     Draft202012Validator.check_schema(schema)
-    assert Draft202012Validator(schema).is_valid({"name": "deliver_results", "arguments": arguments}) is valid
+    assert Draft202012Validator(schema).is_valid(arguments) is valid
     if valid:
         Deliver.model_validate(arguments)
     else:
         with pytest.raises(ValidationError):
             Deliver.model_validate(arguments)
+
+
+def test_model_finishes_without_selecting_card_ids_or_merge_paths():
+    schema = next(t["function"]["parameters"] for t in BUILTINS if t["function"]["name"]=="deliver_results")
+    assert Draft202012Validator(schema).is_valid({})
+    assert not Draft202012Validator(schema).is_valid({"result_ids": ["invented"]})
+    assert not Draft202012Validator(schema).is_valid({"merge_path": "/items"})
 
 
 @pytest.mark.parametrize("selected", [0, 1, 2])
@@ -103,7 +111,7 @@ def test_one_selected_artifact_is_delivered_without_extra_model_or_mcp_calls(eng
         sid = session(service)
         values = await collect(service, sid)
         tid = values[-1]["task_id"]
-        assert values[-1]["status"]=="COMPLETED"
+        assert_completed(service, None, values[-1])
         assert len(dialogue.inputs)==6 and dialogue.inputs[-1][1]==[]
         assert sum(v["type"]=="result" for v in values)==1
         saved = service.store.results("alice", sid, tid)
@@ -118,20 +126,22 @@ def test_one_selected_artifact_is_delivered_without_extra_model_or_mcp_calls(eng
     asyncio.run(run())
 
 
-def test_invalid_multiple_selection_recovers_without_reexecuting_mcp(engine):
+def test_multiple_selection_keeps_independent_artifacts_without_reexecuting_mcp(engine):
     async def run():
         backend = Backend()
         dialogue = Dialogue(load(), remote("search"), remote("preview", reference="b"),
-            deliver(), deliver([0]), AIMessageChunk(content="已取得结果。"))
+            deliver(), AIMessageChunk(content="已取得结果。"))
         service = DatasetQA(engine, dialogue, backend.gateway())
         sid = session(service)
         values = await collect(service, sid)
-        assert values[-1]["status"]=="COMPLETED" and len(backend.calls)==2
+        assert_completed(service, None, values[-1])
+        assert len(backend.calls)==2
         cards = service.store.results("alice", sid, values[-1]["task_id"])
-        assert len(cards)==2 and result_cards(values)==[public_result(cards[0])]
-        feedback = next(json.loads(m.content) for m in dialogue.inputs[4][0]
-            if isinstance(m, ToolMessage) and m.name=="deliver_results")
-        assert feedback["error"]=="invalid_parameters" and feedback["executed"] is False
+        assert len(cards)==2 and result_cards(values)==[public_result(card) for card in cards]
+        final = json.loads(dialogue.inputs[4][0][-1].content)
+        assert [entry["result_id"] for entry in final["delivery_manifest"]]==[card["result_id"] for card in cards]
+        assert not any(isinstance(message, ToolMessage) for message in dialogue.inputs[4][0])
+        assert len(dialogue.inputs)==5
     asyncio.run(run())
 
 
@@ -146,7 +156,7 @@ def test_invalid_selection_does_not_change_saved_results_or_publish_partial_deli
         for card in cards:
             service.store.write("alice", sid, task["id"], card=card)
         ids = [card["result_id"] for card in cards]
-        with pytest.raises(ValidationError):
+        with pytest.raises(QAError):
             await service._deliver("alice", sid, task["id"], {"result_ids": ids}, payload)
         assert "delivery" not in payload
         assert json.loads(service.store.task("alice", sid, task["id"])["payload"])==payload
@@ -228,9 +238,12 @@ def test_selected_result_survives_cancel_or_final_model_failure(engine, terminal
         suffix = [v async for v in stream if v is not None]
         await asyncio.gather(*list(service.jobs.values()), return_exceptions=True)
         values = prefix+suffix
-        assert values[-1]["status"]==("CANCELLED" if terminal=="cancel" else "FAILED")
+        assert values[-1]["status"]==("CANCELLED" if terminal=="cancel" else "COMPLETED")
         if terminal=="model_failure":
-            assert values[-1]["code"]=="service_unavailable"
+            assert_completed(service, sid, values[-1])
+            assert "code" not in values[-1]
+            shown = "".join(v["text"] for v in values if v["type"]=="message")
+            assert "结果已整理在下方" in shown and "model offline" not in shown
         assert len(result_cards(values))==1 and sum(v["type"]=="result" for v in values)==1
         assert not any(v["type"] in {"task", "error"} for v in values)
         assert "LATE OUTPUT" not in "".join(v.get("text", "") for v in values)
@@ -291,9 +304,12 @@ def test_clarification_and_text_only_responses_do_not_publish_tool_evidence(engi
         assert "missing" not in values[-2]
         assert "missing" not in (await service.get_session("alice", sid))["interaction"]
         assert not any(i["item_type"]=="RESULT_CARD" for i in (await service.get_session("alice", sid))["items"])
-        service.dialogue.responses = [remote("search"), action("deliver_results"), AIMessageChunk(content="这是一段文字解释。")]
+        def text_search(messages, definitions):
+            return with_operations(remote("search")(messages, definitions), messages, definitions, output="answer", resume=False)
+        service.dialogue.responses = [text_search, action("deliver_results"), AIMessageChunk(content="这是一段文字解释。")]
         following = await collect(service, sid, "解释一下", "text")
-        assert following[-1]["status"]=="COMPLETED" and not result_cards(following)
+        assert_completed(service, None, following[-1])
+        assert not result_cards(following)
     asyncio.run(run())
 
 
@@ -365,14 +381,15 @@ def test_legacy_result_events_are_projected_without_reexecution(engine):
         values = await collect(service, sid, rid="legacy")
         shown = [public_result(c) for c in cards]
         assert sum(v["type"]=="result" for v in values)==1 and result_cards(values)==shown
-        assert values[-1]["status"]=="COMPLETED" and not backend.calls
+        assert_completed(service, None, values[-1])
+        assert not backend.calls
         assert service.store.display_results("alice", sid, task["id"])==cards
         assert [i["payload"] for i in (await service.get_session("alice", sid))["items"]
             if i["item_type"]=="RESULT_CARD"]==shown
     asyncio.run(run())
 
 
-def test_delivery_fallback_cannot_restart_mcp_execution(engine):
+def test_final_tool_call_degrades_without_restarting_mcp_execution(engine):
     async def run():
         backend = Backend()
 
@@ -382,7 +399,7 @@ def test_delivery_fallback_cannot_restart_mcp_execution(engine):
                 if len(self.inputs)==1:
                     yield load()
                 elif len(self.inputs)==2:
-                    yield remote("search")(messages, definitions)
+                    yield with_operations(remote("search")(messages, definitions), messages, definitions)
                 elif len(self.inputs)==3:
                     yield AIMessageChunk(content="INTERNAL planning ends without selecting results")
                 else:
@@ -391,8 +408,10 @@ def test_delivery_fallback_cannot_restart_mcp_execution(engine):
 
         service = DatasetQA(engine, RefusingDelivery(), backend.gateway())
         values = await collect(service, session(service))
-        assert values[-1]["status"]=="FAILED" and values[-1]["code"]=="invalid_tool_call"
+        assert_completed(service, None, values[-1])
+        assert "code" not in values[-1]
         assert len(backend.calls)==1 and len(result_cards(values))==1
         assert service.dialogue.inputs[-1][1]==[] and len(service.dialogue.inputs)==4
-        assert not any(v["type"]=="message" for v in values)
+        shown = "".join(v["text"] for v in values if v["type"]=="message")
+        assert "结果已整理在下方" in shown and "工具调用" not in shown
     asyncio.run(run())

@@ -2,7 +2,10 @@
 from hashlib import sha256
 import json
 
+from .context import project
 from .contracts import QAError
+from .operations import Operations
+from .responses import notice
 
 
 def fingerprint(value):
@@ -13,15 +16,81 @@ def fingerprint(value):
 class Execution:
     def __init__(self):
         self.calls, self.stalled = 0, 0
-        self.seen, self.cached, self.cards = set(), {}, {}
+        self.seen, self.cards = set(), {}
         self.failures = {}
         self.corrections = 0
+        self.recovering = False
+        self.operations = Operations()
+        self.prepared = {}
+        self.stale_scopes, self.blocked = {}, set()
+        self.reviewed_failures = set()
 
     @property
     def can_deliver(self):
-        return bool(self.cards) and not self.failures
+        return bool(self.cards) or bool(self.failures)
+
+    @property
+    def finalizing(self):
+        return bool(self.operations.required) and all(item["state"]=="succeeded" for item in self.operations.required)
+
+    def actions(self, loaded):
+        from .capabilities import profile
+
+        names = {"read_result", "remember", "request_input", "resolve_resource", "find_artifacts"}
+        if not self.operations.items and not self.cards and not self.failures:
+            names.add("respond_from_context")
+        if not (self.finalizing and all(item.get("direct") and item["output"]=="result" for item in self.operations.required)) or self.recovering:
+            names.update(("list_mcp_servers", "load_mcp_tools", *loaded))
+        if self.can_deliver:
+            names.add("deliver_results")
+        for alias, tool in loaded.items():
+            if profile(tool).plan_required:
+                names.discard(alias)
+            scopes = [item for item in self.operations.items if item.get("capability")=={"server": tool.server, "name": tool.name}]
+            if scopes and all(item["id"] in self.blocked for item in scopes):
+                names.discard(alias)
+        searching = [item for item in self.operations.items if item.get("search") and not item["search"]["done"]
+            and item["state"] not in {"failed", "unknown"}]
+        if searching:
+            allowed = {alias for alias, tool in loaded.items()
+                if any(item.get("capability")=={"server": tool.server, "name": tool.name} for item in searching)}
+            names -= {"list_mcp_servers", "load_mcp_tools", "deliver_results", "remember", "resolve_resource", "find_artifacts", *set(loaded)-allowed}
+        return names
+
+    def failure_decision(self, *, planned=False, consume=False):
+        """Allow one scope decision for unplanned blocked work, not a replanning loop."""
+        blocked = self.operations.blocking()
+        if not blocked:
+            return None
+        goals = self.operations.required
+        if goals and all(item["state"] in {"succeeded", "failed", "unknown", "unavailable"} for item in goals):
+            # A different, safely correctable prerequisite still deserves its
+            # existing correction budget, even if another branch is blocked.
+            if not any(item["state"] == "failed" and item["attempts"]
+                    and self.operations.retryable(item["attempts"][-1]) for item in self.operations.items):
+                return self.operations.error()
+        known_scope = {key for item in blocked for key in item["attempts"][-1].get("scope", [])}
+        if planned or any(item["state"] == "pending" and item["id"] in known_scope for item in goals):
+            return None
+        markers = {(item["id"], item["attempts"][-1]["key"]) for item in blocked}
+        if markers <= self.reviewed_failures:
+            return next((error for item in blocked if (error := self.operations.failure(item))), None)
+        if consume:
+            self.reviewed_failures.update(markers)
+        return None
+
+    def progress(self, observations, limit):
+        """Count no-gain rounds per operation, not per argument variant or batch."""
+        newly_blocked = set()
+        for scope, fresh in observations.items():
+            self.stale_scopes[scope] = 0 if fresh else self.stale_scopes.get(scope, 0)+1
+            if self.stale_scopes[scope]>=limit and scope not in self.blocked:
+                self.blocked.add(scope)
+                newly_blocked.add(scope)
+        return newly_blocked
 
     def correct(self, error, limit):
+        self.recovering = True
         if self.corrections>=limit:
             return error
         self.corrections += 1
@@ -32,16 +101,28 @@ class Execution:
             "available_actions": sorted(actions),
             "guidance": "Choose only an available action with valid arguments. Execute requested operations through MCP before delivery; use saved results for already completed calls. Ask request_input if information is missing."}
         if error.detail:
-            value["detail"] = error.detail
+            value["detail"], _ = project(error.detail, 1200)
         return value
+
+    @staticmethod
+    def validation_error(error, message="参数不符合工具定义"):
+        errors = error.errors(include_url=False, include_context=False, include_input=False)
+        detail = {"errors": [
+            {"path": list(item["loc"]), "constraint": item["type"], "message": item["msg"][:300]}
+            for item in errors[:3]]}
+        if any("plan" in item["loc"] for item in errors):
+            detail["guidance"] = ("Use remember.plan={steps:[{key,tool,arguments,object?}]}. "
+                "Use object=source_step_key for a file source. Runtime derives output kinds, producers and dependencies. "
+                "Do not submit outcomes/kind/produces or direct-call metadata. Preserve keys, constraints and requested format.")
+        return QAError("invalid_parameters", message, detail=detail)
+
+    notice = staticmethod(notice)
 
     def completed(self, key):
         return next((card for (call, _), card in reversed(self.cards.items()) if call==key), None)
 
     def require_result(self):
-        if self.failures:
-            raise next(iter(self.failures.values()))
-        if not self.cards:
+        if not self.cards and not self.failures:
             raise QAError("mcp_required", "本轮尚未通过MCP执行任务，不能直接交付结果")
 
     @staticmethod
@@ -50,8 +131,62 @@ class Execution:
         return (tool is not None and tool.annotations.get("readOnlyHint") is True
             and tool.annotations.get("idempotentHint") is True)
 
-    def observe(self, key, value):
-        marker = (key, fingerprint(value))
-        fresh = marker not in self.seen
-        self.seen.add(marker)
+    def observe(self, key, value, name=None, arguments=None, context=None, *, scope=None, tool=None):
+        if name in {"list_mcp_servers", "load_mcp_tools"}:
+            markers = {(name, row["name"]) for row in value.get("items", []) if "name" in row and "error" not in row}
+            if name=="load_mcp_tools" and value.get("error"):
+                markers.add((name, (arguments or {}).get("server"), value["error"]))
+        elif name=="remember":
+            state = {"references": (context or {}).get("references")}
+            state["operations"] = [{key: item[key] for key in ("id", "description", "target", "output")}
+                for item in self.operations.items]
+            markers = {(name, fingerprint(state))}
+        elif name=="find_artifacts":
+            markers = {(name, fingerprint(value.get("data", value)))}
+        elif name=="read_result":
+            args = arguments or {}
+            markers = {(name, args.get("result_id"), args.get("path", ""), args.get("offset", 0),
+                fingerprint({k: v for k, v in value.items() if k!="operations"}))}
+        elif tool is not None:
+            from .capabilities import profile
+            from .references import at_path, display_list
+
+            # Full saved payloads, rather than a truncated model preview, prove
+            # novelty. Argument changes and new receipt IDs prove no new data.
+            card = next((card for card in self.cards.values() if card["result_id"]==value.get("result_id")), None)
+            origin = (scope, tool.server, tool.name)
+            if card is None:
+                markers = {(origin, fingerprint({k: v for k, v in value.items()
+                    if k not in {"result_id", "executed", "guidance", "repeated", "objects"}}))}
+            else:
+                descriptor = profile(tool)
+                surface = display_list(card)
+                pointer = descriptor.collection if descriptor.collection is not None else surface["path"] if surface else None
+                rows = None
+                if pointer is not None:
+                    try:
+                        rows = at_path(card.get("data"), pointer)
+                    except QAError:
+                        pass
+                if isinstance(rows, list) and all(isinstance(row, dict) for row in rows):
+                    markers = {(origin, "collection"), *((origin, "row", fingerprint(row)) for row in rows)}
+                    # Pagination metadata is not new evidence; actual media is.
+                    if card.get("content"):
+                        markers.add((origin, "content", fingerprint(card["content"])))
+                else:
+                    markers = {(origin, "payload", fingerprint({k: card[k] for k in ("data", "content") if k in card}))}
+            operation = self.operations.get(scope)
+            if operation:
+                markers.add((origin, "state", operation["state"]))
+        else:
+            # A new result ID or repeated bookkeeping is not new evidence.
+            markers = {(key, fingerprint({k: v for k, v in value.items()
+                if k not in {"result_id", "executed", "guidance", "repeated", "objects"}}))}
+        fresh = bool(markers-self.seen)
+        self.seen.update(markers)
+        if not fresh and self.recovering and value.get("result_id") and value.get("executed") is False:
+            # Reusing a receipt can resolve a correction once, not restart a loop.
+            marker = (key, "correction", self.corrections)
+            fresh = marker not in self.seen
+            self.seen.add(marker)
         return fresh
