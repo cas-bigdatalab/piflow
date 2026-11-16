@@ -5,7 +5,6 @@ import logging
 import json
 import math
 import os
-import platform
 import re
 import selectors
 import subprocess
@@ -18,8 +17,6 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Protocol
-
-from chemical.model.thermolib_runtime import ThermoLibRuntime
 
 from . import simulation_repository as repository
 
@@ -38,54 +35,16 @@ def _json_for_log(value: Any) -> str:
     return json.dumps(value, ensure_ascii=False, sort_keys=True, indent=2, default=str)
 
 
-def _runtime_diagnostics() -> dict[str, Any]:
-    """Collect process-local runtime information without changing configuration."""
-    runtime = ThermoLibRuntime()
-
-    def safe_path(getter) -> str | None:
-        try:
-            return str(getter())
-        except Exception as exc:  # Diagnostics must never block task submission.
-            return f"<unavailable: {type(exc).__name__}: {exc}>"
-
-    return {
-        "pid": os.getpid(),
-        "thread": threading.current_thread().name,
-        "python": sys.version,
-        "python_executable": sys.executable,
-        "platform": platform.platform(),
-        "cwd": os.getcwd(),
-        "thermolib_root": str(runtime.root),
-        "ipopt_path": safe_path(runtime.solver_path),
-        "thermolib_library": safe_path(runtime.library_path),
-        "thermolib_property_file": os.environ.get("THERMOLIB_PROPERTY_FILE"),
-        "path": os.environ.get("PATH"),
-        "ld_library_path": os.environ.get("LD_LIBRARY_PATH"),
-    }
-
-
 def _log_execution_context(*, phase: str, context: "SimulationRunContext") -> None:
-    definition = context.executable_json
     runtime_message = (
         f"chemical run {phase}: run_id={context.run_id} "
         f"simulation_id={context.simulation_id} revision={context.revision} "
-        f"solver=ipopt initialize=True tee=False runtime={_runtime_diagnostics()}"
+        f"solver=ipopt initialize=True tee=False pid={os.getpid()} "
+        f"thread={threading.current_thread().name}"
     )
-    print(runtime_message, flush=True)
-    log.info(
-        "%s",
-        runtime_message,
-    )
-    executable_message = (
-        f"chemical run {phase} executable_json BEGIN run_id={context.run_id}\n"
-        f"{_json_for_log(definition)}\n"
-        f"chemical run {phase} executable_json END run_id={context.run_id}"
-    )
-    print(executable_message, flush=True)
-    log.info(
-        "%s",
-        executable_message,
-    )
+    # The complete executable_json is written to chemical/logs/RUN-*.log.
+    # Keep the application log limited to lifecycle metadata.
+    log.info("%s", runtime_message)
 
 
 @dataclass(frozen=True)
@@ -241,13 +200,11 @@ class SimulationRunExecutor:
             self._listener.on_run_started(context)
             _log_execution_context(phase="starting", context=context)
             result = self._execute_isolated(context)
-            returned_message = (
-                f"chemical run execution returned: run_id={context.run_id} "
-                f"status={result.get('status') if isinstance(result, dict) else None} "
-                f"result={_json_for_log(result)}"
+            log.info(
+                "chemical run completed: run_id=%s status=%s",
+                context.run_id,
+                result.get("status") if isinstance(result, dict) else None,
             )
-            print(returned_message, flush=True)
-            log.info("%s", returned_message)
             if result.get("status") != "solved":
                 raise SimulationNotConverged(result)
             self._listener.on_run_completed(context, result)
@@ -317,12 +274,6 @@ class SimulationRunExecutor:
                 ) from exc
 
             elapsed = time.monotonic() - started_at
-            if completed.stderr:
-                log.info(
-                    "isolated chemical run stderr: run_id=%s\\n%s",
-                    context.run_id,
-                    completed.stderr,
-                )
             if completed.returncode != 0:
                 detail = completed.stderr.strip() or completed.stdout.strip()
                 run_log.write(
