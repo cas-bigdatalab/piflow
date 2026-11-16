@@ -6,7 +6,7 @@ from typing import Any
 
 from . import simulation_repository as repository
 from .editor_converter import CONVERTER_VERSION, EditorConversionError, convert_editor_to_v5
-from .run_executor import SimulationRunExecutor
+from .run_executor import SimulationRunExecutor, read_simulation_run_log
 
 
 _run_executor = SimulationRunExecutor()
@@ -100,6 +100,27 @@ def get_run(*, simulation_id: str, run_id: str, owner_user_id: str) -> dict[str,
     return repository.get_simulation_run(
         run_id=run_id, simulation_id=simulation_id, owner_user_id=owner_user_id
     )
+
+
+def get_run_log(*, simulation_id: str, run_id: str, owner_user_id: str) -> dict[str, Any] | None:
+    """Return an owned run's current log, including while it is still running."""
+    run = repository.get_simulation_run(
+        run_id=run_id, simulation_id=simulation_id, owner_user_id=owner_user_id
+    )
+    if run is None:
+        return None
+    log = read_simulation_run_log(run_id)
+    return {
+        "run_id": run_id,
+        "simulation_id": simulation_id,
+        "revision": run["revision"],
+        "status": run["status"],
+        "content": log["content"] if log else "",
+        "available": log is not None,
+        "truncated": log["truncated"] if log else False,
+        "size_bytes": log["size_bytes"] if log else 0,
+        "updated_at": log["updated_at"] if log else None,
+    }
 
 
 def list_runs(*, simulation_id: str, owner_user_id: str, limit: int = 20) -> list[dict[str, Any]]:

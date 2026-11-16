@@ -140,6 +140,19 @@ def get_simulation_run(simulation_id: str, run_id: str,
     return result
 
 
+@router.get("/{simulation_id}/runs/{run_id}/log")
+def get_simulation_run_log(simulation_id: str, run_id: str,
+                           current_user=Depends(get_current_user)):
+    result = simulation_service.get_run_log(
+        simulation_id=simulation_id,
+        run_id=run_id,
+        owner_user_id=current_user["user_id"],
+    )
+    if result is None:
+        raise HTTPException(status_code=404, detail="simulation run not found")
+    return result
+
+
 @router.delete("/{simulation_id}/runs/{run_id}", status_code=204)
 def delete_simulation_run(simulation_id: str, run_id: str,
                           current_user=Depends(get_current_user)):
