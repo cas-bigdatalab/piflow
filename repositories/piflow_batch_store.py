@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from contextlib import closing
+import json
 from typing import Any
 
 from psycopg2.extras import RealDictCursor
@@ -123,5 +124,15 @@ def get_batch(batch_id: str, user_id: str) -> dict[str, Any] | None:
             items = cursor.fetchall()
     result = dict(batch)
     result.pop("id", None)
+    # New batch runs persist the selected input virtual paths as JSON in the
+    # existing TEXT column. Keep old directory-based records readable.
+    raw_input_dir = result.get("input_dir")
+    if isinstance(raw_input_dir, str):
+        try:
+            decoded_input_paths = json.loads(raw_input_dir)
+        except json.JSONDecodeError:
+            decoded_input_paths = None
+        if isinstance(decoded_input_paths, list):
+            result["input_dir"] = decoded_input_paths
     result["items"] = [dict(item) for item in items]
     return result
