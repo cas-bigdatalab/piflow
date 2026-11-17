@@ -1132,6 +1132,27 @@ def get_dag_definition_json(create_user_id: str, dag_task_id: str):
     except Exception as e:
         raise RuntimeError("get_dag_definition_json failed") from e
 
+def get_current_definition_id(create_user_id: str, dag_task_id: str) -> Optional[str]:
+    """根据用户id与任务id查询当前生效版本（is_current=1）的 definition_id。"""
+    try:
+        with closing(get_connection()) as conn:
+            with conn.cursor(cursor_factory=RealDictCursor) as cursor:
+                cursor.execute(
+                    """
+                    SELECT definition_id
+                    FROM dag_definition
+                    WHERE dag_task_id = %s AND create_user_id = %s AND is_current = 1
+                    """,
+                    (dag_task_id, create_user_id),
+                )
+                row = cursor.fetchone()
+                if row is None:
+                    return None
+                return row["definition_id"]
+    except Exception as e:
+        raise RuntimeError("get_current_definition_id failed") from e
+
+
 def get_dag_task_id_by_message_id(message_id: str) -> Optional[str]:
     try:
         with closing(get_connection()) as conn:

@@ -8,7 +8,7 @@ from security.auth_dependency import (
 from services.dag_panel_service import get_user_dag_tasks, save_dag_panel, get_panel_dag_json, \
     get_skill_info_by_id, get_skill_info_detail, get_skill_file_content, save_skill_file_content, get_dag_skills_by_condition, create_dag_task, update_dag_task, remove_dag_task, \
     get_dag_json_by_message_id, remove_local_skill, enable_local_skill, download_skill_package, upload_skill_package, \
-    dag_json_to_dsl, dsl_json_to_dag, get_task_thread_id, get_task_by_thread
+    dag_json_to_dsl, dsl_json_to_dag, get_task_thread_id, get_task_by_thread, get_panel_definition_id
 from runtime.dag_manager import get_skill_type_counts
 
 router = APIRouter()
@@ -205,6 +205,34 @@ async def get_dag_Json_api(
         return {
             "message": "success",
             "result": result,
+            "code": 200,
+        }
+    except Exception as e:
+        return {
+            "message": str(e),
+            "result": None,
+            "code": 500,
+        }
+
+@router.get("/dag/panel/getDefinitionId", tags=["DAG Design"])
+async def get_definition_id_api(
+    dag_task_id: str,
+    current_user=Depends(get_current_user),
+):
+    try:
+        result = get_panel_definition_id(
+            create_user_id=current_user["user_id"],
+            dag_task_id=dag_task_id,
+        )
+        if result is None:
+            return {
+                "message": f"no current definition found: {dag_task_id}",
+                "result": None,
+                "code": 404,
+            }
+        return {
+            "message": "success",
+            "result": {"dag_task_id": dag_task_id, "definition_id": result},
             "code": 200,
         }
     except Exception as e:
