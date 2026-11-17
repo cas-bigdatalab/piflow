@@ -14,7 +14,7 @@ from fastmcp.exceptions import ToolError
 from fastmcp.server.dependencies import get_http_request
 from mcp.types import CallToolResult, TextContent, Request
 from pydantic import Field, ConfigDict
-from starlette.responses import JSONResponse
+from starlette.responses import FileResponse as StarletteFileResponse, JSONResponse
 
 from infra import logging
 from scientific_agents.dataset_qa.artifact_storage import request_download_base, download_base_context, \
@@ -760,7 +760,7 @@ async def download_artifact(request: Request):
     try:
         path, name, fmt = await anyio.to_thread.run_sync(partial(local_download,
             request.path_params["token"], request.path_params["name"], 64 * 1024 * 1024))
-        return FileResponse(path, filename=name, headers=headers,
+        return StarletteFileResponse(path, filename=name, headers=headers,
             media_type="text/csv; charset=utf-8" if fmt == "csv" else "application/x-ndjson")
     except ArtifactStorageError:
         logging.getLogger("flow.corpus.artifacts").warning("Artifact download unavailable", exc_info=True)
