@@ -93,7 +93,7 @@ def resolve_sources(
             continue
 
         try:
-            manifest.items.append(adapter.resolve(message))
+            manifest.items.extend(adapter.resolve(message))
         except Exception as exc:  # noqa: BLE001 - 解析失败必须降级为未解析
             log.warning("source resolver failed type=%s error=%s", type_code, exc)
             manifest.items.append(

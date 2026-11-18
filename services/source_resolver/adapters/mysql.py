@@ -13,6 +13,7 @@ from services.mysql_source_service import (
 )
 from services.source_resolver.adapters.base import (
     BaseSourceAdapter,
+    PathMatch,
     SourceAdapterError,
     SourceEntry,
     normalize_text,
@@ -44,20 +45,20 @@ class MysqlSourceAdapter(BaseSourceAdapter):
             for source in sources
         ]
 
-    def _match_path(self, message: str, entry: SourceEntry) -> str | list[str] | None:
+    def _match_paths(self, message: str, entry: SourceEntry) -> PathMatch:
         tables = self._list_tables(entry)
         if not tables:
-            return None
+            return PathMatch()
 
         text = normalize_text(message)
         matched = [name for name in tables if normalize_text(name) in text]
         if len(matched) == 1:
-            return matched[0]
+            return PathMatch(paths=(matched[0],))
         if len(matched) > 1:
-            return matched
+            return PathMatch(candidates=tuple(matched))
         if len(tables) == 1:
-            return tables[0]
-        return None
+            return PathMatch(paths=(tables[0],))
+        return PathMatch()
 
     def _candidate_paths(self, entry: SourceEntry) -> list[str]:
         return self._list_tables(entry)[:MAX_TABLE_CANDIDATES]
