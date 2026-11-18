@@ -22,11 +22,18 @@ DEFAULT_RETRY_COUNT = 1
 DEFAULT_OUTPUT_DIR = "batch_outputs"
 
 
+def _get_node_skill_name(node: dict[str, Any]) -> str:
+    nested_skill = node.get("skill")
+    if isinstance(nested_skill, dict):
+        return str(nested_skill.get("skill_name") or "").strip()
+    return str(node.get("skill_name") or "").strip()
+
+
 def _find_single_stop(definition_json: dict[str, Any], skill_name: str) -> dict[str, Any]:
     nodes = [
         node
         for node in definition_json.get("nodes", [])
-        if node.get("skill_name") == skill_name
+        if isinstance(node, dict) and _get_node_skill_name(node) == skill_name
     ]
     if len(nodes) != 1:
         raise ValueError(
@@ -35,19 +42,84 @@ def _find_single_stop(definition_json: dict[str, Any], skill_name: str) -> dict[
     return nodes[0]
 
 
+def _find_stops(definition_json: dict[str, Any], skill_name: str) -> list[dict[str, Any]]:
+    return [
+        node
+        for node in definition_json.get("nodes", [])
+        if isinstance(node, dict) and _get_node_skill_name(node) == skill_name
+    ]
+
+
+def _set_node_input_param(node: dict[str, Any], param_name: str, value: Any) -> None:
+    params = node.get("params")
+    if isinstance(params, dict):
+        params[param_name] = value
+        return
+
+    input_params = node.get("input_params")
+    if isinstance(input_params, list):
+        for param in input_params:
+            if isinstance(param, dict) and param.get("param_name") == param_name:
+                param["param_value"] = value
+                param["value_mode"] = "manual"
+                return
+
+    node.setdefault("params", {})[param_name] = value
+
+
+def _get_node_input_param(node: dict[str, Any], param_name: str) -> Any:
+    params = node.get("params")
+    if isinstance(params, dict) and param_name in params:
+        return params[param_name]
+
+    input_params = node.get("input_params")
+    if isinstance(input_params, list):
+        for param in input_params:
+            if isinstance(param, dict) and param.get("param_name") == param_name:
+                return param.get("param_value")
+    return None
+
+
+def _sink_output_names(sink_stops: list[dict[str, Any]]) -> list[str]:
+    names: list[str] = []
+    used: set[str] = set()
+    for index, sink_stop in enumerate(sink_stops, start=1):
+        raw_path = str(_get_node_input_param(sink_stop, "path") or "").strip()
+        name = Path(raw_path).name if raw_path else f"sink_{index}.output"
+        if not name or name in {".", ".."}:
+            name = f"sink_{index}.output"
+        candidate = name
+        suffix = 2
+        while candidate in used:
+            path = Path(name)
+            candidate = f"{path.stem}_{suffix}{path.suffix}"
+            suffix += 1
+        used.add(candidate)
+        names.append(candidate)
+    return names
+
+
 def _build_item_definition(
     definition_json: dict[str, Any],
     *,
     source_path: str,
-    output_path: str,
+    output_paths: list[str],
 ) -> dict[str, Any]:
     item_definition = copy.deepcopy(definition_json)
     source_stop = _find_single_stop(item_definition, "source_stop")
-    sink_stop = _find_single_stop(item_definition, "sink_stop")
+    sink_stops = _find_stops(item_definition, "sink_stop")
+    if not sink_stops:
+        raise ValueError("batch pipeline must contain at least one sink_stop, found 0")
+    if len(sink_stops) != len(output_paths):
+        raise ValueError(
+            "batch output path count does not match sink_stop count: "
+            f"{len(output_paths)} != {len(sink_stops)}"
+        )
 
-    source_stop.setdefault("params", {})["file_path"] = source_path
-    sink_stop.setdefault("params", {})["path"] = output_path
-    sink_stop["params"]["overwrite"] = True
+    _set_node_input_param(source_stop, "file_path", source_path)
+    for sink_stop, output_path in zip(sink_stops, output_paths):
+        _set_node_input_param(sink_stop, "path", output_path)
+        _set_node_input_param(sink_stop, "overwrite", True)
     return item_definition
 
 
@@ -57,8 +129,8 @@ def _run_one_item(
     batch_id: str,
     item_index: int,
     input_virtual_path: str,
-    output_path: Path,
-    output_virtual_path: str,
+    output_paths: list[Path],
+    output_virtual_paths: list[str],
     user_id: str,
     workspace_root: Path,
     python_home: str | None,
@@ -74,12 +146,13 @@ def _run_one_item(
             error_message=None,
         )
         try:
-            output_path.parent.mkdir(parents=True, exist_ok=True)
+            for output_path in output_paths:
+                output_path.parent.mkdir(parents=True, exist_ok=True)
             process = submit_frontend_dag(
                 _build_item_definition(
                     definition_json,
                     source_path=input_virtual_path,
-                    output_path=output_virtual_path,
+                    output_paths=output_virtual_paths,
                 ),
                 workspace_root=workspace_root,
                 user_id=user_id,
@@ -137,7 +210,10 @@ def submit_batch_frontend_dag(
         raise ValueError("definition not found or does not belong to user")
     definition_json = definition["definition_json"]
     _find_single_stop(definition_json, "source_stop")
-    _find_single_stop(definition_json, "sink_stop")
+    sink_stops = _find_stops(definition_json, "sink_stop")
+    if not sink_stops:
+        raise ValueError("batch pipeline must contain at least one sink_stop, found 0")
+    sink_output_names = _sink_output_names(sink_stops)
 
     if not isinstance(input_dir, (list, tuple)) or not input_dir:
         raise ValueError("input_dir must contain at least one user-workspace file path")
@@ -170,19 +246,28 @@ def submit_batch_frontend_dag(
 
     item_specs = []
     for index, (input_virtual_path, file_path) in enumerate(input_files, start=1):
-        output_name = f"{index:04d}_{file_path.name}"
-        output_path = output_base / output_name
-        output_virtual_path = workspace.to_user_virtual_path(
-            user_id,
-            str(output_path.relative_to(workspace.get_user_root(user_id))),
-        )
+        if len(sink_stops) == 1:
+            filesystem_output_paths = [output_base / f"{index:04d}_{file_path.name}"]
+        else:
+            item_output_dir = output_base / f"{index:04d}_{file_path.name}"
+            filesystem_output_paths = [
+                item_output_dir / sink_name for sink_name in sink_output_names
+            ]
+        output_virtual_paths = [
+            workspace.to_user_virtual_path(
+                user_id,
+                str(output_path.relative_to(workspace.get_user_root(user_id))),
+            )
+            for output_path in filesystem_output_paths
+        ]
         item_specs.append({
             "item_index": index,
             "input_name": file_path.name,
             "input_path": input_virtual_path,
-            "output_path": output_virtual_path,
+            "output_path": output_virtual_paths[0],
+            "output_paths": json.dumps(output_virtual_paths, ensure_ascii=False),
             "_filesystem_input": file_path,
-            "_filesystem_output": output_path,
+            "_filesystem_outputs": filesystem_output_paths,
         })
 
     create_batch(
@@ -252,8 +337,8 @@ def _execute_batch(
             batch_id=batch_id,
             item_index=spec["item_index"],
             input_virtual_path=spec["input_path"],
-            output_path=spec["_filesystem_output"],
-            output_virtual_path=spec["output_path"],
+            output_paths=spec["_filesystem_outputs"],
+            output_virtual_paths=json.loads(spec["output_paths"]),
             user_id=user_id,
             workspace_root=workspace_root,
             python_home=python_home,

@@ -77,6 +77,7 @@ CREATE TABLE IF NOT EXISTS piflow_batch_item_run (
     input_name VARCHAR(512) NOT NULL,
     input_path TEXT NOT NULL,
     output_path TEXT NOT NULL,
+    output_paths TEXT,
     process_id VARCHAR(128),
     status VARCHAR(32) NOT NULL,
     attempts INTEGER NOT NULL DEFAULT 0,
@@ -102,6 +103,9 @@ ADD COLUMN IF NOT EXISTS stderr_log_path TEXT;
 
 ALTER TABLE piflow_stop_job_run
 ADD COLUMN IF NOT EXISTS final_output_path TEXT;
+
+ALTER TABLE piflow_batch_item_run
+ADD COLUMN IF NOT EXISTS output_paths TEXT;
 
 CREATE INDEX IF NOT EXISTS idx_piflow_flow_run_status
 ON piflow_flow_run(status);

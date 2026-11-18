@@ -47,15 +47,16 @@ def create_batch(**data: Any) -> None:
                     """
                     INSERT INTO piflow_batch_item_run (
                         batch_run_id, item_index, input_name, input_path,
-                        output_path, status
+                        output_path, output_paths, status
                     )
-                    SELECT id, %s, %s, %s, %s, 'PENDING'
+                    SELECT id, %s, %s, %s, %s, %s, 'PENDING'
                     FROM piflow_batch_run WHERE batch_id = %s
                     """,
                     [
                         (
                             item["item_index"], item["input_name"],
                             item["input_path"], item["output_path"],
+                            item.get("output_paths"),
                             data["batch_id"],
                         )
                         for item in items
@@ -114,6 +115,7 @@ def get_batch(batch_id: str, user_id: str) -> dict[str, Any] | None:
             cursor.execute(
                 """
                 SELECT item_index, input_name, input_path, output_path,
+                       output_paths,
                        process_id, status, attempts, error_message,
                        started_at, finished_at, created_at, updated_at
                 FROM piflow_batch_item_run
@@ -134,5 +136,18 @@ def get_batch(batch_id: str, user_id: str) -> dict[str, Any] | None:
             decoded_input_paths = None
         if isinstance(decoded_input_paths, list):
             result["input_dir"] = decoded_input_paths
-    result["items"] = [dict(item) for item in items]
+    result["items"] = []
+    for item in items:
+        item_result = dict(item)
+        raw_output_paths = item_result.get("output_paths")
+        if isinstance(raw_output_paths, str):
+            try:
+                decoded_output_paths = json.loads(raw_output_paths)
+            except json.JSONDecodeError:
+                decoded_output_paths = None
+            if isinstance(decoded_output_paths, list):
+                item_result["output_paths"] = decoded_output_paths
+        elif raw_output_paths is None:
+            item_result["output_paths"] = [item_result["output_path"]]
+        result["items"].append(item_result)
     return result
