@@ -60,7 +60,7 @@ def non_thinking_options(*, provider: str, model: str, base_url: str) -> dict:
         return {"extra_body": {"enable_thinking": False}}
     if name.startswith(("deepseek", "glm-4.5", "glm-4.6", "glm-4.7", "glm-5", "kimi-k2.5", "kimi-k2.6")):
         return {"extra_body": {"thinking": {"type": "disabled"}}}
-    if _LUNA_MODEL_PATTERN.match(name):
+    if name == "gpt-5.6-luna":
         # OpenAI-style reasoning switch: "none" disables reasoning entirely.
         return {"reasoning_effort": "none"}
 
