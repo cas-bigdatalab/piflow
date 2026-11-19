@@ -1,11 +1,14 @@
 from __future__ import annotations
 
+import json
 import re
 import uuid
 import zipfile
 from collections import deque
 from pathlib import Path
 from typing import Any
+from datetime import datetime
+from zoneinfo import ZoneInfo
 
 from services.dag_panel_service import get_panel_dag_json
 from runtime.dag_manager import get_dag_task
@@ -152,6 +155,7 @@ def get_stop_log_content_by_job_id(
         file_name=file_name,
         max_lines=max_lines,
         error_context=f"job: {job_id}",
+        format_events=log_type == "business",
     )
 
     return {
@@ -193,6 +197,7 @@ def get_dag_run_log_content(
         file_name="flow.log",
         max_lines=max_lines,
         error_context=f"process: {process_id}",
+        format_events=True,
     )
     return {
         "process_id": result.get("process_id"),
@@ -211,6 +216,7 @@ def _read_log_tail(
     file_name: str,
     max_lines: int,
     error_context: str,
+    format_events: bool = False,
 ) -> tuple[str, int]:
     try:
         tail_lines: deque[str] = deque(maxlen=max_lines)
@@ -219,7 +225,60 @@ def _read_log_tail(
                 tail_lines.append(line.rstrip("\r\n"))
     except OSError as exc:
         raise ValueError(f"failed to read {file_name} for {error_context}") from exc
-    return "\n".join(tail_lines), len(tail_lines)
+    lines = list(tail_lines)
+    if format_events:
+        lines = [_format_log_event_line(line) for line in lines]
+    return "\n".join(lines), len(lines)
+
+
+_LOG_EVENT_LABELS = {
+    "FLOW_SUBMITTED": "流程已提交",
+    "FLOW_STARTED": "流程开始执行",
+    "FLOW_COMPLETED": "流程执行完成",
+    "FLOW_FAILED": "流程执行失败",
+    "FLOW_ABORTED": "流程已取消",
+    "STOP_INITIALIZED": "已初始化",
+    "STOP_STARTED": "开始执行",
+    "STOP_COMPLETED": "执行完成",
+    "STOP_FAILED": "执行失败",
+}
+_LOG_DISPLAY_ZONE = ZoneInfo("Asia/Shanghai")
+
+
+def _format_log_event_line(raw_line: str) -> str:
+    try:
+        record = json.loads(raw_line)
+    except (TypeError, json.JSONDecodeError):
+        return raw_line
+
+    if not isinstance(record, dict):
+        return raw_line
+
+    raw_time = str(record.get("time") or "")
+    try:
+        display_time = datetime.fromisoformat(raw_time).astimezone(_LOG_DISPLAY_ZONE)
+        time_text = display_time.strftime("%Y-%m-%d %H:%M:%S")
+    except (TypeError, ValueError):
+        time_text = raw_time
+
+    level = str(record.get("level") or "INFO").upper()
+    event = str(record.get("event") or "")
+    payload = record.get("payload")
+    payload = payload if isinstance(payload, dict) else {}
+    stop_name = str(record.get("stop_name") or payload.get("stop_name") or "").strip()
+    flow_name = str(payload.get("flow_name") or "").strip()
+    label = _LOG_EVENT_LABELS.get(event, event or "运行事件")
+    message = str(record.get("message") or "").strip()
+
+    if stop_name:
+        text = f"{time_text} [{level}] 节点「{stop_name}」{label}"
+    elif flow_name:
+        text = f"{time_text} [{level}] 流程「{flow_name}」{label}"
+    else:
+        text = f"{time_text} [{level}] {label}"
+    if message:
+        text += f"：{message}"
+    return text
 
 
 def _to_user_relative_output_path(raw_path: str | None) -> str | None:
