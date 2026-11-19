@@ -48,6 +48,11 @@ def non_thinking_options(*, provider: str, model: str, base_url: str) -> dict:
         return {"extra_body": {"reasoning": {"enabled": False}}}
     if platform == "dashscope":
         return {"extra_body": {"enable_thinking": False}}
+    if name in {"gpt-5.6", "gpt-5.6-sol"}:
+        return {
+            "reasoning_effort": "none",
+            "use_responses_api": False,
+        }
 
     # Native switches, also used by transparent OpenAI-compatible relays.
     # https://api-docs.deepseek.com/guides/thinking_mode/
