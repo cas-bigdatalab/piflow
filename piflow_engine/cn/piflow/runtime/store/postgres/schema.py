@@ -16,6 +16,7 @@ CREATE TABLE IF NOT EXISTS piflow_flow_run (
     workspace_path TEXT,
     log_path TEXT,
     definition_json JSONB,
+    run_type VARCHAR(16) NOT NULL DEFAULT 'SINGLE',
     error_message TEXT,
     started_at TIMESTAMPTZ,
     finished_at TIMESTAMPTZ,
@@ -95,6 +96,9 @@ ADD COLUMN IF NOT EXISTS log_path TEXT;
 
 ALTER TABLE piflow_flow_run
 ADD COLUMN IF NOT EXISTS definition_json JSONB;
+
+ALTER TABLE piflow_flow_run
+ADD COLUMN IF NOT EXISTS run_type VARCHAR(16) NOT NULL DEFAULT 'SINGLE';
 
 ALTER TABLE piflow_stop_job_run
 ADD COLUMN IF NOT EXISTS log_path TEXT;

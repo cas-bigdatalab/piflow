@@ -154,6 +154,7 @@ def _run_one_item(
                     source_path=input_virtual_path,
                     output_paths=output_virtual_paths,
                 ),
+                run_type="BATCH",
                 workspace_root=workspace_root,
                 user_id=user_id,
                 python_home=python_home,

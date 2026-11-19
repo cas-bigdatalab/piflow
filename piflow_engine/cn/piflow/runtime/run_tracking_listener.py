@@ -10,6 +10,7 @@ from piflow_engine.cn.piflow.core.runner_listener import RunnerListener
 from piflow_engine.cn.piflow.core.runtime_context import JobContext, ProcessContext
 from piflow_engine.cn.piflow.core.runtime_keys import (
     RUNNER_CONTEXT_DEFINITION_JSON,
+    RUNNER_CONTEXT_RUN_TYPE,
     RUN_CONTEXT_FINAL_OUTPUT_PATH,
     RUN_CONTEXT_STOP_WORKSPACE_PATH,
     RUN_CONTEXT_STDERR_LOG_PATH,
@@ -55,6 +56,7 @@ class RunTrackingListener(RunnerListener):
             self._states[process_id] = _FlowRunState(total=total)
             workspace_path = self._workspace_path(process_id)
             definition_json = ctx.get(RUNNER_CONTEXT_DEFINITION_JSON, None)
+            run_type = ctx.get(RUNNER_CONTEXT_RUN_TYPE, None)
 
             flow_run_kwargs = {
                 "process_id": process_id,
@@ -67,6 +69,8 @@ class RunTrackingListener(RunnerListener):
             }
             if definition_json is not None:
                 flow_run_kwargs["definition_json"] = definition_json
+            if run_type is not None:
+                flow_run_kwargs["run_type"] = run_type
             self._run_store.create_flow_run(**flow_run_kwargs)
             self._log_flow(
                 process_id,

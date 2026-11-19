@@ -8,7 +8,10 @@ from typing import Any
 
 from infra.config_loader import get_settings
 from infra.config_loader import resolve_workspace_root
-from piflow_engine.cn.piflow.core.runtime_keys import RUNNER_CONTEXT_DEFINITION_JSON
+from piflow_engine.cn.piflow.core.runtime_keys import (
+    RUNNER_CONTEXT_DEFINITION_JSON,
+    RUNNER_CONTEXT_RUN_TYPE,
+)
 from tools.excutor.excutor_utils import resolve_dag_definition_skills
 
 _PROCESS_REGISTRY: dict[str, Any] = {}
@@ -53,12 +56,16 @@ def init_piflow_run_tracking_db() -> None:
 def submit_frontend_dag(
     definition_json: dict[str, Any],
     *,
+    run_type: str = "SINGLE",
     workspace_root: str | Path | None = None,
     user_id: str | None = None,
     python_home: str | None = None,
     additional_listeners: list[Any] | None = None,
     stop_runtime_metadata: dict[str, dict[str, Any]] | None = None,
 ) -> Any:
+    if run_type not in {"SINGLE", "BATCH"}:
+        raise ValueError(f"unsupported run_type: {run_type}")
+
     from piflow_engine.cn.piflow.core.flow_bean import FlowBean
     from piflow_engine.cn.piflow.core.frontend_dag_converter import convert_frontend_dag_to_piflow
     from piflow_engine.cn.piflow.core.runner import Runner
@@ -117,6 +124,7 @@ def submit_frontend_dag(
     runner = (
         Runner.create()
         .bind(RUNNER_CONTEXT_DEFINITION_JSON, definition_snapshot)
+        .bind(RUNNER_CONTEXT_RUN_TYPE, run_type)
         .bind(RUNNER_CONTEXT_WORKSPACE_ROOT, str(workspace))
         .bind(RUNNER_CONTEXT_USER_ID, user_id or "")
         .bind(RUNNER_CONTEXT_PYTHON_HOME, python_home or sys.executable)

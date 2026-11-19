@@ -33,9 +33,13 @@ def _to_user_relative_output_path(raw_path: str | None) -> str | None:
     return "/" + "/".join(parts[1:])
 
 
-def _serialize_flow_run_summary(flow_run: dict[str, Any]) -> dict[str, Any]:
+def _serialize_flow_run_summary(
+    flow_run: dict[str, Any],
+    *,
+    include_run_type: bool = True,
+) -> dict[str, Any]:
     dag_task_id = flow_run.get("flow_uuid")
-    return {
+    summary = {
         "process_id": flow_run["process_id"],
         "dag_task_id": dag_task_id,
         "flow_uuid": dag_task_id,
@@ -52,6 +56,9 @@ def _serialize_flow_run_summary(flow_run: dict[str, Any]) -> dict[str, Any]:
         "created_at": flow_run.get("created_at"),
         "updated_at": flow_run.get("updated_at"),
     }
+    if include_run_type:
+        summary["run_type"] = flow_run.get("run_type") or "SINGLE"
+    return summary
 
 
 def _build_flow_run_filters(
@@ -94,6 +101,7 @@ def get_piflow_run_detail(process_id: str) -> dict[str, Any] | None:
                     process_id,
                     flow_uuid,
                     flow_name,
+                    run_type,
                     status,
                     progress,
                     total_stop_count,
@@ -149,6 +157,7 @@ def get_piflow_run_detail(process_id: str) -> dict[str, Any] | None:
         "dag_task_id": flow_run.get("flow_uuid"),
         "flow_uuid": flow_run.get("flow_uuid"),
         "flow_name": flow_run["flow_name"],
+        "run_type": flow_run.get("run_type") or "SINGLE",
         "status": flow_run["status"],
         "progress": float(flow_run["progress"]) if flow_run.get("progress") is not None else None,
         "total_stop_count": flow_run.get("total_stop_count", 0),
@@ -263,7 +272,7 @@ def get_piflow_run_progress(process_id: str) -> dict[str, Any] | None:
     if flow_run is None:
         return None
 
-    return _serialize_flow_run_summary(flow_run)
+    return _serialize_flow_run_summary(flow_run, include_run_type=False)
 
 
 def get_piflow_flow_log_path(process_id: str) -> dict[str, Any] | None:
@@ -390,6 +399,7 @@ def list_piflow_runs_by_task_id(
                     process_id,
                     flow_uuid,
                     flow_name,
+                    run_type,
                     status,
                     progress,
                     total_stop_count,
@@ -481,6 +491,7 @@ def list_piflow_processes(
                     fr.process_id,
                     fr.flow_uuid,
                     fr.flow_name,
+                    fr.run_type,
                     fr.status,
                     fr.progress,
                     fr.total_stop_count,

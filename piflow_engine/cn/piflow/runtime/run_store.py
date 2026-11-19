@@ -17,6 +17,7 @@ class RunStore(ABC):
         workspace_path: str,
         log_path: str = "",
         definition_json: dict[str, Any] | None = None,
+        run_type: str = "SINGLE",
     ) -> Any:
         ...
 
