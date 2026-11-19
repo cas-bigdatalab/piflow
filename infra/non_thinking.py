@@ -10,6 +10,12 @@ from urllib.parse import urlsplit
 log = logging.getLogger(__name__)
 
 
+# Luna-class OpenAI models turn reasoning off through reasoning_effort="none"
+# instead of a vendor-specific thinking flag. Kept as a pattern so dated and
+# size-suffixed variants (e.g. gpt-5.6-luna-mini) match as well.
+_LUNA_MODEL_PATTERN = re.compile(r"^gpt-5(?:\.\d+)*-luna(?:[-.].*)?$")
+
+
 def _platform(provider: str, host: str) -> str:
     # Recognized endpoints take precedence over configuration aliases (e.g.
     # an OpenAI-compatible service registered under the name "openai").
@@ -42,6 +48,11 @@ def non_thinking_options(*, provider: str, model: str, base_url: str) -> dict:
         return {"extra_body": {"reasoning": {"enabled": False}}}
     if platform == "dashscope":
         return {"extra_body": {"enable_thinking": False}}
+    if name in {"gpt-5.6", "gpt-5.6-sol"}:
+        return {
+            "reasoning_effort": "none",
+            "use_responses_api": False,
+        }
 
     # Native switches, also used by transparent OpenAI-compatible relays.
     # https://api-docs.deepseek.com/guides/thinking_mode/
@@ -53,6 +64,9 @@ def non_thinking_options(*, provider: str, model: str, base_url: str) -> dict:
         # as DashScope; the SDK flattens this extra_body argument into JSON.
         return {"extra_body": {"enable_thinking": False}}
     if name.startswith(("deepseek", "glm-4.5", "glm-4.6", "glm-4.7", "glm-5", "kimi-k2.5", "kimi-k2.6")):
+        return {"extra_body": {"thinking": {"type": "disabled"}}}
+    if name == "gpt-5.6-luna":
+        # OpenAI-style reasoning switch: "none" disables reasoning entirely.
         return {"extra_body": {"thinking": {"type": "disabled"}}}
 
     # Preserve ordinary non-reasoning models without sending unsupported fields.

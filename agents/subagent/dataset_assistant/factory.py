@@ -1,8 +1,9 @@
 """Dataset Assistant subagent factory。
 
 独立于主 AgentFactory 实现：
-- tools 通过进程内 MCP 客户端挂载（search_corpus_datasets /
-  resolve_corpus_dataset_file / preview_corpus_dataset_records），保持只读语义；
+- 数据集工具通过进程内 ``corpus_mcp`` 挂载（search / directory / resolve / preview）；
+- 数据源工具通过专属的进程内 ``dataspace_mcp`` 挂载（列表 / 详情 / 目录），
+  该服务不对外暴露，scientific agent 的工具清单不受影响；
 - 不注册进全局 registry，不影响主 agent 工具列表；
 - 不加载 skills 目录（数据集检索不依赖 SKILL.md）。
 """
@@ -20,6 +21,7 @@ from infra.config_loader import get_settings
 from infra.non_thinking import non_thinking_options
 from runtime.workspace_manager import WorkspaceManager
 from tools.corpus_dataset_tools import build_corpus_dataset_tools
+from tools.dataspace_source_tools import build_dataspace_tools
 
 from .prompt import build_dataset_assistant_system_prompt
 
@@ -36,10 +38,18 @@ class DatasetAssistantAgentFactory:
     async def build_tools() -> list[Any]:
         """按 MCP Server 的真实定义构建工具；不可用时降级为空列表。"""
         try:
-            tools = await build_corpus_dataset_tools()
+            corpus_tools = await build_corpus_dataset_tools()
         except Exception:
-            log.exception("dataset assistant mcp tools unavailable")
+            log.exception("dataset assistant corpus mcp tools unavailable")
             return []
+
+        try:
+            dataspace_tools = await build_dataspace_tools()
+        except Exception:
+            log.exception("dataset assistant dataspace mcp tools unavailable")
+            dataspace_tools = []
+
+        tools = [*corpus_tools, *dataspace_tools]
         if not tools:
             log.warning("dataset assistant has no available mcp tools")
         return tools

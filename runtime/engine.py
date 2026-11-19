@@ -64,6 +64,7 @@ from services.subagent.workflow_advisor.advisor_service import WorkflowAdvisorSe
 from services.user_service import init_default_user
 from tools.core.registry import registry
 from tools.corpus_dataset_tools import close_corpus_mcp_client
+from tools.dataspace_source_tools import close_dataspace_mcp_client
 
 log = logging.getLogger("flow.piflow_engine")
 
@@ -1855,5 +1856,6 @@ class AgentEngine:
     async def shutdown(self):
         log.info("shutting down Agent Runtime")
         await close_corpus_mcp_client()
+        await close_dataspace_mcp_client()
         await self.mcp_runtime.shutdown()
         log.info("shutdown complete")
