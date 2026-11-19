@@ -15,6 +15,7 @@ CREATE TABLE IF NOT EXISTS piflow_flow_run (
     skipped_stop_count INTEGER NOT NULL DEFAULT 0,
     workspace_path TEXT,
     log_path TEXT,
+    definition_json JSONB,
     error_message TEXT,
     started_at TIMESTAMPTZ,
     finished_at TIMESTAMPTZ,
@@ -91,6 +92,9 @@ CREATE TABLE IF NOT EXISTS piflow_batch_item_run (
 
 ALTER TABLE piflow_flow_run
 ADD COLUMN IF NOT EXISTS log_path TEXT;
+
+ALTER TABLE piflow_flow_run
+ADD COLUMN IF NOT EXISTS definition_json JSONB;
 
 ALTER TABLE piflow_stop_job_run
 ADD COLUMN IF NOT EXISTS log_path TEXT;

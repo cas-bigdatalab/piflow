@@ -9,6 +9,7 @@ from piflow_engine.cn.piflow.core.artifact import Artifact, FileArtifact
 from piflow_engine.cn.piflow.core.runner_listener import RunnerListener
 from piflow_engine.cn.piflow.core.runtime_context import JobContext, ProcessContext
 from piflow_engine.cn.piflow.core.runtime_keys import (
+    RUNNER_CONTEXT_DEFINITION_JSON,
     RUN_CONTEXT_FINAL_OUTPUT_PATH,
     RUN_CONTEXT_STOP_WORKSPACE_PATH,
     RUN_CONTEXT_STDERR_LOG_PATH,
@@ -53,16 +54,20 @@ class RunTrackingListener(RunnerListener):
             total = len(flow.get_stop_names())
             self._states[process_id] = _FlowRunState(total=total)
             workspace_path = self._workspace_path(process_id)
+            definition_json = ctx.get(RUNNER_CONTEXT_DEFINITION_JSON, None)
 
-            self._run_store.create_flow_run(
-                process_id=process_id,
-                flow_uuid=str(getattr(flow, "uuid", "")),
-                flow_name=str(getattr(flow, "name", "")),
-                status=RunStatus.PENDING,
-                total_stop_count=total,
-                workspace_path=workspace_path,
-                log_path=self._flow_log_path(process_id),
-            )
+            flow_run_kwargs = {
+                "process_id": process_id,
+                "flow_uuid": str(getattr(flow, "uuid", "")),
+                "flow_name": str(getattr(flow, "name", "")),
+                "status": RunStatus.PENDING,
+                "total_stop_count": total,
+                "workspace_path": workspace_path,
+                "log_path": self._flow_log_path(process_id),
+            }
+            if definition_json is not None:
+                flow_run_kwargs["definition_json"] = definition_json
+            self._run_store.create_flow_run(**flow_run_kwargs)
             self._log_flow(
                 process_id,
                 RunEvent.FLOW_SUBMITTED,

@@ -16,6 +16,7 @@ class RunStore(ABC):
         total_stop_count: int,
         workspace_path: str,
         log_path: str = "",
+        definition_json: dict[str, Any] | None = None,
     ) -> Any:
         ...
 

@@ -23,13 +23,14 @@ class PostgresRunStore(RunStore):
         total_stop_count: int,
         workspace_path: str,
         log_path: str = "",
+        definition_json: dict[str, Any] | None = None,
     ) -> Any:
         sql = """
         INSERT INTO piflow_flow_run (
             process_id, flow_uuid, flow_name, status, progress,
-            total_stop_count, workspace_path, log_path, started_at
+            total_stop_count, workspace_path, log_path, definition_json, started_at
         )
-        VALUES (%s, %s, %s, %s, 0, %s, %s, %s, NULL)
+        VALUES (%s, %s, %s, %s, 0, %s, %s, %s, %s::jsonb, NULL)
         ON CONFLICT (process_id) DO UPDATE SET
             flow_uuid = EXCLUDED.flow_uuid,
             flow_name = EXCLUDED.flow_name,
@@ -57,6 +58,7 @@ class PostgresRunStore(RunStore):
                 total_stop_count,
                 workspace_path,
                 log_path,
+                json.dumps(definition_json, ensure_ascii=False) if definition_json is not None else None,
             ),
         )[0]
 

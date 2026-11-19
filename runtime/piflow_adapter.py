@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import copy
 import sys
 import threading
 from pathlib import Path
@@ -7,6 +8,7 @@ from typing import Any
 
 from infra.config_loader import get_settings
 from infra.config_loader import resolve_workspace_root
+from piflow_engine.cn.piflow.core.runtime_keys import RUNNER_CONTEXT_DEFINITION_JSON
 from tools.excutor.excutor_utils import resolve_dag_definition_skills
 
 _PROCESS_REGISTRY: dict[str, Any] = {}
@@ -97,6 +99,7 @@ def submit_frontend_dag(
                 unregister_running_process(ctx.get_process().pid())
                 self._closing_run_store.close()
 
+    definition_snapshot = copy.deepcopy(definition_json)
     resolve_dag_json = resolve_dag_definition_skills(definition_json)
     piflow_json = convert_frontend_dag_to_piflow(resolve_dag_json)
     flow = FlowBean.from_dict(piflow_json).construct_flow()
@@ -113,6 +116,7 @@ def submit_frontend_dag(
     run_logger = RunLogger(workspace)
     runner = (
         Runner.create()
+        .bind(RUNNER_CONTEXT_DEFINITION_JSON, definition_snapshot)
         .bind(RUNNER_CONTEXT_WORKSPACE_ROOT, str(workspace))
         .bind(RUNNER_CONTEXT_USER_ID, user_id or "")
         .bind(RUNNER_CONTEXT_PYTHON_HOME, python_home or sys.executable)
