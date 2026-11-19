@@ -62,7 +62,7 @@ def non_thinking_options(*, provider: str, model: str, base_url: str) -> dict:
         return {"extra_body": {"thinking": {"type": "disabled"}}}
     if name == "gpt-5.6-luna":
         # OpenAI-style reasoning switch: "none" disables reasoning entirely.
-        return {"reasoning_effort": "none"}
+        return {"extra_body": {"thinking": {"type": "disabled"}}}
 
     # Preserve ordinary non-reasoning models without sending unsupported fields.
     if name.startswith(("gpt-3.5", "gpt-4", "moonshot-v1")):
