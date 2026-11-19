@@ -31,6 +31,14 @@ class SourceEntry:
     path: str = ""
 
 
+@dataclass(frozen=True)
+class PathMatch:
+    """路径匹配结果：已确认路径、待确认候选，或两者都没有。"""
+
+    paths: tuple[str, ...] = ()
+    candidates: tuple[str, ...] = ()
+
+
 def normalize_text(value: Any) -> str:
     return str(value or "").strip().lower()
 
@@ -74,20 +82,20 @@ class BaseSourceAdapter:
         params["output"] = self.output_for_path(path)
         return params
 
-    def resolve(self, message: str) -> ResolvedSource:
+    def resolve(self, message: str) -> list[ResolvedSource]:
         entries = self.list_sources()
         if not entries:
-            return self._unresolved("未找到已登记的数据源实例")
+            return [self._unresolved("未找到已登记的数据源实例")]
 
         matched = self._match_entries(message, entries)
         if len(matched) > 1:
-            return self._ambiguous_entries(matched, "匹配到多个数据源实例，需要用户确认")
+            return [self._ambiguous_entries(matched, "匹配到多个数据源实例，需要用户确认")]
         if len(matched) == 1:
             entry = matched[0]
         elif len(entries) == 1:
             entry = entries[0]
         else:
-            return self._ambiguous_entries(entries, "未指定具体数据源实例，需要用户确认")
+            return [self._ambiguous_entries(entries, "未指定具体数据源实例，需要用户确认")]
 
         return self._resolve_entry(message, entry)
 
@@ -116,26 +124,30 @@ class BaseSourceAdapter:
                 matched.append(entry)
         return matched
 
-    def _resolve_entry(self, message: str, entry: SourceEntry) -> ResolvedSource:
-        located = self._match_path(message, entry)
-        if located is None:
+    def _resolve_entry(self, message: str, entry: SourceEntry) -> list[ResolvedSource]:
+        matched = self._match_paths(message, entry)
+        paths = list(matched.paths)
+
+        if not paths and not matched.candidates:
             fallback = self._default_path(entry)
             if fallback:
-                located = fallback
+                paths = [fallback]
             else:
                 candidates = self._candidate_paths(entry)
                 if not candidates:
-                    return ResolvedSource(
-                        type_code=self.type_code,
-                        display_name=entry.display_name,
-                        skill_name=self.skill_name,
-                        source_id=entry.source_id,
-                        validated=False,
-                        reason=f"已确定数据源，但缺少可定位的{self.path_label}，需要用户补充",
-                    )
-                located = candidates
+                    return [
+                        ResolvedSource(
+                            type_code=self.type_code,
+                            display_name=entry.display_name,
+                            skill_name=self.skill_name,
+                            source_id=entry.source_id,
+                            validated=False,
+                            reason=f"已确定数据源，但缺少可定位的{self.path_label}，需要用户补充",
+                        )
+                    ]
+                matched = PathMatch(candidates=tuple(candidates))
 
-        if isinstance(located, list):
+        if not paths:
             candidates = [
                 SourceCandidate(
                     type_code=self.type_code,
@@ -144,43 +156,49 @@ class BaseSourceAdapter:
                     source_id=entry.source_id,
                     path=path,
                 )
-                for path in located
+                for path in matched.candidates
             ]
-            return ResolvedSource(
+            return [
+                ResolvedSource(
+                    type_code=self.type_code,
+                    display_name=entry.display_name,
+                    skill_name=self.skill_name,
+                    source_id=entry.source_id,
+                    validated=False,
+                    reason="匹配到多个文件，需要用户确认",
+                    candidates=candidates,
+                )
+            ]
+
+        return [
+            ResolvedSource(
                 type_code=self.type_code,
-                display_name=entry.display_name,
+                display_name=f"{entry.display_name} / {path}",
                 skill_name=self.skill_name,
+                params=self.build_params(entry, path),
                 source_id=entry.source_id,
-                validated=False,
-                reason="匹配到多个文件，需要用户确认",
-                candidates=candidates,
+                validated=True,
             )
+            for path in paths
+        ]
 
-        return ResolvedSource(
-            type_code=self.type_code,
-            display_name=f"{entry.display_name} / {located}",
-            skill_name=self.skill_name,
-            params=self.build_params(entry, located),
-            source_id=entry.source_id,
-            validated=True,
-        )
-
-    def _match_path(self, message: str, entry: SourceEntry) -> str | list[str] | None:
+    def _match_paths(self, message: str, entry: SourceEntry) -> PathMatch:
         tokens = extract_file_tokens(message)
         if not tokens:
-            return None
+            return PathMatch()
 
-        for token in tokens:
-            if self._is_file(entry, token):
-                return token
+        # 消息中所有能精确校验的路径都作为独立输入，后续一个路径对应一个节点。
+        exact = [token for token in tokens if self._is_file(entry, token)]
+        if exact:
+            return PathMatch(paths=tuple(dict.fromkeys(exact)))
 
         wanted = {PurePosixPath(token).name.lower() for token in tokens}
         matches = self._find_files_by_name(entry, wanted)
         if len(matches) == 1:
-            return matches[0]
+            return PathMatch(paths=(matches[0],))
         if len(matches) > 1:
-            return matches
-        return None
+            return PathMatch(candidates=tuple(matches))
+        return PathMatch()
 
     def _is_file(self, entry: SourceEntry, relative_path: str) -> bool:
         path = relative_path.strip("/")
