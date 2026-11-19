@@ -8,6 +8,7 @@ from security.auth_dependency import get_current_user
 from services.dag_runtime_service import (
     get_dag_task_identity_by_process_id,
     get_dag_run_detail,
+    get_dag_run_definition_snapshot,
     create_dag_run_output_archive,
     get_dag_run_executions,
     get_dag_run_progress,
@@ -106,6 +107,34 @@ async def get_dag_runtime_execution_detail_api(
         ):
             raise HTTPException(status_code=403, detail="no permission to access this dag run")
         result = get_dag_run_detail(process_id=process_id)
+        return {
+            "message": "success",
+            "result": result,
+            "code": 200,
+        }
+    except ValueError as e:
+        raise HTTPException(status_code=404, detail=str(e))
+    except HTTPException:
+        raise
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@router.get("/dag/runtime/execution/definition")
+async def get_dag_runtime_execution_definition_api(
+    process_id: str,
+    current_user=Depends(get_current_user),
+):
+    try:
+        identity = get_dag_task_identity_by_process_id(process_id=process_id)
+        if identity is None:
+            raise HTTPException(status_code=404, detail=f"piflow run not found: {process_id}")
+        if not is_dag_task_owned_by_user(
+            dag_task_id=identity["dag_task_id"],
+            user_id=current_user["user_id"],
+        ):
+            raise HTTPException(status_code=403, detail="no permission to access this dag run")
+        result = get_dag_run_definition_snapshot(process_id=process_id)
         return {
             "message": "success",
             "result": result,

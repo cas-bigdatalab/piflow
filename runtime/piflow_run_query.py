@@ -182,6 +182,34 @@ def get_piflow_run_detail(process_id: str) -> dict[str, Any] | None:
     }
 
 
+def get_piflow_run_definition_snapshot(process_id: str) -> dict[str, Any] | None:
+    """Return the immutable definition snapshot captured for a run."""
+    with closing(get_connection()) as conn:
+        with conn.cursor(cursor_factory=RealDictCursor) as cursor:
+            cursor.execute(
+                """
+                SELECT
+                    process_id,
+                    flow_uuid,
+                    definition_json
+                FROM piflow_flow_run
+                WHERE process_id = %s
+                """,
+                (process_id,),
+            )
+            row = cursor.fetchone()
+
+    if row is None or row.get("definition_json") is None:
+        return None
+
+    return {
+        "process_id": row["process_id"],
+        "dag_task_id": row.get("flow_uuid"),
+        "flow_uuid": row.get("flow_uuid"),
+        "definition_json": row["definition_json"],
+    }
+
+
 def get_piflow_run_output_files(process_id: str) -> list[dict[str, Any]]:
     """Return the final output path recorded for each stop in a run."""
     with closing(get_connection()) as conn:

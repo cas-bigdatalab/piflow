@@ -16,6 +16,7 @@ from runtime.piflow_run_query import (
     get_piflow_run_output_files,
     get_piflow_flow_log_path,
     get_piflow_run_detail,
+    get_piflow_run_definition_snapshot,
     get_piflow_run_progress,
     get_piflow_process_status_counts,
     list_piflow_processes,
@@ -278,6 +279,16 @@ def get_dag_run_detail(
     result = get_piflow_run_detail(process_id)
     if result is None:
         raise ValueError(f"piflow run not found: {process_id}")
+    return result
+
+
+def get_dag_run_definition_snapshot(
+    *,
+    process_id: str,
+) -> dict[str, Any]:
+    result = get_piflow_run_definition_snapshot(process_id)
+    if result is None:
+        raise ValueError(f"definition snapshot not found for piflow run: {process_id}")
     return result
 
 
