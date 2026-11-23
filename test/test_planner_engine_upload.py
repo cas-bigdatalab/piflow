@@ -1,14 +1,18 @@
 from __future__ import annotations
 
+import io
+import json
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
+import zipfile
 
 import pytest
 
 from runtime.planner_engine import (
     PLANNER_EXECUTE_SPEC_MARKER,
     PlannerEngine,
+    _assert_planner_sources_allowed,
     save_planner_attachment,
 )
 
@@ -118,6 +122,107 @@ def test_save_planner_attachment_extracts_docx_sidecar(tmp_path: Path):
     assert saved["text_path"].endswith(".docx.txt")
     sidecar = workspace.resolve_virtual_path(saved["text_path"])
     assert "清洗文本中的 URL" in sidecar.read_text(encoding="utf-8")
+
+
+def _make_zip(entries: dict[str, str]) -> bytes:
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w") as archive:
+        for name, content in entries.items():
+            archive.writestr(name, content)
+    return buffer.getvalue()
+
+
+def test_save_planner_attachment_extracts_zip_and_writes_manifest(tmp_path: Path):
+    workspace = TemporaryWorkspace(tmp_path)
+    saved = save_planner_attachment(
+        "thread-zip",
+        "demo.zip",
+        _make_zip({
+            "demo_skill/SKILL.md": "# Demo\n",
+            "demo_skill/scripts/run_demo.py": "print('hi')\n",
+            "__MACOSX/._SKILL.md": "junk",
+            "demo_skill/.DS_Store": "junk",
+        }),
+        workspace=workspace,
+    )
+
+    assert saved["kind"] == "skill_archive"
+    assert saved["python_entry_found"] is True
+
+    package_root = workspace.resolve_virtual_path(saved["root_path"])
+    assert (package_root / "SKILL.md").is_file()
+    assert (package_root / "scripts" / "run_demo.py").is_file()
+    assert not (package_root / "__MACOSX").exists()
+    assert not (package_root / ".DS_Store").exists()
+
+    manifest = json.loads((package_root / "manifest.json").read_text(encoding="utf-8"))
+    assert manifest["python_entry_candidates"] == ["scripts/run_demo.py"]
+    assert manifest["skill_markers"] == ["SKILL.md"]
+
+
+def test_save_planner_attachment_rejects_zip_slip(tmp_path: Path):
+    workspace = TemporaryWorkspace(tmp_path)
+    with pytest.raises(ValueError, match="unsafe archive member"):
+        save_planner_attachment(
+            "thread-zip",
+            "bad.zip",
+            _make_zip({"../evil.py": "print('bad')\n"}),
+            workspace=workspace,
+        )
+
+
+def test_save_planner_attachment_rejects_multi_skill_zip(tmp_path: Path):
+    workspace = TemporaryWorkspace(tmp_path)
+    with pytest.raises(ValueError, match="一个压缩包只能包含一个 skill"):
+        save_planner_attachment(
+            "thread-zip",
+            "multi.zip",
+            _make_zip({
+                "skill_a/SKILL.md": "# A\n",
+                "skill_b/SKILL.md": "# B\n",
+            }),
+            workspace=workspace,
+        )
+
+
+def test_save_planner_attachment_marks_non_python_archive(tmp_path: Path):
+    workspace = TemporaryWorkspace(tmp_path)
+    saved = save_planner_attachment(
+        "thread-zip",
+        "shell-skill.zip",
+        _make_zip({
+            "shell_skill/SKILL.md": "# Shell\n",
+            "shell_skill/run.sh": "echo hi\n",
+        }),
+        workspace=workspace,
+    )
+
+    assert saved["python_entry_found"] is False
+    manifest = json.loads(
+        (workspace.resolve_virtual_path(saved["manifest_path"])).read_text(encoding="utf-8")
+    )
+    assert manifest["non_python_notice"]
+
+
+def test_planner_spec_sources_must_stay_in_upload_dir(tmp_path: Path):
+    workspace = TemporaryWorkspace(tmp_path)
+    workspace.ensure_workspace()
+    outside = tmp_path / "outside.py"
+    outside.write_text("print('outside')\n", encoding="utf-8")
+
+    with pytest.raises(ValueError, match="outside the upload directory"):
+        _assert_planner_sources_allowed(
+            {"script": {"path": "scripts/run_x.py", "source": "outside.py"}},
+            workspace=workspace,
+        )
+
+    allowed = workspace.temp / "planner" / "thread-zip" / "src" / "run_x.py"
+    allowed.parent.mkdir(parents=True)
+    allowed.write_text("print('ok')\n", encoding="utf-8")
+    _assert_planner_sources_allowed(
+        {"script": {"path": "scripts/run_x.py", "source": "/temp/planner/thread-zip/src/run_x.py"}},
+        workspace=workspace,
+    )
 
 
 class ConfirmedPlannerAgent:

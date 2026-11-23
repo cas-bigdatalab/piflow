@@ -164,7 +164,10 @@ def read_text(path: Path) -> str:
 def resolve_source_path(raw_path: str) -> Path:
     path = Path(str(raw_path))
     if path.is_absolute():
-        return path
+        if path.exists():
+            return path
+        virtual = workspace_root() / str(raw_path).lstrip("/\\")
+        return virtual if virtual.exists() else path
     for candidate in (Path.cwd() / path, workspace_root() / path):
         if candidate.exists():
             return candidate
