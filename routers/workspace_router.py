@@ -34,6 +34,18 @@ class DeleteUserWorkspacePathRequest(BaseModel):
     path: str
 
 
+class RenameUserWorkspacePathRequest(BaseModel):
+    user_id: str
+    path: str
+    new_name: str
+
+
+class MoveUserWorkspacePathRequest(BaseModel):
+    user_id: str
+    path: str
+    destination_dir: str = ""
+
+
 class BatchDeleteUserWorkspaceRequest(BaseModel):
     user_id: str
     paths: list[str]
@@ -158,6 +170,66 @@ def _delete_user_workspace_path(
         "path": relative_path,
         "type": actual_type,
     }
+
+
+def _validate_workspace_entry_name(name: str) -> str:
+    normalized_name = (name or "").strip()
+    if (
+        not normalized_name
+        or normalized_name in {".", ".."}
+        or "/" in normalized_name
+        or "\\" in normalized_name
+    ):
+        raise HTTPException(status_code=400, detail="new_name must be a file or directory name")
+    return normalized_name
+
+
+def _move_user_workspace_path(
+    workspace: WorkspaceManager,
+    user_id: str,
+    source_path: str,
+    destination_dir: str,
+    *,
+    new_name: str | None = None,
+) -> dict[str, object]:
+    source = resolve_user_workspace_path(workspace, user_id, source_path)
+    if not source.exists():
+        raise HTTPException(status_code=404, detail="path not found")
+
+    destination_directory = _resolve_user_directory(workspace, user_id, destination_dir)
+    if not destination_directory.exists():
+        raise HTTPException(status_code=404, detail="destination directory not found")
+    if not destination_directory.is_dir():
+        raise HTTPException(status_code=400, detail="destination path is not a directory")
+
+    if source.is_dir():
+        try:
+            destination_directory.relative_to(source)
+        except ValueError:
+            pass
+        else:
+            raise HTTPException(status_code=400, detail="cannot move a directory into itself")
+
+    target_name = _validate_workspace_entry_name(new_name) if new_name is not None else source.name
+    target = (destination_directory / target_name).resolve()
+    user_root = workspace.get_user_root(user_id).resolve()
+    try:
+        target.relative_to(user_root)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail="destination escapes user workspace") from exc
+
+    if target.exists() or target.is_symlink():
+        raise HTTPException(status_code=409, detail="destination path already exists")
+
+    source_type = "directory" if source.is_dir() else "file"
+    source_relative_path = _build_user_workspace_path(workspace, user_id, source)
+    source.rename(target)
+    return {
+        "source_path": source_relative_path,
+        "target_path": _build_user_workspace_path(workspace, user_id, target),
+        "type": source_type,
+    }
+
 
 def _resolve_user_workspace_download_targets(
     workspace: WorkspaceManager,
@@ -365,6 +437,37 @@ async def create_user_workspace_directory(req: CreateUserWorkspaceDirectoryReque
         "user_id": user_id,
         "dir_path": _build_user_workspace_path(workspace, user_id, target_dir),
     }
+
+
+@router.post("/workspace/rename")
+async def rename_user_workspace_path(req: RenameUserWorkspacePathRequest):
+    workspace = WorkspaceManager()
+    user_id = req.user_id.strip()
+    source = resolve_user_workspace_path(workspace, user_id, req.path)
+    if not source.exists():
+        raise HTTPException(status_code=404, detail="path not found")
+
+    result = _move_user_workspace_path(
+        workspace,
+        user_id,
+        req.path,
+        _build_user_workspace_path(workspace, user_id, source.parent),
+        new_name=req.new_name,
+    )
+    return {"user_id": user_id, **result}
+
+
+@router.post("/workspace/move")
+async def move_user_workspace_path(req: MoveUserWorkspacePathRequest):
+    workspace = WorkspaceManager()
+    user_id = req.user_id.strip()
+    result = _move_user_workspace_path(
+        workspace,
+        user_id,
+        req.path,
+        req.destination_dir,
+    )
+    return {"user_id": user_id, **result}
 
 
 @router.post("/workspace/file/delete")

@@ -334,3 +334,50 @@ def test_copy_default_workspace_temp_files_copies_fixed_files_into_user_temp(cli
     for filename, content in source_files.items():
         assert (workspace_root / "temp" / filename).read_bytes() == content
         assert (workspace_root / "users" / "alice" / "temp" / filename).read_bytes() == content
+
+
+def test_rename_workspace_file_and_directory_returns_new_relative_path(client):
+    test_client, workspace_root = client
+    source = workspace_root / "users" / "alice" / "temp" / "old.txt"
+    source.parent.mkdir(parents=True, exist_ok=True)
+    source.write_text("content", encoding="utf-8")
+
+    response = test_client.post(
+        "/workspace/rename",
+        json={"user_id": "alice", "path": "/temp/old.txt", "new_name": "new.txt"},
+    )
+
+    assert response.status_code == 200
+    assert response.json() == {
+        "user_id": "alice",
+        "source_path": "/temp/old.txt",
+        "target_path": "/temp/new.txt",
+        "type": "file",
+    }
+    assert not source.exists()
+    assert (source.parent / "new.txt").read_text(encoding="utf-8") == "content"
+
+
+def test_move_workspace_directory_rejects_existing_target_and_keeps_source(client):
+    test_client, workspace_root = client
+    user_root = workspace_root / "users" / "alice"
+    source = user_root / "temp" / "folder"
+    source.mkdir(parents=True, exist_ok=True)
+    (source / "item.txt").write_text("content", encoding="utf-8")
+    (user_root / "outputs").mkdir(parents=True, exist_ok=True)
+
+    response = test_client.post(
+        "/workspace/move",
+        json={"user_id": "alice", "path": "/temp/folder", "destination_dir": "/outputs"},
+    )
+
+    assert response.status_code == 200
+    assert response.json()["target_path"] == "/outputs/folder"
+    assert not source.exists()
+    assert (user_root / "outputs" / "folder" / "item.txt").read_text(encoding="utf-8") == "content"
+
+    collision = test_client.post(
+        "/workspace/move",
+        json={"user_id": "alice", "path": "/outputs/folder", "destination_dir": "/temp"},
+    )
+    assert collision.status_code == 409

@@ -165,7 +165,77 @@ POST /workspace/mkdir
 
 目录已存在时接口不会报错，会返回现有目录路径。
 
-## 6. 上传文件到用户指定目录
+## 6. 重命名文件或文件夹
+
+```http
+POST /workspace/rename
+```
+
+文件和文件夹都支持重命名。文件夹重命名后，其下的所有内容会一并保留。
+
+请求：
+
+```json
+{
+  "user_id": "user-001",
+  "path": "/temp/project-a",
+  "new_name": "project-b"
+}
+```
+
+字段说明：
+
+| 字段 | 类型 | 必填 | 说明 |
+|---|---|---:|---|
+| `user_id` | string | 是 | 用户 ID |
+| `path` | string | 是 | 待重命名的文件或文件夹路径 |
+| `new_name` | string | 是 | 新名称，只能是单个文件或文件夹名称，不能包含 `/`、`\\` 或 `..` |
+
+成功返回：
+
+```json
+{
+  "user_id": "user-001",
+  "source_path": "/temp/project-a",
+  "target_path": "/temp/project-b",
+  "type": "directory"
+}
+```
+
+`type` 可能为 `file` 或 `directory`。目标名称已存在时返回 `409`。
+
+## 7. 移动文件或文件夹
+
+```http
+POST /workspace/move
+```
+
+文件和文件夹都支持移动。`destination_dir` 必须是用户工作区内已存在的目录。
+
+请求：
+
+```json
+{
+  "user_id": "user-001",
+  "path": "/temp/project-b",
+  "destination_dir": "/outputs"
+}
+```
+
+成功返回：
+
+```json
+{
+  "user_id": "user-001",
+  "source_path": "/temp/project-b",
+  "target_path": "/outputs/project-b",
+  "type": "directory"
+}
+```
+
+移动时保留原名称；如果目标目录中已存在同名文件或文件夹，返回 `409`。不允许将文件夹移动到自身或其子目录中。
+
+## 8. 上传文件到用户指定目录
 
 ```http
 POST /workspace/upload/path
@@ -204,7 +274,7 @@ curl -X POST "/api/piflow/v1/workspace/upload/path" \
 
 如果目标目录不存在，服务端会自动创建。
 
-## 7. 删除单个文件
+## 9. 删除单个文件
 
 ```http
 POST /workspace/file/delete
@@ -233,7 +303,7 @@ POST /workspace/file/delete
 
 该接口只能删除文件，传入目录会返回 `400`。
 
-## 8. 删除单个目录
+## 10. 删除单个目录
 
 ```http
 POST /workspace/directory/delete
@@ -262,7 +332,7 @@ POST /workspace/directory/delete
 
 目录会递归删除。该接口只能删除目录，传入文件会返回 `400`。
 
-## 9. 批量删除文件或目录
+## 11. 批量删除文件或目录
 
 ```http
 POST /workspace/delete/batch
@@ -303,7 +373,7 @@ POST /workspace/delete/batch
 
 批量删除采用部分成功模式：单个路径失败不会阻止其他路径继续删除，失败项会放入 `failed`。
 
-## 10. 批量下载用户文件
+## 12. 批量下载用户文件
 
 ```http
 POST /workspace/download/batch
@@ -329,7 +399,7 @@ POST /workspace/download/batch
 
 该接口不允许直接下载用户工作区根目录。
 
-## 11. 复制默认临时文件
+## 13. 复制默认临时文件
 
 ```http
 POST /workspace/temp/copy-default-files
@@ -376,7 +446,7 @@ POST /workspace/temp/copy-default-files
 | `missing` | 源文件不存在 |
 | `not_file` | 源路径不是文件 |
 
-## 12. 下载用户工作区文件
+## 14. 下载用户工作区文件
 
 ```http
 GET /workspace/download?user_id=user-001&path=/temp/example.csv
@@ -397,7 +467,7 @@ application/octet-stream
 
 该接口只能下载文件，不能下载目录。
 
-## 13. 不属于用户工作区接口的路由
+## 15. 不属于用户工作区接口的路由
 
 下面的接口虽然也属于 `Workspace Files` 分组，但不绑定 `user_id`，不纳入本用户工作区接口文档：
 
@@ -407,7 +477,7 @@ GET /workspace/download/root?path=/some/root/file
 
 该接口访问的是工作区公共根路径，而不是某个用户隔离目录。
 
-## 14. 通用错误
+## 16. 通用错误
 
 | HTTP 状态码 | 常见场景 |
 |---:|---|
@@ -423,7 +493,7 @@ GET /workspace/download/root?path=/some/root/file
 }
 ```
 
-## 15. 推荐调用流程
+## 17. 推荐调用流程
 
 上传并读取文件：
 
