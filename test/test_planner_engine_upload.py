@@ -1,23 +1,40 @@
 from __future__ import annotations
 
+import io
+import json
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
+import zipfile
 
 import pytest
 
-from runtime.planner_engine import PLANNER_EXECUTE_SPEC_MARKER, PlannerEngine
+from runtime.planner_engine import (
+    PLANNER_EXECUTE_SPEC_MARKER,
+    PlannerEngine,
+    _assert_planner_sources_allowed,
+    save_planner_attachment,
+)
 
 
 class TemporaryWorkspace:
     def __init__(self, root: Path) -> None:
         self.root = root
+        self.temp = root / "temp"
 
-    def to_user_virtual_path(self, user_id: str, path: str) -> str:
+    def _relative(self, path: str) -> str:
         relative = path.strip().lstrip("/")
         if not relative or ".." in Path(relative).parts:
-            raise ValueError("unsafe user workspace path")
-        return f"/users/{user_id}/{relative}"
+            raise ValueError("unsafe workspace path")
+        return relative
+
+    def ensure_workspace(self) -> None:
+        self.temp.mkdir(parents=True, exist_ok=True)
+
+    def resolve_virtual_path(self, virtual_path: str) -> Path:
+        resolved = (self.root / self._relative(virtual_path)).resolve()
+        resolved.relative_to(self.root.resolve())
+        return resolved
 
     def snapshot_downloadables(self) -> dict[str, tuple[int, int]]:
         return {}
@@ -36,8 +53,9 @@ class UploadedFileReadingPlannerAgent:
 
     async def astream(self, input_message, config=None, stream_mode=None):  # noqa: ANN001
         self.received_content = input_message["messages"][0]["content"]
-        attachment_path = "/users/alice/temp/thread-1/upload.csv"
+        attachment_path = "/temp/planner/thread-1/upload.csv"
         assert attachment_path in self.received_content
+        assert "read_file" in self.received_content
 
         file_path = self.workspace_root / attachment_path.lstrip("/")
         file_content = file_path.read_text(encoding="utf-8")
@@ -57,9 +75,9 @@ class UploadedFileReadingPlannerAgent:
 
 
 @pytest.mark.asyncio
-async def test_planner_agent_can_read_uploaded_user_file_without_chat_persistence(tmp_path: Path):
+async def test_planner_agent_can_read_uploaded_file_without_chat_persistence(tmp_path: Path):
     workspace_root = tmp_path / "workspace"
-    uploaded_file = workspace_root / "users" / "alice" / "temp" / "thread-1" / "upload.csv"
+    uploaded_file = workspace_root / "temp" / "planner" / "thread-1" / "upload.csv"
     uploaded_file.parent.mkdir(parents=True)
     uploaded_file.write_text("name,score\nAda,100\n", encoding="utf-8")
 
@@ -73,12 +91,138 @@ async def test_planner_agent_can_read_uploaded_user_file_without_chat_persistenc
             "请读取我上传的 CSV 文件内容。",
             thread_id="thread-1",
             user_id="alice",
-            attachments=["/temp/thread-1/upload.csv"],
+            attachments=[{"path": "/temp/planner/thread-1/upload.csv", "name": "upload.csv"}],
             request_id="planner-upload-test",
         )
 
     assert answer == "已读取上传文件：name,score\nAda,100"
-    assert "/users/alice/temp/thread-1/upload.csv" in agent.received_content
+    assert "/temp/planner/thread-1/upload.csv" in agent.received_content
+    assert "read_file" in agent.received_content
+
+
+def test_save_planner_attachment_extracts_docx_sidecar(tmp_path: Path):
+    import io
+
+    from docx import Document
+
+    workspace = TemporaryWorkspace(tmp_path)
+    buffer = io.BytesIO()
+    document = Document()
+    document.add_paragraph("算子需求：清洗文本中的 URL")
+    document.save(buffer)
+
+    saved = save_planner_attachment(
+        "thread-doc",
+        "需求说明.docx",
+        buffer.getvalue(),
+        workspace=workspace,
+    )
+
+    assert saved["path"].startswith("/temp/planner/thread-doc/")
+    assert saved["text_path"].endswith(".docx.txt")
+    sidecar = workspace.resolve_virtual_path(saved["text_path"])
+    assert "清洗文本中的 URL" in sidecar.read_text(encoding="utf-8")
+
+
+def _make_zip(entries: dict[str, str]) -> bytes:
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w") as archive:
+        for name, content in entries.items():
+            archive.writestr(name, content)
+    return buffer.getvalue()
+
+
+def test_save_planner_attachment_extracts_zip_and_writes_manifest(tmp_path: Path):
+    workspace = TemporaryWorkspace(tmp_path)
+    saved = save_planner_attachment(
+        "thread-zip",
+        "demo.zip",
+        _make_zip({
+            "demo_skill/SKILL.md": "# Demo\n",
+            "demo_skill/scripts/run_demo.py": "print('hi')\n",
+            "__MACOSX/._SKILL.md": "junk",
+            "demo_skill/.DS_Store": "junk",
+        }),
+        workspace=workspace,
+    )
+
+    assert saved["kind"] == "skill_archive"
+    assert saved["python_entry_found"] is True
+
+    package_root = workspace.resolve_virtual_path(saved["root_path"])
+    assert (package_root / "SKILL.md").is_file()
+    assert (package_root / "scripts" / "run_demo.py").is_file()
+    assert not (package_root / "__MACOSX").exists()
+    assert not (package_root / ".DS_Store").exists()
+
+    manifest = json.loads((package_root / "manifest.json").read_text(encoding="utf-8"))
+    assert manifest["python_entry_candidates"] == ["scripts/run_demo.py"]
+    assert manifest["skill_markers"] == ["SKILL.md"]
+
+
+def test_save_planner_attachment_rejects_zip_slip(tmp_path: Path):
+    workspace = TemporaryWorkspace(tmp_path)
+    with pytest.raises(ValueError, match="unsafe archive member"):
+        save_planner_attachment(
+            "thread-zip",
+            "bad.zip",
+            _make_zip({"../evil.py": "print('bad')\n"}),
+            workspace=workspace,
+        )
+
+
+def test_save_planner_attachment_rejects_multi_skill_zip(tmp_path: Path):
+    workspace = TemporaryWorkspace(tmp_path)
+    with pytest.raises(ValueError, match="一个压缩包只能包含一个 skill"):
+        save_planner_attachment(
+            "thread-zip",
+            "multi.zip",
+            _make_zip({
+                "skill_a/SKILL.md": "# A\n",
+                "skill_b/SKILL.md": "# B\n",
+            }),
+            workspace=workspace,
+        )
+
+
+def test_save_planner_attachment_marks_non_python_archive(tmp_path: Path):
+    workspace = TemporaryWorkspace(tmp_path)
+    saved = save_planner_attachment(
+        "thread-zip",
+        "shell-skill.zip",
+        _make_zip({
+            "shell_skill/SKILL.md": "# Shell\n",
+            "shell_skill/run.sh": "echo hi\n",
+        }),
+        workspace=workspace,
+    )
+
+    assert saved["python_entry_found"] is False
+    manifest = json.loads(
+        (workspace.resolve_virtual_path(saved["manifest_path"])).read_text(encoding="utf-8")
+    )
+    assert manifest["non_python_notice"]
+
+
+def test_planner_spec_sources_must_stay_in_upload_dir(tmp_path: Path):
+    workspace = TemporaryWorkspace(tmp_path)
+    workspace.ensure_workspace()
+    outside = tmp_path / "outside.py"
+    outside.write_text("print('outside')\n", encoding="utf-8")
+
+    with pytest.raises(ValueError, match="outside the upload directory"):
+        _assert_planner_sources_allowed(
+            {"script": {"path": "scripts/run_x.py", "source": "outside.py"}},
+            workspace=workspace,
+        )
+
+    allowed = workspace.temp / "planner" / "thread-zip" / "src" / "run_x.py"
+    allowed.parent.mkdir(parents=True)
+    allowed.write_text("print('ok')\n", encoding="utf-8")
+    _assert_planner_sources_allowed(
+        {"script": {"path": "scripts/run_x.py", "source": "/temp/planner/thread-zip/src/run_x.py"}},
+        workspace=workspace,
+    )
 
 
 class ConfirmedPlannerAgent:

@@ -2,18 +2,20 @@ import asyncio
 import importlib.util
 import json
 import logging
-from pathlib import Path
+from pathlib import Path, PurePosixPath
+import re
+import shutil
+import stat
 import time
 from typing import Any, AsyncIterator
+import uuid
+import zipfile
 
 from agents.skill_planner.factory import SkillPlannerAgentFactory
-from runtime.chat_store import get_chat_files_by_message
 from runtime.engine import (
-    _build_attachment_context,
     _extract_final_response,
     _extract_reasoning_text,
     _is_ai_message,
-    _normalize_attachment_records,
     _merge_text_delta,
     _message_content_text,
     _split_stream_part,
@@ -53,10 +55,53 @@ def _extract_execution_spec(answer: str) -> dict[str, Any] | None:
     return spec
 
 
+def _planner_source_candidates(raw: str, workspace: WorkspaceManager) -> list[Path]:
+    path = Path(str(raw).strip())
+    if not path.name:
+        return []
+    if path.is_absolute():
+        return [path, workspace.root / str(raw).lstrip("/\\")]
+    return [workspace.root / path, Path.cwd() / path]
+
+
+def _assert_planner_sources_allowed(
+    spec: dict[str, Any],
+    workspace: WorkspaceManager | None = None,
+) -> None:
+    """Only allow spec sources under this session's planner upload directory."""
+    workspace = workspace or WorkspaceManager()
+    allowed_root = (workspace.temp / "planner").resolve()
+
+    sources: list[str] = []
+    icon = spec.get("icon")
+    if isinstance(icon, str) and icon.strip():
+        sources.append(icon)
+    for key in ("script", "scripts", "references", "assets"):
+        value = spec.get(key)
+        items = [value] if isinstance(value, dict) else value if isinstance(value, list) else []
+        for item in items:
+            if isinstance(item, dict) and item.get("source"):
+                sources.append(str(item["source"]))
+
+    for raw in sources:
+        resolved = None
+        for candidate in _planner_source_candidates(raw, workspace):
+            if candidate.exists():
+                resolved = candidate.resolve()
+                break
+        if resolved is None:
+            continue
+        try:
+            resolved.relative_to(allowed_root)
+        except ValueError as exc:
+            raise ValueError(f"planner spec source is outside the upload directory: {raw}") from exc
+
+
 def _generate_planner_skill(spec: dict[str, Any], thread_id: str) -> dict[str, Any]:
     if not _PLANNER_SKILL_SCRIPT.is_file():
         raise FileNotFoundError(f"planner skill entrypoint not found: {_PLANNER_SKILL_SCRIPT}")
 
+    _assert_planner_sources_allowed(spec)
     module_spec = importlib.util.spec_from_file_location("piflow_planner_skill", _PLANNER_SKILL_SCRIPT)
     if module_spec is None or module_spec.loader is None:
         raise RuntimeError("unable to load planner skill entrypoint")
@@ -85,6 +130,383 @@ def _skill_followup_prompt(result: dict[str, Any]) -> str:
     return prompt.strip() if isinstance(prompt, str) else ""
 
 
+_PLANNER_UPLOAD_TTL_SECONDS = 24 * 60 * 60
+_MAX_PLANNER_ATTACHMENT_BYTES = 20 * 1024 * 1024
+_MAX_ARCHIVE_ENTRIES = 1000
+_MAX_ARCHIVE_UNCOMPRESSED_BYTES = 100 * 1024 * 1024
+_MAX_ARCHIVE_DEPTH = 10
+_ARCHIVE_JUNK_PARTS = {"__MACOSX"}
+_ARCHIVE_JUNK_NAMES = {".DS_Store", "Thumbs.db"}
+_ARCHIVE_TEXT_SUFFIXES = {
+    ".md", ".markdown", ".txt", ".rst",
+    ".json", ".jsonl", ".yaml", ".yml", ".toml", ".ini", ".cfg",
+    ".py", ".js", ".ts", ".tsx", ".jsx", ".java", ".go", ".rs",
+    ".c", ".h", ".cpp", ".hpp", ".cs", ".rb", ".php", ".sh", ".ps1",
+    ".sql", ".html", ".htm", ".xml", ".csv", ".tsv",
+}
+_UNSAFE_THREAD_ID_CHARS = re.compile(r"[^A-Za-z0-9_.-]+")
+
+
+def _planner_upload_prefix(workspace: WorkspaceManager) -> str:
+    relative = (workspace.temp / "planner").resolve().relative_to(workspace.root.resolve())
+    return "/" + "/".join(relative.parts) + "/"
+
+
+def _extract_document_text(path: Path) -> str | None:
+    """Convert docx/pdf into plain text; return None when conversion is unavailable."""
+    suffix = path.suffix.lower()
+    if suffix == ".docx":
+        try:
+            from docx import Document
+
+            document = Document(str(path))
+            return "\n".join(p.text for p in document.paragraphs if p.text.strip())
+        except Exception:
+            return None
+    if suffix == ".pdf":
+        try:
+            from pypdf import PdfReader
+
+            reader = PdfReader(str(path))
+            return "\n".join((page.extract_text() or "") for page in reader.pages)
+        except Exception:
+            return None
+    return None
+
+
+def _safe_thread_dir_name(thread_id: str) -> str:
+    return _UNSAFE_THREAD_ID_CHARS.sub("_", (thread_id or "").strip()).strip("._") or "default"
+
+
+def _prune_expired_planner_uploads(upload_root: Path) -> None:
+    deadline = time.time() - _PLANNER_UPLOAD_TTL_SECONDS
+    if not upload_root.is_dir():
+        return
+
+    for thread_dir in upload_root.iterdir():
+        if not thread_dir.is_dir():
+            continue
+        for file_path in thread_dir.iterdir():
+            try:
+                if file_path.is_file() and file_path.stat().st_mtime < deadline:
+                    file_path.unlink()
+            except OSError:
+                continue
+        try:
+            if not any(thread_dir.iterdir()):
+                thread_dir.rmdir()
+        except OSError:
+            continue
+
+
+def _decode_zip_member_name(info: zipfile.ZipInfo) -> str:
+    """Recover UTF-8/GBK names that zipfile decoded as cp437."""
+    name = info.filename
+    if info.flag_bits & 0x800:
+        return name
+    try:
+        raw = name.encode("cp437")
+    except UnicodeEncodeError:
+        return name
+    for encoding in ("utf-8", "gbk"):
+        try:
+            return raw.decode(encoding)
+        except UnicodeDecodeError:
+            continue
+    return name
+
+
+def _safe_archive_member_path(name: str) -> PurePosixPath | None:
+    normalized = name.replace("\\", "/").strip()
+    if not normalized:
+        return None
+
+    path = PurePosixPath(normalized)
+    if path.is_absolute() or ".." in path.parts:
+        raise ValueError(f"unsafe archive member: {name}")
+    if path.parts and ":" in path.parts[0]:
+        raise ValueError(f"unsafe archive member: {name}")
+    if any(part in _ARCHIVE_JUNK_PARTS for part in path.parts):
+        return None
+    if path.name in _ARCHIVE_JUNK_NAMES:
+        return None
+    if len(path.parts) > _MAX_ARCHIVE_DEPTH:
+        raise ValueError(f"archive member is too deep: {name}")
+    if path.suffix.lower() == ".zip":
+        raise ValueError("nested zip archives are not supported")
+    return path
+
+
+def _extract_skill_archive(zip_path: Path, extraction_dir: Path) -> list[str]:
+    extraction_root = extraction_dir.resolve()
+    extracted: list[str] = []
+    total_bytes = 0
+
+    try:
+        archive = zipfile.ZipFile(zip_path, "r")
+    except zipfile.BadZipFile as exc:
+        raise ValueError(f"invalid zip archive: {exc}") from exc
+
+    with archive:
+        if len(archive.infolist()) > _MAX_ARCHIVE_ENTRIES:
+            raise ValueError(f"zip archive exceeds {_MAX_ARCHIVE_ENTRIES} entries")
+
+        for info in archive.infolist():
+            if info.is_dir():
+                continue
+            if info.flag_bits & 0x1:
+                raise ValueError("encrypted zip archives are not supported")
+
+            mode = info.external_attr >> 16
+            if stat.S_ISLNK(mode):
+                raise ValueError(f"symlinks are not supported: {info.filename}")
+
+            relative = _safe_archive_member_path(_decode_zip_member_name(info))
+            if relative is None:
+                continue
+
+            destination = (extraction_root / Path(*relative.parts)).resolve()
+            try:
+                destination.relative_to(extraction_root)
+            except ValueError as exc:
+                raise ValueError(f"unsafe archive member: {info.filename}") from exc
+
+            destination.parent.mkdir(parents=True, exist_ok=True)
+            with archive.open(info) as source, destination.open("wb") as target:
+                while True:
+                    chunk = source.read(1024 * 1024)
+                    if not chunk:
+                        break
+                    total_bytes += len(chunk)
+                    if total_bytes > _MAX_ARCHIVE_UNCOMPRESSED_BYTES:
+                        raise ValueError("zip archive expands beyond the 100MB limit")
+                    target.write(chunk)
+
+            extracted.append(relative.as_posix())
+
+    if not extracted:
+        raise ValueError("zip archive contains no extractable files")
+    return extracted
+
+
+def _build_archive_manifest(extraction_dir: Path, extracted: list[str]) -> tuple[Path, dict[str, Any]]:
+    paths = [PurePosixPath(item) for item in extracted]
+    top_levels = {item.parts[0] for item in paths}
+    top_files = [item for item in paths if len(item.parts) == 1]
+
+    wrapper = ""
+    if len(top_levels) == 1 and not top_files:
+        wrapper = next(iter(top_levels))
+        package_root = extraction_dir / wrapper
+    else:
+        package_root = extraction_dir
+
+    def root_relative(item: PurePosixPath) -> str:
+        if wrapper and item.parts and item.parts[0] == wrapper:
+            return PurePosixPath(*item.parts[1:]).as_posix()
+        return item.as_posix()
+
+    relative_paths = [PurePosixPath(root_relative(item)) for item in paths]
+    marker_paths = [item for item in relative_paths if item.name in {"SKILL.md", "skill.json"}]
+    marker_roots = {item.parent.as_posix() for item in marker_paths}
+    if len(marker_roots) > 1:
+        raise ValueError("一个压缩包只能包含一个 skill，请拆分后分别上传")
+
+    files = []
+    for item in relative_paths:
+        file_path = package_root / Path(*item.parts)
+        files.append({
+            "path": item.as_posix(),
+            "size": file_path.stat().st_size,
+            "text": item.suffix.lower() in _ARCHIVE_TEXT_SUFFIXES,
+        })
+
+    python_entries = sorted(item.as_posix() for item in relative_paths if item.suffix.lower() == ".py")
+    manifest = {
+        "kind": "skill_archive",
+        "package_root": package_root.name if package_root != extraction_dir else ".",
+        "file_count": len(files),
+        "files": files,
+        "skill_markers": sorted(item.as_posix() for item in marker_paths),
+        "python_entry_candidates": python_entries,
+        "python_entry_found": bool(python_entries),
+        "language_hint": "python" if python_entries else "unknown",
+        "non_python_notice": "" if python_entries else "未发现 Python 入口，需要人工适配",
+    }
+    manifest_path = package_root / "manifest.json"
+    manifest_path.write_text(json.dumps(manifest, ensure_ascii=False, indent=2), encoding="utf-8")
+    return package_root, manifest
+
+
+def save_planner_attachment(
+    thread_id: str,
+    filename: str,
+    content: bytes,
+    workspace: WorkspaceManager | None = None,
+) -> dict[str, Any]:
+    """Store a planner attachment under workspace/temp/planner/<thread_id>/."""
+    safe_name = Path(filename or "").name.strip()
+    if not safe_name:
+        raise ValueError("filename is required")
+    if len(content) > _MAX_PLANNER_ATTACHMENT_BYTES:
+        raise ValueError("attachment exceeds the 20MB limit")
+
+    workspace = workspace or WorkspaceManager()
+    workspace.ensure_workspace()
+
+    temp_root = workspace.temp.resolve()
+    upload_root = (workspace.temp / "planner").resolve()
+    thread_dir = (upload_root / _safe_thread_dir_name(thread_id)).resolve()
+    try:
+        thread_dir.relative_to(temp_root)
+    except ValueError as exc:
+        raise ValueError("thread_id is invalid") from exc
+
+    _prune_expired_planner_uploads(upload_root)
+    thread_dir.mkdir(parents=True, exist_ok=True)
+
+    stored_name = f"{uuid.uuid4().hex[:8]}_{safe_name}"
+    destination = (thread_dir / stored_name).resolve()
+    try:
+        destination.relative_to(temp_root)
+    except ValueError as exc:
+        raise ValueError("filename is invalid") from exc
+    destination.write_bytes(content)
+
+    upload_prefix = _planner_upload_prefix(workspace)
+    virtual_path = f"{upload_prefix}{thread_dir.name}/{stored_name}"
+    attachment_id = stored_name.split("_", 1)[0]
+
+    if destination.suffix.lower() == ".zip":
+        extraction_dir = (thread_dir / f"{destination.stem}_src").resolve()
+        extraction_dir.relative_to(temp_root)
+        try:
+            extracted = _extract_skill_archive(destination, extraction_dir)
+            package_root, manifest = _build_archive_manifest(extraction_dir, extracted)
+        except Exception:
+            shutil.rmtree(extraction_dir, ignore_errors=True)
+            destination.unlink(missing_ok=True)
+            raise
+        if package_root == extraction_dir:
+            root_path = f"{upload_prefix}{thread_dir.name}/{extraction_dir.name}"
+        else:
+            root_path = f"{upload_prefix}{thread_dir.name}/{extraction_dir.name}/{package_root.name}"
+        return {
+            "id": attachment_id,
+            "kind": "skill_archive",
+            "name": safe_name,
+            "path": virtual_path,
+            "text_path": "",
+            "root_path": root_path,
+            "manifest_path": f"{root_path}/manifest.json",
+            "python_entry_found": bool(manifest["python_entry_found"]),
+        }
+
+    text_path = ""
+    if destination.suffix.lower() in {".docx", ".pdf"}:
+        extracted = _extract_document_text(destination)
+        if extracted and extracted.strip():
+            sidecar = destination.with_name(f"{destination.name}.txt")
+            sidecar.write_text(extracted, encoding="utf-8")
+            text_path = f"{upload_prefix}{thread_dir.name}/{sidecar.name}"
+
+    return {
+        "id": attachment_id,
+        "kind": "file",
+        "name": safe_name,
+        "path": virtual_path,
+        "text_path": text_path,
+    }
+
+
+def _normalize_planner_attachments(
+    attachments: list[Any] | None,
+    workspace: WorkspaceManager,
+) -> list[dict[str, Any]]:
+    normalized: list[dict[str, Any]] = []
+    upload_prefix = _planner_upload_prefix(workspace)
+    for item in attachments or []:
+        if isinstance(item, str):
+            path, text_path, name = item.strip(), "", ""
+            kind, root_path, manifest_path, python_entry_found = "", "", "", None
+        elif isinstance(item, dict):
+            path = str(item.get("path") or "").strip()
+            text_path = str(item.get("text_path") or "").strip()
+            name = str(item.get("name") or "").strip()
+            kind = str(item.get("kind") or "").strip()
+            root_path = str(item.get("root_path") or "").strip()
+            manifest_path = str(item.get("manifest_path") or "").strip()
+            python_entry_found = item.get("python_entry_found")
+        else:
+            continue
+
+        if not path.startswith(upload_prefix):
+            continue
+        try:
+            workspace.resolve_virtual_path(path)
+        except ValueError:
+            continue
+
+        def _valid_extra(raw: str) -> str:
+            if not raw or not raw.startswith(upload_prefix):
+                return ""
+            try:
+                workspace.resolve_virtual_path(raw)
+            except ValueError:
+                return ""
+            return raw
+
+        text_path = _valid_extra(text_path)
+        root_path = _valid_extra(root_path)
+        manifest_path = _valid_extra(manifest_path)
+        is_archive = kind == "skill_archive" or (bool(root_path) and bool(manifest_path))
+
+        normalized.append({
+            "kind": "skill_archive" if is_archive else "file",
+            "path": path,
+            "text_path": "" if is_archive else text_path,
+            "name": name or Path(path).name,
+            "root_path": root_path if is_archive else "",
+            "manifest_path": manifest_path if is_archive else "",
+            "python_entry_found": python_entry_found if is_archive else None,
+        })
+    return normalized
+
+
+def _build_planner_attachment_context(attachments: list[dict[str, Any]]) -> str:
+    if not attachments:
+        return ""
+
+    lines = [
+        "本次请求上传了以下附件。开始设计 skill 前，请先读取它们：",
+        "1. 使用 read_file 逐个读取附件；有“文本提取”路径时优先读取它（docx/pdf 已转换为纯文本）。",
+        "2. 附件内容优先于用户口头简述；附件里已经写明的参数、字段、格式和实现逻辑不要重复追问。",
+        "3. 如果附件包含可复用的代码或脚本，请以其核心逻辑生成 skill 的 scripts 入口实现。",
+        "4. 不要扫描 workspace 中的其他文件，也不要追问该使用哪个附件。",
+    ]
+    for index, item in enumerate(attachments, start=1):
+        if item["kind"] == "skill_archive":
+            lines.append(
+                f'\n## 附件 {index}：{item["name"]}（skill 压缩包）\n'
+                f'- 压缩包：{item["path"]}\n'
+                f'- 解压目录：{item["root_path"]}\n'
+                f'- 清单：{item["manifest_path"]}\n'
+                "- 读取顺序：先读 manifest.json，再读 SKILL.md、README 和入口脚本。\n"
+                "- 一个压缩包只处理一个 skill；如果发现多个 skill，提示用户拆分后重新上传。\n"
+                "- 非 Python 入口或信息不足时，明确提示“需人工适配”，不要臆造实现。\n"
+                "- 先输出评估结果与字段映射，等用户确认后再生成，评估阶段不要写任何文件。"
+            )
+            if item["python_entry_found"] is False:
+                lines.append("- 清单显示未发现 Python 入口，需要人工适配。")
+            continue
+
+        lines.append(f'\n## 附件 {index}：{item["name"]}\n- 文件路径：{item["path"]}')
+        if item["text_path"]:
+            lines.append(f'- 文本提取：{item["text_path"]}')
+
+    return "\n".join(lines)
+
+
 class PlannerEngine:
     def __init__(self) -> None:
         self.agent = None
@@ -105,14 +527,10 @@ class PlannerEngine:
         user_id: str,
         request_id: str,
         attachments: list[Any] | None = None,
-        message_id: int | None = None,
     ) -> tuple[dict[str, list[dict[str, str]]], WorkspaceManager, dict[str, tuple[int, int]]]:
         workspace = WorkspaceManager()
-        resolved_attachments: list[Any] = list(attachments or [])
-        if message_id is not None:
-            resolved_attachments.extend(get_chat_files_by_message(thread_id, str(message_id)))
-        normalized_attachments = _normalize_attachment_records(resolved_attachments, user_id, workspace)
-        attachment_context = _build_attachment_context(normalized_attachments, user_id, workspace)
+        normalized_attachments = _normalize_planner_attachments(attachments, workspace)
+        attachment_context = _build_planner_attachment_context(normalized_attachments)
         input_content = message
         if attachment_context:
             input_content = f"{message}\n\n{attachment_context}"
@@ -121,14 +539,7 @@ class PlannerEngine:
                 request_id,
                 thread_id,
                 len(normalized_attachments),
-                ",".join(
-                    (
-                        f'dataspace://{item["source_id"]}/{item["path"]}'
-                        if item["type_code"] == "dataspace"
-                        else workspace.to_user_virtual_path(user_id, item["path"])
-                    )
-                    for item in normalized_attachments
-                ),
+                ",".join(item["path"] for item in normalized_attachments),
             )
 
         # PlannerEngine intentionally does not persist planner chats.
@@ -170,11 +581,10 @@ class PlannerEngine:
         user_id: str = "default_user",
         attachments: list[Any] | None = None,
         request_id: str | None = None,
-        message_id: int | None = None,
     ) -> str:
         request_id = request_id or "-"
         input_message, workspace, before_outputs = self._prepare_request(
-            message, thread_id, user_id, request_id, attachments, message_id
+            message, thread_id, user_id, request_id, attachments
         )
         events: list[Any] = []
         agent = self._require_agent()
@@ -245,11 +655,10 @@ class PlannerEngine:
         user_id: str = "default_user",
         attachments: list[Any] | None = None,
         request_id: str | None = None,
-        message_id: int | None = None,
     ) -> AsyncIterator[dict[str, Any]]:
         request_id = request_id or "-"
         input_message, workspace, before_outputs = self._prepare_request(
-            message, thread_id, user_id, request_id, attachments, message_id
+            message, thread_id, user_id, request_id, attachments
         )
         agent = self._require_agent()
         started = time.time()

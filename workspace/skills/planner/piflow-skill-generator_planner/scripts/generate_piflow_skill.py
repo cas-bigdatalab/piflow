@@ -164,7 +164,10 @@ def read_text(path: Path) -> str:
 def resolve_source_path(raw_path: str) -> Path:
     path = Path(str(raw_path))
     if path.is_absolute():
-        return path
+        if path.exists():
+            return path
+        virtual = workspace_root() / str(raw_path).lstrip("/\\")
+        return virtual if virtual.exists() else path
     for candidate in (Path.cwd() / path, workspace_root() / path):
         if candidate.exists():
             return candidate
@@ -245,10 +248,13 @@ def non_empty_text(value) -> str:
     return str(value or "").strip()
 
 
-def slugify_name(value: str, default: str = "restored_skill") -> str:
-    text = re.sub(r"[^A-Za-z0-9_-]+", "_", str(value or "").strip())
-    text = re.sub(r"_+", "_", text).strip("._-")
-    return text or default
+def to_pascal_case(value: str) -> str:
+    tokens = [token for token in re.split(r"[^A-Za-z0-9]+", str(value or "").strip()) if token]
+    return "".join(token[0].upper() + token[1:] for token in tokens)
+
+
+def slugify_name(value: str, default: str = "RestoredSkill") -> str:
+    return to_pascal_case(value) or default
 
 
 def normalize_description(spec: dict) -> str:
@@ -547,8 +553,12 @@ def validate_spec(spec: dict) -> None:
 
 
 def normalize_spec(spec: dict) -> dict:
-    validate_spec(spec)
     normalized = dict(spec)
+    if not spec.get("preserve_name"):
+        normalized["name"] = slugify_name(spec.get("name"), default="")
+        if not normalized["name"]:
+            raise ValueError("spec.name must contain ASCII letters or digits")
+    validate_spec(normalized)
     normalized["description"] = normalize_description(spec)
     normalized["version"] = str(spec.get("version", "1.0.0"))
     normalized["name_zh"] = non_empty_text(spec.get("name_zh"))

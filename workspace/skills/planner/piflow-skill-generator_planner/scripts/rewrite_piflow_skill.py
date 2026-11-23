@@ -127,6 +127,7 @@ def restore_rewrite_spec_from_flow(skill_dir: Path, flow: dict) -> dict:
     spec = merge_rewrite_spec(existing, restored)
     existing_name = load_existing_skill_name(skill_dir)
     spec["name"] = existing_name
+    spec["preserve_name"] = True
 
     metadata = dict(spec.get("metadata") or {})
     metadata.update(
@@ -156,6 +157,7 @@ def read_rewrite_input(*, skill_dir: Path, spec_path: Path | None = None, flow_p
         incoming = read_spec_input(spec_path=spec_path)
         spec = merge_rewrite_spec(existing, incoming)
         spec["name"] = load_existing_skill_name(skill_dir)
+        spec["preserve_name"] = True
         metadata = dict(spec.get("metadata") or {})
         metadata.update(
             {

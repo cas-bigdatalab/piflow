@@ -50,7 +50,7 @@ class GenerateSkillFilesTests(unittest.TestCase):
 
         result = generate_skill_files(spec, output_root, overwrite=False)
 
-        script_path = output_root / "epub_metadata_cleaner" / "scripts" / "run_epub_metadata_cleanup.py"
+        script_path = output_root / "EpubMetadataCleaner" / "scripts" / "run_epub_metadata_cleanup.py"
         self.assertTrue(script_path.exists())
         self.assertIn("json.dumps", script_path.read_text(encoding="utf-8"))
         completed = subprocess.run(
@@ -61,7 +61,7 @@ class GenerateSkillFilesTests(unittest.TestCase):
             encoding="utf-8",
         )
         self.assertEqual(json.loads(completed.stdout)["status"], "ok")
-        self.assertEqual(result["skill_dir"], output_root.joinpath("epub_metadata_cleaner").as_posix())
+        self.assertEqual(result["skill_dir"], output_root.joinpath("EpubMetadataCleaner").as_posix())
 
     def test_missing_script_creates_executable_python_entrypoint(self):
         output_root = self.temp_dir / "skills" / "generated"
@@ -77,12 +77,12 @@ class GenerateSkillFilesTests(unittest.TestCase):
         }
 
         result = generate_skill_files(spec, output_root, overwrite=False)
-        script_path = output_root / "plain_text_summarizer" / "scripts" / "run_plain_text_summarizer.py"
-        skill_json = json.loads((output_root / "plain_text_summarizer" / "skill.json").read_text(encoding="utf-8"))
+        script_path = output_root / "PlainTextSummarizer" / "scripts" / "run_PlainTextSummarizer.py"
+        skill_json = json.loads((output_root / "PlainTextSummarizer" / "skill.json").read_text(encoding="utf-8"))
 
         self.assertTrue(script_path.is_file())
-        self.assertEqual(skill_json["script_path"], "scripts/run_plain_text_summarizer.py")
-        self.assertEqual(skill_json["entrypoint"], "python scripts/run_plain_text_summarizer.py")
+        self.assertEqual(skill_json["script_path"], "scripts/run_PlainTextSummarizer.py")
+        self.assertEqual(skill_json["entrypoint"], "python scripts/run_PlainTextSummarizer.py")
         completed = subprocess.run(
             [sys.executable, str(script_path), "--text", "hello"],
             capture_output=True,
@@ -91,11 +91,11 @@ class GenerateSkillFilesTests(unittest.TestCase):
             encoding="utf-8",
         )
         self.assertEqual(json.loads(completed.stdout)["inputs"], {"text": "hello"})
-        self.assertEqual(result["skill_dir"], output_root.joinpath("plain_text_summarizer").as_posix())
+        self.assertEqual(result["skill_dir"], output_root.joinpath("PlainTextSummarizer").as_posix())
 
     def test_workspace_output_returns_workspace_relative_paths(self):
         skill_root = workspace_root() / "skills" / "generated"
-        skill_dir = skill_root / "unit_test_public_path"
+        skill_dir = skill_root / "UnitTestPublicPath"
         if skill_dir.exists():
             shutil.rmtree(skill_dir, ignore_errors=True)
         self.addCleanup(lambda: shutil.rmtree(skill_dir, ignore_errors=True))
@@ -117,9 +117,9 @@ class GenerateSkillFilesTests(unittest.TestCase):
 
         result = generate_skill_files(spec, skill_root, overwrite=False)
 
-        self.assertEqual(result["skill_dir"], "skills/generated/unit_test_public_path")
-        self.assertEqual(result["skill_md"], "skills/generated/unit_test_public_path/SKILL.md")
-        self.assertEqual(result["skill_json"], "skills/generated/unit_test_public_path/skill.json")
+        self.assertEqual(result["skill_dir"], "skills/generated/UnitTestPublicPath")
+        self.assertEqual(result["skill_md"], "skills/generated/UnitTestPublicPath/SKILL.md")
+        self.assertEqual(result["skill_json"], "skills/generated/UnitTestPublicPath/skill.json")
 
     def test_explicit_command_template_must_match_input_params(self):
         output_root = self.temp_dir / "skills" / "generated"
@@ -238,11 +238,11 @@ class GenerateSkillFilesTests(unittest.TestCase):
             "generate_piflow_skill.register_skill_artifacts", return_value={}
         ), patch("generate_piflow_skill.register_generated_dag_skill", return_value={}), patch(
             "generate_piflow_skill.register_generating_skill",
-            return_value={"thread_id": "thread-123", "skill_name": "demo_skill"},
+            return_value={"thread_id": "thread-123", "skill_name": "DemoSkill"},
         ) as register_record:
             result = generate(spec, output_root, overwrite=False, thread_id="thread-123")
 
-        register_record.assert_called_once_with("thread-123", "demo_skill", output_root / "demo_skill")
+        register_record.assert_called_once_with("thread-123", "DemoSkill", output_root / "DemoSkill")
         self.assertEqual(result["generating_skill"]["thread_id"], "thread-123")
 
     def test_register_generating_skill_records_workspace_relative_path(self):
@@ -288,7 +288,7 @@ class GenerateSkillFilesTests(unittest.TestCase):
             result = generate(spec, output_root, overwrite=False)
 
         generate_files.assert_not_called()
-        self.assertEqual(result, community_name_followup("community_skill"))
+        self.assertEqual(result, community_name_followup("CommunitySkill"))
 
     def test_private_name_conflict_forces_content_overwrite(self):
         output_root = self.temp_dir / "skills" / "generated"

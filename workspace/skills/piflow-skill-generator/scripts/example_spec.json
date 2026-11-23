@@ -1,5 +1,5 @@
 {
-  "name": "example_transformer",
+  "name": "ExampleTransformer",
   "title": "Example Transformer",
   "description": "用于说明 PiFlow skill spec 基本字段结构的示例配置，展示名称、参数、脚本路径和示例命令等常见字段的写法。",
   "version": "1.0.0",

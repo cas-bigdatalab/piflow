@@ -44,14 +44,14 @@ class GenerateSkillFilesTests(unittest.TestCase):
 
         result = generate_skill_files(spec, output_root, overwrite=False)
 
-        script_path = output_root / "epub_metadata_cleaner" / "scripts" / "run_epub_metadata_cleanup.py"
+        script_path = output_root / "EpubMetadataCleaner" / "scripts" / "run_epub_metadata_cleanup.py"
         self.assertTrue(script_path.exists())
         self.assertIn("NotImplementedError", script_path.read_text(encoding="utf-8"))
-        self.assertEqual(result["skill_dir"], output_root.joinpath("epub_metadata_cleaner").as_posix())
+        self.assertEqual(result["skill_dir"], output_root.joinpath("EpubMetadataCleaner").as_posix())
 
     def test_workspace_output_returns_workspace_relative_paths(self):
         skill_root = workspace_root() / "skills" / "generated"
-        skill_dir = skill_root / "unit_test_public_path"
+        skill_dir = skill_root / "UnitTestPublicPath"
         if skill_dir.exists():
             shutil.rmtree(skill_dir, ignore_errors=True)
         self.addCleanup(lambda: shutil.rmtree(skill_dir, ignore_errors=True))
@@ -73,9 +73,9 @@ class GenerateSkillFilesTests(unittest.TestCase):
 
         result = generate_skill_files(spec, skill_root, overwrite=False)
 
-        self.assertEqual(result["skill_dir"], "skills/generated/unit_test_public_path")
-        self.assertEqual(result["skill_md"], "skills/generated/unit_test_public_path/SKILL.md")
-        self.assertEqual(result["skill_json"], "skills/generated/unit_test_public_path/skill.json")
+        self.assertEqual(result["skill_dir"], "skills/generated/UnitTestPublicPath")
+        self.assertEqual(result["skill_md"], "skills/generated/UnitTestPublicPath/SKILL.md")
+        self.assertEqual(result["skill_json"], "skills/generated/UnitTestPublicPath/skill.json")
 
     def test_explicit_command_template_must_match_input_params(self):
         output_root = self.temp_dir / "skills" / "generated"

@@ -1,24 +1,26 @@
-# syntax=docker/dockerfile:1
+# 注意：不使用 # syntax=docker/dockerfile:1。
+# 该指令会让 BuildKit 从 docker.io 拉取 frontend 镜像，而 node111 的
+# registry mirror（hub.3w.ink）当前 DNS 不通，会导致构建一开始就失败。
+# Docker 内置 frontend 已支持 COPY --chmod 和 --build-context。
 
-# ========= 临时阶段：解压化工软件安装包 =========
+# ========= 临时阶段：解压 Multiwfn 安装包 =========
 # 安装包通过命名上下文 pkg 传入（--build-context pkg=docs/化工软件安装）
-# 解压后立即删除压缩包，临时阶段不进入最终镜像，保证最终镜像零压缩包残留
+# Gaussian 已改为挂载宿主机安装目录，不再进入镜像
 FROM ubuntu:24.04 AS pkg-extract
-COPY --from=pkg Gaussian/G16-C01-AVX.tbJ /tmp/
 COPY --from=pkg Multiwfn/Multiwfn_3.8_dev_bin_Linux_noGUI.zip /tmp/
-RUN apt-get update && apt-get install -y unzip xz-utils && rm -rf /var/lib/apt/lists/* \
-    && mkdir -p /data/chemdc/Gaussian /data/chemdc/Multiwfn \
-    # Gaussian16: tar.xz 解压出 g16/
-    && tar -xf /tmp/G16-C01-AVX.tbJ -C /data/chemdc/Gaussian/ \
+RUN apt-get update && apt-get install -y unzip && rm -rf /var/lib/apt/lists/* \
+    && mkdir -p /data/chemdc/Multiwfn \
     # Multiwfn 3.8 dev noGUI
     && unzip -q /tmp/Multiwfn_3.8_dev_bin_Linux_noGUI.zip -d /data/chemdc/Multiwfn/ \
-    && rm -f /tmp/G16-C01-AVX.tbJ /tmp/Multiwfn_3.8_dev_bin_Linux_noGUI.zip
+    && rm -f /tmp/Multiwfn_3.8_dev_bin_Linux_noGUI.zip
 
 FROM ubuntu:24.04
 
 ENV DEBIAN_FRONTEND=noninteractive
 ENV PYTHONDONTWRITEBYTECODE=1
 ENV PYTHONUNBUFFERED=1
+# 不保留 pip 构建缓存，避免数 GB 的 wheel 留在 /root/.cache 层
+ENV PIP_NO_CACHE_DIR=1
 
 RUN apt-get update && apt-get install -y \
     python3 \
@@ -46,9 +48,14 @@ ENV VIRTUAL_ENV=/opt/venv
 RUN python3 -m venv --copies "$VIRTUAL_ENV"
 ENV PATH="$VIRTUAL_ENV/bin:/opt/flow-deepagents/chemical/thermolib_runtime/assets/bin:$PATH"
 
-COPY requirements.txt pyproject.toml ./
+COPY requirements.txt ./
 
+# torch 必须使用 CPU 版：默认 PyPI 的 Linux wheel 会带入 nvidia + triton 等
+# CUDA 依赖（约 5GB），本服务只做 CPU 推理。sentence-transformers 是唯一
+# 硬依赖 torch 的包，CPU 版即可满足。
+# 若构建机无法访问 download.pytorch.org，请替换为内部 PyTorch CPU 源。
 RUN python -m pip install --upgrade pip \
+    && python -m pip install torch --index-url https://download.pytorch.org/whl/cpu \
     && python -m pip install -r requirements.txt \
     && python -m pip install \
         "idaes-pse==2.12.0" \
@@ -65,30 +72,25 @@ RUN python -m pip install --upgrade pip \
         # RDKit（官方 manylinux wheel，自带 .so，无需额外系统依赖）
         "rdkit>=2024.3"
 
-# ========= Gaussian16 (G16-C01-AVX) =========
-# 从临时阶段拷贝解压好的 g16（/data/chemdc/Gaussian/g16）
-COPY --from=pkg-extract /data/chemdc/Gaussian /data/chemdc/Gaussian
+# ========= Gaussian16：挂载宿主机已安装目录 =========
+# 镜像内不再安装 Gaussian（安装后约 14GB，且 chmod 会产生第二份拷贝）。
+# 运行时必须以 rw 方式挂载到同一路径，GAUSS_SCRDIR 才能写临时文件：
+#   -v /data/chemdc/Gaussian:/data/chemdc/Gaussian:z
+# SELinux Enforcing 环境下必须加 :z，否则容器内无权访问宿主机文件。
 ENV g16root=/data/chemdc/Gaussian
 ENV GAUSS_EXEDIR=/data/chemdc/Gaussian/g16
 ENV GAUSS_SCRDIR=/data/chemdc/Gaussian/scr
-RUN mkdir -p "$GAUSS_SCRDIR" \
-    && chmod -R 755 "$GAUSS_EXEDIR" \
-    && chmod -R 770 "$GAUSS_SCRDIR" \
-    && cd "$GAUSS_EXEDIR" \
-    # 官方安装脚本需交互回车，用 yes "" 自动确认，生成 l1.exe 等核心二进制
-    && yes "" | csh ./bsd/install \
-    && test -f "$GAUSS_EXEDIR/l1.exe"
 ENV PATH="$PATH:$GAUSS_EXEDIR"
 
 # ========= Multiwfn 3.8 dev (noGUI) =========
-# 从临时阶段拷贝解压好的 Multiwfn，可执行文件为 Multiwfn_noGUI
-COPY --from=pkg-extract /data/chemdc/Multiwfn /data/chemdc/Multiwfn
-RUN chmod +x /data/chemdc/Multiwfn/Multiwfn_3.8_dev_bin_Linux_noGUI/Multiwfn_noGUI
+# 体积仅约 133MB，继续放在镜像内；COPY --chmod 直接设置执行位，避免
+# 额外 chmod 层再复制一份二进制
+COPY --chmod=755 --from=pkg-extract /data/chemdc/Multiwfn /data/chemdc/Multiwfn
 ENV MULTIWFN_ROOT=/data/chemdc/Multiwfn/Multiwfn_3.8_dev_bin_Linux_noGUI
 
 # 注意：源码不 COPY 进镜像，运行时由 -v "$PWD:/opt/flow-deepagents" 整体挂载
 # 这样可以随时在宿主机改代码、重启容器即可生效，无需重新 build 镜像
-# Python 依赖、化工软件、venv 都在镜像内，挂载不影响它们
+# Python 依赖、Multiwfn、venv 在镜像内；Gaussian 由宿主机挂载提供
 
 ENV PYTHONPATH=/opt/flow-deepagents
 

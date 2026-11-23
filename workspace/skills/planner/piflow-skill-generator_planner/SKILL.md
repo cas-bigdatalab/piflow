@@ -177,7 +177,7 @@ skill-name/
 1. 先判断用户是否明确要求生成或保存 skill。若是，则直接进入本链路。
 2. 明确具体用例。优先收集用户会怎样调用技能、输入输出文件长什么样、是否需要脚本、是否有字段规则或外部依赖。
 3. 规划资源分层。重复且要求稳定的逻辑进入 `scripts/`；长规则进入 `references/`；图标和模板素材进入 `assets/`。这一阶段同时确定图标策略：选一个主图标来源，并明确一个兜底图标。
-4. 规范命名。已有业务技能名可保留大小写和下划线，例如 `QC3_NumericDataThresholdCheck`、`Pi_DataSorting`；新通用技能优先使用 lowercase `snake_case` 或 `hyphen-case`；目录名必须等于 `name`。
+4. 规范命名。英文名统一使用大驼峰（UpperCamelCase / PascalCase），直接拼接单词，不再使用下划线或连字符分割，例如 `MetaTagAggregator`、`QC3NumericDataThresholdCheck`；目录名必须等于 `name`。已有业务名中的大写缩写（如 `QC3`）保留原样。
 5. 先按 `references/piflow_skill_template.md` 搭骨架，再填内容。正文章节顺序、frontmatter 结构、`skill.json` 参数契约、脚本入口和资源目录都应先服从模板；随后再把用户确认的信息、成功流程信息、脚本信息和必要规则填入对应章节。不要先挑一个相似 skill 作为底稿整体改写。
 6. 生成资源目录。必须写入 `scripts/run_<skill_name>.py` 或用户提供的等价 Python 脚本；脚本必须与 `skill.json` 的 `script_path`、`entrypoint` 和 `command_template` 一致。只有引用资料和素材可按需省略；图标必须有明确结论：若 spec 提供 `icon`，复制为 `assets/icon.png` 作为主图标；若未提供自定义图标，则记录并验证可兜底到分类图标。
 7. 校验并迭代。运行 `validate_piflow_skill.py`，检查 UTF-8、YAML、参数契约、目录名、资源布局和 UI metadata。
@@ -232,7 +232,7 @@ skill-name/
 
 推荐使用 UTF-8 JSON spec：
 
-- `name`：必填，技能目录名和 frontmatter 名称。
+- `name`：必填，技能目录名和 frontmatter 名称，使用大驼峰命名（如 `MetaTagAggregator`）。
 - `title`：可选，正文标题和 UI 显示名的候选值。
 - `description`：必填，技能能力说明。仅在用户明确要求生成/保存 skill，或任务完成后需要沉淀成功流程时描述 skill 生成能力；不要把宽泛的数据处理诉求直接写成触发词。
 - `description`：必填，技能能力说明。描述用户如何显式触发此 skill，不要把宽泛的数据处理诉求写成默认优先入口。
@@ -342,7 +342,7 @@ python scripts/validate_piflow_skill.py skills/<skill-name> --mode files-only
 
 ```json
 {
-  "name": "clean_example_transformer",
+  "name": "CleanExampleTransformer",
   "title": "Clean Example Transformer",
   "description": "清理文本中的示例片段。",
   "version": "1.0.0",
@@ -379,7 +379,7 @@ python scripts/validate_piflow_skill.py skills/<skill-name> --mode files-only
 完成前确认：
 
 - `<workspace>/skills/<name>/SKILL.md` 可被 PiFlow 发现；在 deepagent 环境中不要生成到其他根目录。
-- `name` 与目录名一致，`description` 包含触发语义。
+- `name` 与目录名一致，且使用大驼峰命名（如 `MetaTagAggregator`），`description` 包含触发语义。
 - 暴露机器可读的 `version`、`tag`、`input_params` 和 `output_params`。
 - 生成的 `skill.json` 包含 `entrypoint`、`script_path`、`command_template` 和带 `role` 的参数元数据。
 - 正文足够让另一个 agent 调用或继续实现技能，不依赖隐含上下文。
