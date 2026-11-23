@@ -1,4 +1,7 @@
-# syntax=docker/dockerfile:1
+# 注意：不使用 # syntax=docker/dockerfile:1。
+# 该指令会让 BuildKit 从 docker.io 拉取 frontend 镜像，而 node111 的
+# registry mirror（hub.3w.ink）当前 DNS 不通，会导致构建一开始就失败。
+# Docker 内置 frontend 已支持 COPY --chmod 和 --build-context。
 
 # ========= 临时阶段：解压 Multiwfn 安装包 =========
 # 安装包通过命名上下文 pkg 传入（--build-context pkg=docs/化工软件安装）
