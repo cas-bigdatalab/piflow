@@ -177,7 +177,7 @@ skill-name/
 1. 先判断用户是否明确要求生成或保存 skill。若是，则直接进入本链路。
 2. 明确具体用例。优先收集用户会怎样调用技能、输入输出文件长什么样、是否需要脚本、是否有字段规则或外部依赖。
 3. 规划资源分层。重复且要求稳定的逻辑进入 `scripts/`；长规则进入 `references/`；图标和模板进入 `assets/`。这一阶段同时确定图标策略：选一个主图标来源，并明确一个兜底图标。
-4. 规范命名。已有业务技能名可保留大小写和下划线，例如 `QC3_NumericDataThresholdCheck`、`Pi_DataSorting`；新通用技能优先使用 lowercase `snake_case` 或 `hyphen-case`；目录名必须等于 `name`。
+4. 规范命名。英文名统一使用大驼峰（UpperCamelCase / PascalCase），直接拼接单词，不再使用下划线或连字符分割，例如 `MetaTagAggregator`、`QC3NumericDataThresholdCheck`；目录名必须等于 `name`。已有业务名中的大写缩写（如 `QC3`）保留原样。
 5. 生成 `SKILL.md`。正文按 `references/piflow_skill_template.md` 的章节顺序组织：功能说明、触发条件、核心功能、处理逻辑、支持的文件格式、使用方法、参数说明、输出参数、示例、输出格式/输出结构、依赖、注意事项。
 6. 生成资源目录。只有在 spec 提供或任务需要时写入脚本、引用资料和素材；图标必须有明确结论：若 spec 提供 `icon`，复制为 `assets/icon.png` 作为主图标；若未提供自定义图标，则记录并验证可兜底到分类图标。
 7. 校验并迭代。运行 `validate_piflow_skill.py`，检查 UTF-8、YAML、参数契约、目录名、资源布局和 UI metadata。
@@ -242,7 +242,7 @@ skill-name/
 
 推荐使用 UTF-8 JSON spec：
 
-- `name`：必填，技能目录名和 frontmatter 名称。
+- `name`：必填，技能目录名和 frontmatter 名称，使用大驼峰命名（如 `MetaTagAggregator`）。
 - `title`：可选，正文标题和 UI 显示名的候选值。
 - `description`：必填，技能能力说明。仅在用户明确要求生成/保存 skill，或任务完成后需要沉淀成功流程时描述 skill 生成能力；不要把宽泛的数据处理诉求直接写成触发词。
 - `description`：必填，技能能力说明。若来自手动生成链路，描述用户如何显式触发此 skill；若来自回调式沉淀链路，描述应收敛为“成功流程完成后可封装为 skill”这类收尾触发，而不要把原始任务诉求直接写成默认优先入口。
@@ -350,7 +350,7 @@ python scripts/validate_piflow_skill.py skills/<skill-name> --mode files-only
 
 ```json
 {
-  "name": "clean_example_transformer",
+  "name": "CleanExampleTransformer",
   "title": "Clean Example Transformer",
   "description": "清理文本中的示例片段。",
   "name_zh": "示例清理器",
@@ -388,7 +388,7 @@ python scripts/validate_piflow_skill.py skills/<skill-name> --mode files-only
 完成前确认：
 
 - `<workspace>/skills/<name>/SKILL.md` 可被 PiFlow 发现；在 deepagent 环境中不要生成到其他根目录。
-- `name` 与目录名一致，`description` 包含触发语义。
+- `name` 与目录名一致，且使用大驼峰命名（如 `MetaTagAggregator`），`description` 包含触发语义。
 - 暴露机器可读的 `version`、`tag`、`input_params` 和 `output_params`。
 - 生成的 `skill.json` 包含 `entrypoint`、`script_path`、`command_template` 和带 `role` 的参数元数据。
 - 正文足够让另一个 agent 调用或继续实现技能，不依赖隐含上下文。

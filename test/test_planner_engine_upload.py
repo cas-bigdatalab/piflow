@@ -6,18 +6,31 @@ from unittest.mock import patch
 
 import pytest
 
-from runtime.planner_engine import PLANNER_EXECUTE_SPEC_MARKER, PlannerEngine
+from runtime.planner_engine import (
+    PLANNER_EXECUTE_SPEC_MARKER,
+    PlannerEngine,
+    save_planner_attachment,
+)
 
 
 class TemporaryWorkspace:
     def __init__(self, root: Path) -> None:
         self.root = root
+        self.temp = root / "temp"
 
-    def to_user_virtual_path(self, user_id: str, path: str) -> str:
+    def _relative(self, path: str) -> str:
         relative = path.strip().lstrip("/")
         if not relative or ".." in Path(relative).parts:
-            raise ValueError("unsafe user workspace path")
-        return f"/users/{user_id}/{relative}"
+            raise ValueError("unsafe workspace path")
+        return relative
+
+    def ensure_workspace(self) -> None:
+        self.temp.mkdir(parents=True, exist_ok=True)
+
+    def resolve_virtual_path(self, virtual_path: str) -> Path:
+        resolved = (self.root / self._relative(virtual_path)).resolve()
+        resolved.relative_to(self.root.resolve())
+        return resolved
 
     def snapshot_downloadables(self) -> dict[str, tuple[int, int]]:
         return {}
@@ -36,8 +49,9 @@ class UploadedFileReadingPlannerAgent:
 
     async def astream(self, input_message, config=None, stream_mode=None):  # noqa: ANN001
         self.received_content = input_message["messages"][0]["content"]
-        attachment_path = "/users/alice/temp/thread-1/upload.csv"
+        attachment_path = "/temp/planner/thread-1/upload.csv"
         assert attachment_path in self.received_content
+        assert "read_file" in self.received_content
 
         file_path = self.workspace_root / attachment_path.lstrip("/")
         file_content = file_path.read_text(encoding="utf-8")
@@ -57,9 +71,9 @@ class UploadedFileReadingPlannerAgent:
 
 
 @pytest.mark.asyncio
-async def test_planner_agent_can_read_uploaded_user_file_without_chat_persistence(tmp_path: Path):
+async def test_planner_agent_can_read_uploaded_file_without_chat_persistence(tmp_path: Path):
     workspace_root = tmp_path / "workspace"
-    uploaded_file = workspace_root / "users" / "alice" / "temp" / "thread-1" / "upload.csv"
+    uploaded_file = workspace_root / "temp" / "planner" / "thread-1" / "upload.csv"
     uploaded_file.parent.mkdir(parents=True)
     uploaded_file.write_text("name,score\nAda,100\n", encoding="utf-8")
 
@@ -73,12 +87,37 @@ async def test_planner_agent_can_read_uploaded_user_file_without_chat_persistenc
             "请读取我上传的 CSV 文件内容。",
             thread_id="thread-1",
             user_id="alice",
-            attachments=["/temp/thread-1/upload.csv"],
+            attachments=[{"path": "/temp/planner/thread-1/upload.csv", "name": "upload.csv"}],
             request_id="planner-upload-test",
         )
 
     assert answer == "已读取上传文件：name,score\nAda,100"
-    assert "/users/alice/temp/thread-1/upload.csv" in agent.received_content
+    assert "/temp/planner/thread-1/upload.csv" in agent.received_content
+    assert "read_file" in agent.received_content
+
+
+def test_save_planner_attachment_extracts_docx_sidecar(tmp_path: Path):
+    import io
+
+    from docx import Document
+
+    workspace = TemporaryWorkspace(tmp_path)
+    buffer = io.BytesIO()
+    document = Document()
+    document.add_paragraph("算子需求：清洗文本中的 URL")
+    document.save(buffer)
+
+    saved = save_planner_attachment(
+        "thread-doc",
+        "需求说明.docx",
+        buffer.getvalue(),
+        workspace=workspace,
+    )
+
+    assert saved["path"].startswith("/temp/planner/thread-doc/")
+    assert saved["text_path"].endswith(".docx.txt")
+    sidecar = workspace.resolve_virtual_path(saved["text_path"])
+    assert "清洗文本中的 URL" in sidecar.read_text(encoding="utf-8")
 
 
 class ConfirmedPlannerAgent:

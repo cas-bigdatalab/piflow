@@ -32,7 +32,7 @@ tag: <DAG 面板技能类型>
 
 字段规则：
 
-- `name` 必须与目录名一致。
+- `name` 必须与目录名一致，且使用大驼峰命名（UpperCamelCase / PascalCase），直接拼接单词，不使用下划线或连字符，例如 `MetaTagAggregator`。
 - `name_zh` 必须与中文名一致。
 - `description` 必须包含“做什么”和“何时使用”，且“何时使用”应收敛到手动指定或任务完成后的沉淀场景。
 - `version` 默认 `1.0.0`。

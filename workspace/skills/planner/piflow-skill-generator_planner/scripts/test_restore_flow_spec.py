@@ -58,7 +58,7 @@ class RestoreFlowSpecTests(unittest.TestCase):
 
         draft = restore_spec_from_flow(flow_summary)
 
-        self.assertEqual(draft["name"], "epub_metadata_cleaner_from_flow")
+        self.assertEqual(draft["name"], "EpubMetadataCleanerFromFlow")
         self.assertEqual(draft["name_zh"], "EPUB 元数据清洗算子")
         self.assertTrue(draft["description"])
         self.assertEqual(draft["input_params"][0]["name"], "input_dir")
@@ -87,7 +87,7 @@ class RestoreFlowSpecTests(unittest.TestCase):
 
         spec = read_spec_input(flow_path=flow_path, restored_spec_path=output_path)
 
-        self.assertEqual(spec["name"], "pdf_metadata_extract_restored")
+        self.assertEqual(spec["name"], "PdfMetadataExtractRestored")
         self.assertTrue(output_path.exists())
 
     def test_restore_spec_supports_alias_fields_and_dag_nodes(self):

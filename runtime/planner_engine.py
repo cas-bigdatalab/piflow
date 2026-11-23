@@ -3,17 +3,16 @@ import importlib.util
 import json
 import logging
 from pathlib import Path
+import re
 import time
 from typing import Any, AsyncIterator
+import uuid
 
 from agents.skill_planner.factory import SkillPlannerAgentFactory
-from runtime.chat_store import get_chat_files_by_message
 from runtime.engine import (
-    _build_attachment_context,
     _extract_final_response,
     _extract_reasoning_text,
     _is_ai_message,
-    _normalize_attachment_records,
     _merge_text_delta,
     _message_content_text,
     _split_stream_part,
@@ -85,6 +84,174 @@ def _skill_followup_prompt(result: dict[str, Any]) -> str:
     return prompt.strip() if isinstance(prompt, str) else ""
 
 
+_PLANNER_UPLOAD_TTL_SECONDS = 24 * 60 * 60
+_MAX_PLANNER_ATTACHMENT_BYTES = 20 * 1024 * 1024
+_UNSAFE_THREAD_ID_CHARS = re.compile(r"[^A-Za-z0-9_.-]+")
+
+
+def _planner_upload_prefix(workspace: WorkspaceManager) -> str:
+    relative = (workspace.temp / "planner").resolve().relative_to(workspace.root.resolve())
+    return "/" + "/".join(relative.parts) + "/"
+
+
+def _extract_document_text(path: Path) -> str | None:
+    """Convert docx/pdf into plain text; return None when conversion is unavailable."""
+    suffix = path.suffix.lower()
+    if suffix == ".docx":
+        try:
+            from docx import Document
+
+            document = Document(str(path))
+            return "\n".join(p.text for p in document.paragraphs if p.text.strip())
+        except Exception:
+            return None
+    if suffix == ".pdf":
+        try:
+            from pypdf import PdfReader
+
+            reader = PdfReader(str(path))
+            return "\n".join((page.extract_text() or "") for page in reader.pages)
+        except Exception:
+            return None
+    return None
+
+
+def _safe_thread_dir_name(thread_id: str) -> str:
+    return _UNSAFE_THREAD_ID_CHARS.sub("_", (thread_id or "").strip()).strip("._") or "default"
+
+
+def _prune_expired_planner_uploads(upload_root: Path) -> None:
+    deadline = time.time() - _PLANNER_UPLOAD_TTL_SECONDS
+    if not upload_root.is_dir():
+        return
+
+    for thread_dir in upload_root.iterdir():
+        if not thread_dir.is_dir():
+            continue
+        for file_path in thread_dir.iterdir():
+            try:
+                if file_path.is_file() and file_path.stat().st_mtime < deadline:
+                    file_path.unlink()
+            except OSError:
+                continue
+        try:
+            if not any(thread_dir.iterdir()):
+                thread_dir.rmdir()
+        except OSError:
+            continue
+
+
+def save_planner_attachment(
+    thread_id: str,
+    filename: str,
+    content: bytes,
+    workspace: WorkspaceManager | None = None,
+) -> dict[str, str]:
+    """Store a planner attachment under workspace/temp/planner/<thread_id>/."""
+    safe_name = Path(filename or "").name.strip()
+    if not safe_name:
+        raise ValueError("filename is required")
+    if len(content) > _MAX_PLANNER_ATTACHMENT_BYTES:
+        raise ValueError("attachment exceeds the 20MB limit")
+
+    workspace = workspace or WorkspaceManager()
+    workspace.ensure_workspace()
+
+    temp_root = workspace.temp.resolve()
+    upload_root = (workspace.temp / "planner").resolve()
+    thread_dir = (upload_root / _safe_thread_dir_name(thread_id)).resolve()
+    try:
+        thread_dir.relative_to(temp_root)
+    except ValueError as exc:
+        raise ValueError("thread_id is invalid") from exc
+
+    _prune_expired_planner_uploads(upload_root)
+    thread_dir.mkdir(parents=True, exist_ok=True)
+
+    stored_name = f"{uuid.uuid4().hex[:8]}_{safe_name}"
+    destination = (thread_dir / stored_name).resolve()
+    try:
+        destination.relative_to(temp_root)
+    except ValueError as exc:
+        raise ValueError("filename is invalid") from exc
+    destination.write_bytes(content)
+
+    virtual_path = f"{_planner_upload_prefix(workspace)}{thread_dir.name}/{stored_name}"
+    text_path = ""
+    if destination.suffix.lower() in {".docx", ".pdf"}:
+        extracted = _extract_document_text(destination)
+        if extracted and extracted.strip():
+            sidecar = destination.with_name(f"{destination.name}.txt")
+            sidecar.write_text(extracted, encoding="utf-8")
+            text_path = f"{_planner_upload_prefix(workspace)}{thread_dir.name}/{sidecar.name}"
+
+    return {
+        "id": stored_name.split("_", 1)[0],
+        "name": safe_name,
+        "path": virtual_path,
+        "text_path": text_path,
+    }
+
+
+def _normalize_planner_attachments(
+    attachments: list[Any] | None,
+    workspace: WorkspaceManager,
+) -> list[dict[str, str]]:
+    normalized: list[dict[str, str]] = []
+    upload_prefix = _planner_upload_prefix(workspace)
+    for item in attachments or []:
+        if isinstance(item, str):
+            path, text_path, name = item.strip(), "", ""
+        elif isinstance(item, dict):
+            path = str(item.get("path") or "").strip()
+            text_path = str(item.get("text_path") or "").strip()
+            name = str(item.get("name") or "").strip()
+        else:
+            continue
+
+        if not path.startswith(upload_prefix):
+            continue
+        try:
+            workspace.resolve_virtual_path(path)
+        except ValueError:
+            continue
+
+        if text_path:
+            if not text_path.startswith(upload_prefix):
+                text_path = ""
+            else:
+                try:
+                    workspace.resolve_virtual_path(text_path)
+                except ValueError:
+                    text_path = ""
+
+        normalized.append({
+            "path": path,
+            "text_path": text_path,
+            "name": name or Path(path).name,
+        })
+    return normalized
+
+
+def _build_planner_attachment_context(attachments: list[dict[str, str]]) -> str:
+    if not attachments:
+        return ""
+
+    lines = [
+        "本次请求上传了以下附件。开始设计 skill 前，请先读取它们：",
+        "1. 使用 read_file 逐个读取附件；有“文本提取”路径时优先读取它（docx/pdf 已转换为纯文本）。",
+        "2. 附件内容优先于用户口头简述；附件里已经写明的参数、字段、格式和实现逻辑不要重复追问。",
+        "3. 如果附件包含可复用的代码或脚本，请以其核心逻辑生成 skill 的 scripts 入口实现。",
+        "4. 不要扫描 workspace 中的其他文件，也不要追问该使用哪个附件。",
+    ]
+    for index, item in enumerate(attachments, start=1):
+        lines.append(f'\n## 附件 {index}：{item["name"]}\n- 文件路径：{item["path"]}')
+        if item["text_path"]:
+            lines.append(f'- 文本提取：{item["text_path"]}')
+
+    return "\n".join(lines)
+
+
 class PlannerEngine:
     def __init__(self) -> None:
         self.agent = None
@@ -105,14 +272,10 @@ class PlannerEngine:
         user_id: str,
         request_id: str,
         attachments: list[Any] | None = None,
-        message_id: int | None = None,
     ) -> tuple[dict[str, list[dict[str, str]]], WorkspaceManager, dict[str, tuple[int, int]]]:
         workspace = WorkspaceManager()
-        resolved_attachments: list[Any] = list(attachments or [])
-        if message_id is not None:
-            resolved_attachments.extend(get_chat_files_by_message(thread_id, str(message_id)))
-        normalized_attachments = _normalize_attachment_records(resolved_attachments, user_id, workspace)
-        attachment_context = _build_attachment_context(normalized_attachments, user_id, workspace)
+        normalized_attachments = _normalize_planner_attachments(attachments, workspace)
+        attachment_context = _build_planner_attachment_context(normalized_attachments)
         input_content = message
         if attachment_context:
             input_content = f"{message}\n\n{attachment_context}"
@@ -121,14 +284,7 @@ class PlannerEngine:
                 request_id,
                 thread_id,
                 len(normalized_attachments),
-                ",".join(
-                    (
-                        f'dataspace://{item["source_id"]}/{item["path"]}'
-                        if item["type_code"] == "dataspace"
-                        else workspace.to_user_virtual_path(user_id, item["path"])
-                    )
-                    for item in normalized_attachments
-                ),
+                ",".join(item["path"] for item in normalized_attachments),
             )
 
         # PlannerEngine intentionally does not persist planner chats.
@@ -170,11 +326,10 @@ class PlannerEngine:
         user_id: str = "default_user",
         attachments: list[Any] | None = None,
         request_id: str | None = None,
-        message_id: int | None = None,
     ) -> str:
         request_id = request_id or "-"
         input_message, workspace, before_outputs = self._prepare_request(
-            message, thread_id, user_id, request_id, attachments, message_id
+            message, thread_id, user_id, request_id, attachments
         )
         events: list[Any] = []
         agent = self._require_agent()
@@ -245,11 +400,10 @@ class PlannerEngine:
         user_id: str = "default_user",
         attachments: list[Any] | None = None,
         request_id: str | None = None,
-        message_id: int | None = None,
     ) -> AsyncIterator[dict[str, Any]]:
         request_id = request_id or "-"
         input_message, workspace, before_outputs = self._prepare_request(
-            message, thread_id, user_id, request_id, attachments, message_id
+            message, thread_id, user_id, request_id, attachments
         )
         agent = self._require_agent()
         started = time.time()

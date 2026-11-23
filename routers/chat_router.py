@@ -1,9 +1,11 @@
 import json
+import asyncio
 import logging
 import uuid
 from pathlib import Path
+from typing import Any
 
-from fastapi import HTTPException, Request, APIRouter
+from fastapi import HTTPException, Request, APIRouter, File, Form, UploadFile
 from pydantic import BaseModel
 from starlette.responses import StreamingResponse
 
@@ -12,7 +14,7 @@ from runtime.chat_store import get_user_threads, delete_thread, get_messages, ge
     update_thread_time, save_message, save_chat_file, create_thread, get_message_payloads
 from runtime.dag_manager import bind_thread_to_task
 from runtime.engine import AgentEngine
-from runtime.planner_engine import PlannerEngine
+from runtime.planner_engine import PlannerEngine, save_planner_attachment
 from runtime.workspace_manager import WorkspaceManager
 from services.dataspace_source_service import check_dataspace_source_file
 
@@ -26,6 +28,11 @@ class ChatRequest(BaseModel):
     attachments: list[str] = []
     message_id: int | None = None
     dag_task_id: str | None = None
+
+
+class PlannerChatRequest(ChatRequest):
+    # planner attachments are descriptors returned by /planner/upload
+    attachments: list[Any] = []
 
 
 class CreateThreadRequest(BaseModel):
@@ -232,8 +239,38 @@ async def chat(req: ChatRequest, request: Request):
     return {"events": result}
 
 
+@router.post("/planner/upload")
+async def planner_upload(
+    user_id: str = Form(...),
+    thread_id: str = Form(...),
+    file: UploadFile = File(...),
+):
+    normalized_user_id = user_id.strip()
+    if not normalized_user_id:
+        raise HTTPException(status_code=400, detail="user_id is required")
+
+    content = await file.read()
+    try:
+        saved = await asyncio.to_thread(
+            save_planner_attachment,
+            thread_id,
+            file.filename or "",
+            content,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    return {
+        **saved,
+        "user_id": normalized_user_id,
+        "thread_id": thread_id.strip(),
+        "size": len(content),
+        "content_type": file.content_type,
+    }
+
+
 @router.post("/planner/chat")
-async def planner_chat(req: ChatRequest, request: Request):
+async def planner_chat(req: PlannerChatRequest, request: Request):
     engine = get_planner_engine(request)
     request_id = uuid.uuid4().hex[:8]
     _bind_task_thread(req)
@@ -243,13 +280,12 @@ async def planner_chat(req: ChatRequest, request: Request):
         req.user_id,
         attachments=req.attachments,
         request_id=request_id,
-        message_id=req.message_id,
     )
     return {"events": result}
 
 
 @router.post("/planner/chat/stream")
-async def planner_chat_stream(req: ChatRequest, request: Request):
+async def planner_chat_stream(req: PlannerChatRequest, request: Request):
     engine = get_planner_engine(request)
     request_id = uuid.uuid4().hex[:8]
 
@@ -263,7 +299,6 @@ async def planner_chat_stream(req: ChatRequest, request: Request):
                 req.user_id,
                 attachments=req.attachments,
                 request_id=request_id,
-                message_id=req.message_id,
             ):
                 yield _encode_sse(event, event.get("type"))
         except Exception as exc:
