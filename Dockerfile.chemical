@@ -34,11 +34,18 @@ RUN apt-get update && apt-get install -y \
     liblapack3 \
     ca-certificates \
     csh \
+    nginx \
     # openbabel-wheel 预编译 .so 硬链到 X11 运行时库
     libxrender1 \
     libxext6 \
     libsm6 \
     && rm -rf /var/lib/apt/lists/*
+
+# Nginx 配置运行时从代码挂载目录读取，避免增加第三个配置文件挂载。
+# /opt/flow-deepagents 会在运行时由宿主机代码目录覆盖。
+RUN rm -f /etc/nginx/sites-enabled/default /etc/nginx/conf.d/default.conf \
+    && ln -s /opt/flow-deepagents/chemical/docker/nginx.chemical.conf \
+        /etc/nginx/conf.d/default.conf
 
 WORKDIR /opt/flow-deepagents
 
@@ -94,5 +101,10 @@ ENV MULTIWFN_ROOT=/data/chemdc/Multiwfn/Multiwfn_3.8_dev_bin_Linux_noGUI
 
 ENV PYTHONPATH=/opt/flow-deepagents
 
-# 默认跑化工 demo 脚本，docker run 时可在命令行覆盖成 python server.py 起后端
-CMD ["python", "-m", "chemical.model.demo.source_heater_flash", "chemical/data/examples/source_heater_flash.json"]
+COPY chemical/docker/start-chemical.sh /usr/local/bin/start-chemical.sh
+RUN chmod +x /usr/local/bin/start-chemical.sh
+
+# 默认同时启动化工后端和 Nginx；代码与 web 在运行时挂载。
+EXPOSE 8081 5174
+
+CMD ["/usr/local/bin/start-chemical.sh"]
