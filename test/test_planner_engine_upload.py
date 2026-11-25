@@ -160,6 +160,30 @@ def test_save_planner_attachment_extracts_zip_and_writes_manifest(tmp_path: Path
     assert manifest["skill_markers"] == ["SKILL.md"]
 
 
+def test_save_planner_attachment_accepts_skill_zip_without_wrapper_dir(tmp_path: Path):
+    workspace = TemporaryWorkspace(tmp_path)
+    saved = save_planner_attachment(
+        "thread-zip",
+        "flat.zip",
+        _make_zip({
+            "SKILL.md": "# Flat\n",
+            "scripts/run_flat.py": "print('flat')\n",
+            ".DS_Store": "junk",
+        }),
+        workspace=workspace,
+    )
+
+    assert saved["kind"] == "skill_archive"
+    assert saved["python_entry_found"] is True
+    package_root = workspace.resolve_virtual_path(saved["root_path"])
+    assert package_root.name.endswith("_src")
+    assert (package_root / "SKILL.md").is_file()
+    manifest = json.loads((package_root / "manifest.json").read_text(encoding="utf-8"))
+    assert manifest["package_root"] == "."
+    assert manifest["skill_markers"] == ["SKILL.md"]
+    assert manifest["python_entry_candidates"] == ["scripts/run_flat.py"]
+
+
 def test_save_planner_attachment_rejects_zip_slip(tmp_path: Path):
     workspace = TemporaryWorkspace(tmp_path)
     with pytest.raises(ValueError, match="unsafe archive member"):
