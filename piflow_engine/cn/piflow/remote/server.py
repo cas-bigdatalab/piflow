@@ -88,6 +88,10 @@ class RemoteExecutionService(remote_execution_pb2_grpc.RemoteExecutionServiceSer
             )
             return remote_execution_pb2.GetServerResourceResponse(
                 cpu_cores=resource.cpu_cores,
+                cpu_usage_percent=resource.cpu_usage_percent,
+                memory_usage_percent=resource.memory_usage_percent,
+                available_memory_gb=resource.available_memory_gb,
+                total_memory_gb=resource.total_memory_gb,
                 memory_gb=resource.memory_gb,
                 free_disk_gb=resource.free_disk_gb,
                 hostname=resource.hostname,

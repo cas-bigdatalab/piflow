@@ -40,6 +40,10 @@ class ChemicalNodeDetail:
     port: int
     software: tuple[str, ...]
     cpu_cores: float | None
+    cpu_usage_percent: float | None
+    memory_usage_percent: float | None
+    available_memory_gb: float | None
+    total_memory_gb: float | None
     memory_gb: float | None
     free_disk_gb: float | None
     hostname: str
@@ -111,6 +115,10 @@ class ChemicalService:
                     conn,
                     node_name=row.name,
                     cpu_cores=row.cpu_cores,
+                    cpu_usage_percent=row.cpu_usage_percent,
+                    memory_usage_percent=row.memory_usage_percent,
+                    available_memory_gb=row.available_memory_gb,
+                    total_memory_gb=row.total_memory_gb,
                     memory_gb=row.memory_gb,
                     free_disk_gb=row.free_disk_gb,
                     hostname=row.hostname,
@@ -187,6 +195,10 @@ class ChemicalService:
                 port=node.port,
                 software=node.software,
                 cpu_cores=float(resource.cpu_cores),
+                cpu_usage_percent=float(getattr(resource, "cpu_usage_percent", 0.0)),
+                memory_usage_percent=float(getattr(resource, "memory_usage_percent", 0.0)),
+                available_memory_gb=float(getattr(resource, "available_memory_gb", resource.memory_gb)),
+                total_memory_gb=float(getattr(resource, "total_memory_gb", 0.0)),
                 memory_gb=float(resource.memory_gb),
                 free_disk_gb=float(resource.free_disk_gb),
                 hostname=str(resource.hostname or ""),
@@ -210,6 +222,10 @@ class ChemicalService:
             port=node.port,
             software=node.software,
             cpu_cores=None,
+            cpu_usage_percent=None,
+            memory_usage_percent=None,
+            available_memory_gb=None,
+            total_memory_gb=None,
             memory_gb=None,
             free_disk_gb=None,
             hostname="",
@@ -229,6 +245,10 @@ class ChemicalService:
             port=int(record["port"]),
             software=software,
             cpu_cores=record.get("cpu_cores"),
+            cpu_usage_percent=record.get("cpu_usage_percent"),
+            memory_usage_percent=record.get("memory_usage_percent"),
+            available_memory_gb=record.get("available_memory_gb"),
+            total_memory_gb=record.get("total_memory_gb"),
             memory_gb=record.get("memory_gb"),
             free_disk_gb=record.get("free_disk_gb"),
             hostname=str(record.get("hostname") or ""),

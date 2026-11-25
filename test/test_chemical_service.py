@@ -21,8 +21,9 @@ class _FakeClient:
 
 
 class _FakeResponse:
-    def __init__(self, cpu_cores: float, memory_gb: float, free_disk_gb: float, hostname: str):
+    def __init__(self, cpu_cores: float, memory_gb: float, free_disk_gb: float, hostname: str, cpu_usage_percent: float = 0.0):
         self.cpu_cores = cpu_cores
+        self.cpu_usage_percent = cpu_usage_percent
         self.memory_gb = memory_gb
         self.free_disk_gb = free_disk_gb
         self.hostname = hostname

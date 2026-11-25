@@ -45,6 +45,10 @@ def ensure_schema(connection=None) -> None:
                     port INTEGER NOT NULL,
                     software JSONB NOT NULL DEFAULT '[]'::jsonb,
                     cpu_cores DOUBLE PRECISION,
+                    cpu_usage_percent DOUBLE PRECISION,
+                    memory_usage_percent DOUBLE PRECISION,
+                    available_memory_gb DOUBLE PRECISION,
+                    total_memory_gb DOUBLE PRECISION,
                     memory_gb DOUBLE PRECISION,
                     free_disk_gb DOUBLE PRECISION,
                     hostname TEXT NOT NULL DEFAULT '',
@@ -55,6 +59,22 @@ def ensure_schema(connection=None) -> None:
                     updated_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP
                 )
                 """
+            )
+            cursor.execute(
+                f"ALTER TABLE {CHEMICAL_NODE_TABLE} "
+                "ADD COLUMN IF NOT EXISTS cpu_usage_percent DOUBLE PRECISION"
+            )
+            cursor.execute(
+                f"ALTER TABLE {CHEMICAL_NODE_TABLE} "
+                "ADD COLUMN IF NOT EXISTS memory_usage_percent DOUBLE PRECISION"
+            )
+            cursor.execute(
+                f"ALTER TABLE {CHEMICAL_NODE_TABLE} "
+                "ADD COLUMN IF NOT EXISTS available_memory_gb DOUBLE PRECISION"
+            )
+            cursor.execute(
+                f"ALTER TABLE {CHEMICAL_NODE_TABLE} "
+                "ADD COLUMN IF NOT EXISTS total_memory_gb DOUBLE PRECISION"
             )
             cursor.execute(
                 f"""
@@ -128,6 +148,10 @@ def fetch_node_records(connection) -> list[dict[str, Any]]:
                 n.port,
                 n.software,
                 n.cpu_cores,
+                n.cpu_usage_percent,
+                n.memory_usage_percent,
+                n.available_memory_gb,
+                n.total_memory_gb,
                 n.memory_gb,
                 n.free_disk_gb,
                 n.hostname,
@@ -160,6 +184,10 @@ def fetch_node_record(connection, node_name: str) -> dict[str, Any] | None:
                 n.port,
                 n.software,
                 n.cpu_cores,
+                n.cpu_usage_percent,
+                n.memory_usage_percent,
+                n.available_memory_gb,
+                n.total_memory_gb,
                 n.memory_gb,
                 n.free_disk_gb,
                 n.hostname,
@@ -189,6 +217,10 @@ def update_node_resource(
     *,
     node_name: str,
     cpu_cores: float | None,
+    cpu_usage_percent: float | None,
+    memory_usage_percent: float | None,
+    available_memory_gb: float | None,
+    total_memory_gb: float | None,
     memory_gb: float | None,
     free_disk_gb: float | None,
     hostname: str,
@@ -200,6 +232,10 @@ def update_node_resource(
             f"""
             UPDATE {CHEMICAL_NODE_TABLE}
             SET cpu_cores = %s,
+                cpu_usage_percent = %s,
+                memory_usage_percent = %s,
+                available_memory_gb = %s,
+                total_memory_gb = %s,
                 memory_gb = %s,
                 free_disk_gb = %s,
                 hostname = %s,
@@ -211,6 +247,10 @@ def update_node_resource(
             """,
             (
                 cpu_cores,
+                cpu_usage_percent,
+                memory_usage_percent,
+                available_memory_gb,
+                total_memory_gb,
                 memory_gb,
                 free_disk_gb,
                 hostname,

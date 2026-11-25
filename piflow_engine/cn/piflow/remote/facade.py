@@ -4,6 +4,7 @@ import json
 import os
 import shutil
 import socket
+import time
 from dataclasses import dataclass
 from pathlib import Path
 from typing import BinaryIO
@@ -21,6 +22,10 @@ class ServerResource:
     memory_gb: float
     free_disk_gb: float
     hostname: str
+    cpu_usage_percent: float = 0.0
+    memory_usage_percent: float = 0.0
+    available_memory_gb: float = 0.0
+    total_memory_gb: float = 0.0
 
 
 class RemoteExecutionFacade:
@@ -79,11 +84,19 @@ class RemoteExecutionFacade:
         )
 
     def get_server_resource(self) -> ServerResource:
+        total_memory_gb, available_memory_gb = _memory_stats()
         return ServerResource(
             cpu_cores=float(_cpu_cores()),
-            memory_gb=float(_available_memory_gb()),
+            cpu_usage_percent=float(_cpu_usage_percent()),
+            memory_gb=available_memory_gb,
             free_disk_gb=float(_free_disk_gb(self._workspace_root)),
             hostname=socket.gethostname(),
+            memory_usage_percent=_memory_usage_percent(
+                total_memory_gb=total_memory_gb,
+                available_memory_gb=available_memory_gb,
+            ),
+            available_memory_gb=available_memory_gb,
+            total_memory_gb=total_memory_gb,
         )
 
     def get_run_result_meta(
@@ -118,20 +131,64 @@ def _cpu_cores() -> float:
     return float(count)
 
 
-def _available_memory_gb() -> float:
+def _cpu_usage_percent() -> float:
+    """Return a short-interval total CPU utilization percentage."""
+    try:
+        first = _read_cpu_times()
+        time.sleep(0.1)
+        second = _read_cpu_times()
+        total_delta = second[0] - first[0]
+        idle_delta = second[1] - first[1]
+        if total_delta > 0:
+            return max(0.0, min(100.0, (total_delta - idle_delta) / total_delta * 100.0))
+    except (OSError, ValueError, IndexError):
+        pass
+
+    try:
+        load_1m = os.getloadavg()[0]
+        cores = max(1, os.cpu_count() or 1)
+        return max(0.0, min(100.0, load_1m / cores * 100.0))
+    except (AttributeError, OSError):
+        return 0.0
+
+
+def _read_cpu_times() -> tuple[float, float]:
+    line = Path("/proc/stat").read_text(encoding="utf-8").splitlines()[0]
+    values = [float(value) for value in line.split()[1:]]
+    if len(values) < 4:
+        raise ValueError("/proc/stat cpu line is incomplete")
+    return sum(values), values[3]
+
+
+def _memory_stats() -> tuple[float, float]:
+    """Return total and available memory in GiB."""
     try:
         page_size = os.sysconf("SC_PAGE_SIZE")
         available_pages = os.sysconf("SC_AVPHYS_PAGES")
-        return float(page_size * available_pages) / (1024.0 ** 3)
+        total_pages = os.sysconf("SC_PHYS_PAGES")
+        return (
+            float(page_size * total_pages) / (1024.0 ** 3),
+            float(page_size * available_pages) / (1024.0 ** 3),
+        )
     except (AttributeError, ValueError, OSError):
         meminfo = Path("/proc/meminfo")
         if meminfo.exists():
+            values: dict[str, float] = {}
             for line in meminfo.read_text(encoding="utf-8").splitlines():
-                if line.startswith("MemAvailable:"):
-                    parts = line.split()
-                    if len(parts) >= 2:
-                        return float(parts[1]) / (1024.0 ** 2)
+                parts = line.split()
+                if len(parts) >= 2 and parts[0].rstrip(":") in {"MemTotal", "MemAvailable"}:
+                    values[parts[0].rstrip(":")] = float(parts[1]) / (1024.0 ** 2)
+            return values.get("MemTotal", 0.0), values.get("MemAvailable", 0.0)
+        return 0.0, 0.0
+
+
+def _memory_usage_percent(*, total_memory_gb: float, available_memory_gb: float) -> float:
+    if total_memory_gb <= 0:
         return 0.0
+    return max(
+        0.0,
+        min(100.0, (total_memory_gb - available_memory_gb) / total_memory_gb * 100.0),
+    )
 
 
 def _free_disk_gb(workspace_root: str | None) -> float:

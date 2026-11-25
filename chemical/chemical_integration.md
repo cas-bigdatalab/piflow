@@ -116,9 +116,17 @@ RemoteExecutionClient(f"{node.ip}:{node.port}").get_server_resource()
 远程服务返回以下资源字段：
 
 - `cpu_cores`
+- `cpu_usage_percent`
+- `memory_usage_percent`
+- `available_memory_gb`
+- `total_memory_gb`
 - `memory_gb`
 - `free_disk_gb`
 - `hostname`
+
+其中 `cpu_usage_percent` 和 `memory_usage_percent` 是远程节点短时间采样得到的使用率，范围为 `0-100`；
+`available_memory_gb` 和 `total_memory_gb` 的单位都是 GB。旧字段 `memory_gb` 仍保留，表示可用内存；
+`free_disk_gb` 表示剩余磁盘空间，单位也是 GB。
 
 维护注意：
 

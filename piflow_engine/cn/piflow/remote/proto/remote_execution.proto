@@ -38,6 +38,10 @@ message GetServerResourceResponse {
   double memory_gb = 2;
   double free_disk_gb = 3;
   string hostname = 4;
+  double cpu_usage_percent = 5;
+  double memory_usage_percent = 6;
+  double available_memory_gb = 7;
+  double total_memory_gb = 8;
 }
 
 message GetRunResultMetaRequest {
