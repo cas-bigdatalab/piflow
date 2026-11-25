@@ -35,8 +35,25 @@ def get_chemical_service() -> ChemicalService:
 @router.get("/nodes")
 async def list_nodes():
     try:
-        result = [item.__dict__ for item in get_chemical_service().list_node_details()]
-        return {"code": 200, "message": "success", "result": result}
+        details = get_chemical_service().list_node_details()
+        result = [item.__dict__ for item in details]
+        statistics = {
+            "node_count": len(details),
+            "software_instance_total": sum(len(item.software) for item in details),
+            "running_instance_count": sum(
+                sum(int(count) for count in item.software_instances.values())
+                for item in details
+            ),
+            "abnormal_node_count": sum(
+                1 for item in details if item.status != "healthy"
+            ),
+        }
+        return {
+            "code": 200,
+            "message": "success",
+            "result": result,
+            "statistics": statistics,
+        }
     except Exception as exc:
         raise HTTPException(status_code=500, detail=str(exc)) from exc
 

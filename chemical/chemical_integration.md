@@ -160,6 +160,10 @@ RemoteExecutionClient(f"{node.ip}:{node.port}").get_server_resource()
 刷新只更新 `chemical_nodes` 中的资源和状态字段：
 
 - `cpu_cores`
+- `cpu_usage_percent`
+- `memory_usage_percent`
+- `available_memory_gb`
+- `total_memory_gb`
 - `memory_gb`
 - `free_disk_gb`
 - `hostname`
@@ -178,6 +182,37 @@ RemoteExecutionClient(f"{node.ip}:{node.port}").get_server_resource()
 - `chemical_node_software_instances`
 
 返回结果中包含节点资源信息，以及 `software_instances` 软件实例数字典。
+
+`GET /chemical/nodes` 顶层同时返回 `statistics` 统计对象：
+
+```json
+{
+  "node_count": 4,
+  "software_instance_total": 10,
+  "running_instance_count": 12,
+  "abnormal_node_count": 1
+}
+```
+
+统计口径如下：
+
+- `node_count`：节点记录总数。
+- `software_instance_total`：所有节点 `software` 配置项数量之和。
+- `running_instance_count`：所有节点 `software_instances` 字典值之和。
+- `abnormal_node_count`：`status != "healthy"` 的节点数量。
+
+前端顶部统计卡片直接使用 `statistics` 字段，不需要再次遍历 `result` 计算。
+
+前端资源管理页面渲染约定：
+
+- CPU 使用率进度条取 `cpu_usage_percent`，CPU 核数显示 `cpu_cores`。
+- 内存使用率进度条取 `memory_usage_percent`。
+- 内存容量显示 `available_memory_gb / total_memory_gb GB`。
+- 兼容旧数据时，`available_memory_gb` 为空可回退使用 `memory_gb`。
+- 运行中实例数为 `software_instances` 字典所有值之和。
+- `healthy` 显示“正常”，`unreachable` 显示“异常”，`unknown` 显示“未知”。
+- `last_refreshed_at` 按 ISO-8601 时间解析并转换为前端本地时区。
+- 当前接口没有 GPU 字段，GPU 列显示 `—`。
 
 示例返回结构：
 
