@@ -586,7 +586,7 @@ def normalize_spec(spec: dict) -> dict:
     validate_spec(normalized)
     normalized["description"] = normalize_description(spec)
     normalized["version"] = str(spec.get("version", "1.0.0"))
-    normalized["name_zh"] = non_empty_text(spec.get("name_zh"))
+    normalized["name_zh"] = non_empty_text(spec.get("name_zh") or spec.get("title_zh"))
     normalized["input_params"] = [normalize_param(p, is_input=True) for p in spec.get("input_params", [])]
     normalized["output_params"] = [normalize_param(p, is_input=False) for p in spec.get("output_params", [])]
     normalized["script_path"] = str(spec.get("script_path") or first_script_path(spec))

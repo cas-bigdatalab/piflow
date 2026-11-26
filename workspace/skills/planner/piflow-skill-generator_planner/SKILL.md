@@ -243,6 +243,7 @@ skill-name/
 推荐使用 UTF-8 JSON spec：
 
 - `name`：必填，技能目录名和 frontmatter 名称，使用大驼峰命名（如 `MetaTagAggregator`）。
+- `name_zh`：必填，技能中文显示名，会写入 `SKILL.md` frontmatter 和 `skill.json`，并被注册到数据库；缺失时技能列表里的中文名为空。不要留空，也不要直接复用英文 `name`。
 - `title`：可选，正文标题和 UI 显示名的候选值。
 - `description`：必填，技能能力说明。仅在用户明确要求生成/保存 skill，或任务完成后需要沉淀成功流程时描述 skill 生成能力；不要把宽泛的数据处理诉求直接写成触发词。
 - `description`：必填，技能能力说明。描述用户如何显式触发此 skill，不要把宽泛的数据处理诉求写成默认优先入口。
@@ -355,6 +356,7 @@ python scripts/validate_piflow_skill.py skills/<skill-name> --mode files-only
 ```json
 {
   "name": "CleanExampleTransformer",
+  "name_zh": "示例文本清洗算子",
   "title": "Clean Example Transformer",
   "description": "清理文本中的示例片段。",
   "version": "1.0.0",

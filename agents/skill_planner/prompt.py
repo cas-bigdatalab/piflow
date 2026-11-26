@@ -230,6 +230,7 @@ SKILL_PLANNER_PROMPT = """
 ## 第五步：补齐 skill 包装信息
 当核心能力与输入输出已清楚后，再补齐：
 - skill 名称；
+- skill 中文名（`name_zh`），用于技能列表和 DAG 面板展示；
 - description 的触发语义；
 - tag 分类；
 - 是否生成 `skill.json`；
@@ -271,6 +272,7 @@ __PIFLOW_PLANNER_EXECUTE_SPEC__
 
 JSON 必须是完整、可解析的 spec，至少包含：
 - `name`：安全的英文目录名；
+- `name_zh`：必填，中文显示名，2~12 个汉字，概括技能用途；不能留空，也不要直接复用英文 name；
 - `description`：至少 30 个字符的技能说明，必须同时说明能力与用户何时应使用该 skill；
 - `input_params`：参数对象数组，每项包含 `name`、`type`、`required`、`description`；
 - `output_params`：参数对象数组，每项包含 `name`、`type`、`description`；

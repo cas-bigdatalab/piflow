@@ -112,6 +112,15 @@ def _generate_planner_skill(spec: dict[str, Any], thread_id: str) -> dict[str, A
     return module.generate(spec, output_root, bool(spec.get("overwrite", False)), thread_id)
 
 
+def _marker_safe_length(text: str) -> int:
+    """Length of text that can be streamed without leaking a partial execute marker."""
+    limit = min(len(text), len(PLANNER_EXECUTE_SPEC_MARKER) - 1)
+    for size in range(limit, 0, -1):
+        if PLANNER_EXECUTE_SPEC_MARKER.startswith(text[-size:]):
+            return len(text) - size
+    return len(text)
+
+
 def _format_execution_result(result: dict[str, Any]) -> str:
     return "\n".join(
         part
@@ -710,6 +719,7 @@ class PlannerEngine:
         agent = self._require_agent()
         started = time.time()
         latest_answer = ""
+        emitted_answer = ""
         latest_reasoning = ""
         token_usage = None
         update_events: list[Any] = []
@@ -774,14 +784,23 @@ class PlannerEngine:
                 latest_answer,
                 _message_content_text(getattr(response, "content", "")),
             )
-            if answer_delta and PLANNER_EXECUTE_SPEC_MARKER not in latest_answer:
-                yield {
-                    "type": "message_delta",
-                    "request_id": request_id,
-                    "delta": answer_delta,
-                    "content": latest_answer,
-                    "node": metadata.get("langgraph_node") if isinstance(metadata, dict) else None,
-                }
+            if not answer_delta or PLANNER_EXECUTE_SPEC_MARKER in latest_answer:
+                continue
+
+            # Withhold a trailing fragment that may grow into the execute marker,
+            # so the control token never reaches the UI.
+            safe_content = latest_answer[:_marker_safe_length(latest_answer)]
+            visible_delta = safe_content[len(emitted_answer):]
+            if not visible_delta:
+                continue
+            emitted_answer = safe_content
+            yield {
+                "type": "message_delta",
+                "request_id": request_id,
+                "delta": visible_delta,
+                "content": safe_content,
+                "node": metadata.get("langgraph_node") if isinstance(metadata, dict) else None,
+            }
 
         if not latest_answer and update_events:
             latest_answer, fallback_usage = _extract_final_response(update_events)
