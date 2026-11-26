@@ -179,7 +179,7 @@ def recovery_search_summary(operations, cards, *, resource_noun="数据集"):
     Error diagnostics and planner-authored recovery text are never inputs.
     """
     from .contracts import QAError
-    from .references import at_path
+    from .references import at_path, record_name
     from .search import record_key
 
     by_id = {card["result_id"]: card for card in cards}
@@ -203,11 +203,13 @@ def recovery_search_summary(operations, cards, *, resource_noun="数据集"):
             if isinstance(values, list):
                 for row in values:
                     if isinstance(row, dict):
-                        rows.setdefault(record_key(row, search["profile"].get("identity", [])), row)
+                        key = record_key(row, search["profile"].get("identity", []),
+                            identity_mode=search["profile"].get("identity_mode", "fallback"))
+                        rows.setdefault(key, (row, presentation.get("name_paths", [])))
         if rows:
             lines = [f"在本次检索范围内已取得 {len(rows)} 个候选{resource_noun}："]
-            for row in list(rows.values())[:6]:
-                title = row.get("title")
+            for row, name_paths in list(rows.values())[:6]:
+                title = record_name(row, name_paths)
                 if isinstance(title, str) and title.strip() and len(title)<=240:
                     label = re.sub(r"([\\`*_{}\[\]#!|])", r"\\\1", html.escape(" ".join(title.split())))
                 else:
@@ -236,7 +238,7 @@ def notice(error, retained=False, subject=None, *, resource_noun="数据集"):
     if code in {"invalid_parameters", "invalid_pointer", "result_not_found", "invalid_tool_call"}:
         return "本次尚未取得可确认的完整结果。您已提供的要求仍保留，可以稍后让我按原要求继续处理。"
     if code in {"result_too_large", "context_too_large", "step_limit", "no_progress", "invalid_delivery"}:
-        return f"目前的信息还不足以给出完整结果。您可以指定优先查看的{resource_noun}或缩小范围，我会围绕这部分继续整理。"
+        return "本次尚未取得可确认的完整结果。您已提供的要求仍保留。"
     if code == "tool_failed":
         # An opaque tool rejection proves no usable output, not a temporary
         # outage, permanent lack of support, or a problem with search scope.
@@ -289,3 +291,167 @@ def response_operations(operations, labels=None):
         item.pop("error", None)
         item.pop("capability", None)
     return value
+
+
+def delivery_status(operations, ids, *, labels=None, request="", plan=None, cards=()):
+    """Business facts shared by normal answers and deterministic closure.
+
+    Execution, acceptance and presentation are independent. A recovered card
+    proves available evidence, not that an undeclared outcome was completed.
+    """
+    public = response_labels(operations, labels)
+    delivered = set(ids)
+    owned = {rid for item in public.required for rid in public.result_ids(item)}
+    acceptance = {}
+    if plan:
+        from .planning import outcome_status
+
+        statuses = outcome_status(plan, operations, cards)
+        for step in plan["spec"]["steps"]:
+            if step["produces"]:
+                acceptance[plan["operations"][step["key"]]] = all(
+                    statuses[key]["state"] == "accepted" and statuses[key].get("targets_met", True)
+                    for key in step["produces"])
+    facts = []
+    for item in public.deliverable(partial=True):
+        result_ids = public.result_ids(item)
+        if not item.get("required", True) and result_ids and set(result_ids) <= owned:
+            continue  # An adopted receipt is represented by its requested goal.
+        label = item.get("public_label") if item.get("inferred") or item["description"] == request[:240] else item["description"]
+        if not label:
+            continue
+        receipts = [attempt for attempt in item["attempts"] if attempt["state"] == "succeeded" and attempt.get("result_id")]
+        usable = {attempt["result_id"] for attempt in receipts if attempt.get("acceptance") != "unavailable"}
+        complete = (item.get("required", True) and public.assessment(item) == "accepted"
+            and acceptance.get(item["id"], True))
+        facts.append({"goal": item["id"], "description": label, "available": bool(usable), "requested": item.get("required", True),
+            "delivered": bool(delivered.intersection(usable)), "complete": complete,
+            "output": item["output"]})
+    return facts
+
+
+def compact_delivery_status(facts):
+    """Keep every goal's complete label and outcome in the protected model view.
+
+    Operations already bound this to sixteen goals with 240-character labels.
+    Compact the repeated flags, never individual labels or later outcomes.
+    Full facts remain available to deterministic closure and persisted receipts.
+    """
+    rows = []
+    for item in facts:
+        if item["delivered"]:
+            state = "provided" if item["complete"] else "partial" if item["requested"] else "supporting"
+        elif item["available"]:
+            state = "answer_evidence" if item["output"] == "answer" else "available"
+        else:
+            state = "unavailable"
+        rows.append({"goal": item["goal"], "description": item["description"], "state": state})
+    return rows
+
+
+def empty_delivery_summary(operations, facts, cards, delivered):
+    """Acknowledge completed artifact delivery using full, declared collections.
+
+    Empty previews, optional nested lists and unknown receipts establish no
+    absence. Interpretation and bounded-search outcomes retain their own path.
+    """
+    from .contracts import QAError
+    from .references import at_path
+
+    required = operations.required
+    states = {item["goal"]: item for item in facts}
+    if not required or any(item["output"] != "result" for item in required):
+        return ""
+    if any(not (state := states.get(item["id"])) or not state["complete"] or not state["delivered"]
+            for item in required):
+        return ""
+    by_id, delivered = {card["result_id"]: card for card in cards}, set(delivered)
+    labels, empty = [], []
+    for item in required:
+        label = " ".join(states[item["id"]]["description"].split()).rstrip("。.;；")
+        labels.append(label)
+        receipts = [attempt for attempt in item["attempts"] if attempt["state"] == "succeeded"
+            and attempt.get("result_id")]
+        if not receipts or any(attempt["result_id"] not in delivered for attempt in receipts):
+            return ""  # A partially displayed goal is not a complete delivery acknowledgement.
+        if item.get("search"):
+            continue
+        counts = []
+        for attempt in receipts:
+            card = by_id.get(attempt["result_id"], {})
+            presentation = attempt.get("presentation") or {}
+            count = None
+            if presentation.get("kind") == "collection" and isinstance(presentation.get("path"), str):
+                try:
+                    rows = at_path(card.get("data"), presentation["path"])
+                    if isinstance(rows, list):
+                        count = len(rows)
+                except QAError:
+                    pass
+            else:
+                value = card.get("directory_receipt", {}).get("entry_count")
+                if type(value) is int and value >= 0:
+                    count = value
+            counts.append(count)
+        if counts and all(count == 0 for count in counts):
+            empty.append(label)
+    if not empty:
+        return ""
+    return "\n\n".join(["已为您提供："+"；".join(dict.fromkeys(labels))+"。",
+        *(label+"：本次查询未返回条目。" for label in dict.fromkeys(empty))])
+
+
+def bounded_delivery_summary(operations, facts, cards, delivered, evidence):
+    """Confirm complete result delivery without interpreting an incomplete view.
+
+    An explicit textual interpretation, search judgement or partial outcome
+    still needs its normal answer path. This never declares unseen facts.
+    """
+    required = operations.required
+    if (not required or any(item["output"] != "result" for item in operations.items)
+            or any(item.get("search") or not item.get("planned") or item.get("inferred") for item in required)):
+        return ""
+    states = {item["goal"]: item for item in facts}
+    available, delivered = {card["result_id"] for card in cards}, set(delivered)
+    for item in required:
+        state = states.get(item["id"])
+        receipts = operations.result_ids(item)
+        if (not state or not state["complete"] or not state["delivered"] or not receipts
+                or not set(receipts) <= available & delivered):
+            return ""
+    claimed = {rid for item in required for rid in operations.result_ids(item)}
+    if any(item.get("inferred") and set(operations.result_ids(item)) - claimed for item in operations.items):
+        return ""
+    if not (evidence.get("final_delivery_next_offset") is not None
+            or any(entry.get("model_view_truncated") for entry in evidence.get("final_delivery", []))):
+        return ""
+    return delivery_summary([states[item["id"]] for item in required])
+
+
+def delivery_summary(facts):
+    """Describe confirmed content without diagnoses or invented next actions."""
+    shown, evidence, outstanding = [], [], []
+    for item in facts:
+        label = " ".join(item["description"].split()).rstrip("。.;；")
+        if item["delivered"]:
+            if item["complete"] or not item["requested"]:
+                shown.append(label)
+            else:
+                # Available unconfirmed evidence is useful, but not a promise
+                # that all of the requested conditions have been satisfied.
+                evidence.append(label)
+        elif item["output"] == "answer" and item["available"]:
+            outstanding.append(label+"（参考信息已取得，尚未形成完整答复）")
+        else:
+            outstanding.append(label+("（信息已取得，尚未整理为展示内容）" if item["available"] else ""))
+    if not shown and not evidence:
+        return "本次尚未提供："+"；".join(dict.fromkeys(outstanding))+"。您的要求已保留。" if outstanding else ""
+    lines = ["已为您提供："+"；".join(dict.fromkeys(shown))+"。"] if shown else []
+    if evidence:
+        lines.append("已取得部分参考信息："+"；".join(dict.fromkeys(evidence))+"。")
+    if outstanding:
+        lines.append("本次尚未提供："+"；".join(dict.fromkeys(outstanding))+"。")
+    if evidence:
+        lines.append("以上已取得的内容可先供您查看，是否满足全部要求还需进一步确认。")
+    lines.append("您可以继续围绕已提供的内容提问。")
+    return "\n\n".join(lines)

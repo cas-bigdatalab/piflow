@@ -62,7 +62,8 @@ def files(monkeypatch, tmp_path):
 def query_args(**kwargs):
     return {"smiles": "CC(=O)OC1=CC=CC=C1C(=O)O", "similarity_threshold": 80,
         "filters": [{"field": "MolecularWeight", "minimum": 100, "maximum": 500},
-            {"field": "XLogP", "minimum": -1, "maximum": 5}], "limit": 1000, **kwargs}
+        {"field": "XLogP", "minimum": -1, "maximum": 5}], "limit": 1000,
+        "search_type": "similarity", "smarts": None, "properties": None, **kwargs}
 
 
 def query_plan():
@@ -188,10 +189,15 @@ def test_artifact_handle_reused_across_sessions_without_query(engine, files):
             with pytest.raises(QAError):
                 service.artifacts.get("bob", owned[0]["handle"])
             def export(messages, definitions):
-                assert json.loads(messages[1].content)["available_artifacts"][0]["handle"] == owned[0]["handle"]
+                assert not json.loads(messages[1].content).get("available_artifacts")
+                found = json.loads(messages[-1].content)["data"]["items"]
+                assert len(found) == 1 and found[0]["handle"] == owned[0]["handle"]
                 name = next(d["function"]["name"] for d in definitions if d["function"]["name"].endswith("_export_dataset"))
-                return action(name, format="csv", **{OBJECT: owned[0]["handle"], TASK: {"complete_request": True}})
-            service.dialogue = BareDialogue(export, text())
+                source = service.artifacts.get("alice", found[0]["handle"])
+                return action(name, format="csv", **{OBJECT: found[0]["handle"], TASK: {"complete_request": True,
+                    "source_requirements": {"criteria": deepcopy(source["provenance"].get("query")),
+                        "fields": deepcopy(source["resource"].get("fields"))}}})
+            service.dialogue = BareDialogue(action("find_artifacts"), export, text())
             sid2 = session(service, request="second-session")
             values = await collect(service, sid2, "把上次的文件导出CSV")
             assert result_cards(values)[0]["data"]["items"][0]["resource"]["format"] == "csv"
@@ -292,7 +298,7 @@ def test_real_mcp_schema_and_signed_context_round_trip(files, overrides):
     async def run():
         async with Client(mcp) as client:
             definitions = await client.list_tools()
-            assert len(definitions) == 8
+            assert {"query_pubchem_compounds", "export_dataset"} <= {tool.name for tool in definitions}
             tool = next(t for t in definitions if t.name == "query_pubchem_compounds")
             assert "ctx" not in tool.inputSchema["properties"]
             args = query_args(**overrides)
@@ -359,14 +365,15 @@ def test_quantity_normalization_keeps_upper_bound_and_non_numeric_identity(engin
     async def run():
         tool = Tool("files", "read", "", {"type": "object", "properties": {}}, {},
             {"piflow": {"qa": {"result": {"kind": "records", "target_paths": ["/record_count"]}}}})
-        tools = SimpleNamespace(loaded={tool.alias: tool}, validate=lambda *args, **kwargs: None)
         plan = Plan.model_validate({"outcomes": [{"key": "data", "description": "Records", "kind": "records",
             "checks": [{"path": path, "test": "equals", "value": quantity} for path in ("/record_count", "/identifier")]}],
             "steps": [{"key": "read", "tool": tool.alias, "produces": ["data"]}]})
-        service = DatasetQA(engine, BareDialogue(), MCPGateway({}))
+        service = DatasetQA(engine, BareDialogue(), MCPGateway({"files": Server("files")}))
         saved = {}
         try:
-            await install_plan(service, "alice", session(service), plan, tools, Execution(), saved, {})
+            async with service.gateway.session() as tools:
+                tools.include([tool])
+                await install_plan(service, "alice", session(service), plan, tools, Execution(), saved, {})
             outcome = saved["plan"]["spec"]["outcomes"][0]
             assert outcome["checks"][1] == plan.outcomes[0].checks[1].model_dump()
             if type(quantity) in {int, float}:

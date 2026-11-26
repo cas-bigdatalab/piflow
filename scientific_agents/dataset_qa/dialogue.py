@@ -1,4 +1,5 @@
 """Native tool calling with generic interaction primitives and bounded context."""
+import asyncio
 from contextlib import aclosing
 from copy import deepcopy
 import json
@@ -10,7 +11,7 @@ from langchain_core.messages import AIMessage, HumanMessage, SystemMessage, Tool
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, StringConstraints, field_validator, model_validator
 
 from .context import encode, project
-from .context_budget import TokenCounter, context_overflow, summary_batch
+from .context_budget import TokenCounter, context_overflow, navigation_identity, summary_batch
 from .contracts import Limits, QAError
 from .references import ReferenceUpdate
 from .operations import Operation
@@ -79,16 +80,16 @@ class ResolveResource(Input):
 class Goal(CallIntent):
     description: str = Field(min_length=1, max_length=240)
     tool: str = Field(min_length=1, max_length=200, description="Loaded capability serving this necessary user outcome. Several query variants may serve one outcome.")
-    object: str | None = Field(default=None, description="Supplied object handle, if the outcome concerns a specific object.")
+    object: str | None = Field(default=None, description="Input handle only for capabilities with object bindings; otherwise omit.")
     output: str = Field(default="result", pattern="^(result|answer)$", description="result for a requested artifact; answer for evidence requiring interpretation or advice.")
 
 
 class Memory(Input):
     values: dict = Field(default_factory=dict)
     planning: Literal[True] | None = Field(default=None, description="Load the multi-step plan contract. May accompany tool discovery; no business execution.")
-    goals: list[Goal] | None = Field(default=None, min_length=1, max_length=1,
-        description="One advisory outcome. Use plan for multiple outcomes or dependencies.")
-    plan: Workflow | None = Field(default=None, description="List tool steps and business arguments for the CURRENT request. Runtime derives output types, source dependencies and terminal deliverables. Use stable step keys; preserve the requested output format.")
+    goals: list[Goal] | None = Field(default=None, min_length=1, max_length=16,
+        description="Independent requested outcomes; may accompany native calls. Use plan for dependencies or plan-required tools.")
+    plan: Workflow | None = Field(default=None, description="Submit ALONE: no other calls or goals. Current-request steps/arguments; preserve keys and format. Runtime executes after review.")
     focus: str | None = Field(default=None, description="Supplied object handle for an explicit focus switch; null clears focus.")
     selected: list[str] | None = Field(default=None, max_length=32, description="Complete confirmed set of supplied object handles. Omit/null keeps it; [] clears it.")
     continuation: Literal["continue", "new"] | None = Field(default=None,
@@ -97,7 +98,6 @@ class Memory(Input):
 
 class Remember(Memory):
     """Accept old private calls without exposing their control protocol anew."""
-    goals: list[Goal] | None = Field(default=None, min_length=1, max_length=16)
     plan: Plan | Workflow | None = None
     references: ReferenceUpdate | None = None
     operations: list[Operation] | None = Field(default=None, min_length=1, max_length=16)
@@ -166,7 +166,7 @@ INPUTS = {
     "list_mcp_servers": (Browse, "Browse beyond the supplied service directory; filter or paginate as needed."),
     "load_mcp_tools": (Load, "Load schemas from one relevant service for the next response; filter or paginate as needed."),
     "read_result": (Read, "Read specific saved evidence needed for the current decision using JSON Pointer and pagination, without executing again. Truncated previews alone do not require reading every field or page. Omit result_id to page result references, selections and pending objects; use selected_next_offset or pending_next_offset for their next page."),
-    "find_artifacts": (FindArtifacts, "Find this user's previously generated files across sessions. Search or page when recent files are absent/incomplete; do not repeat data retrieval. Returns saved candidates and a read_result reference. Use an unambiguous supplied artifact handle with remember.focus/selected or the next operation; clarify ambiguous matches. No new data processing or delivery occurs."),
+    "find_artifacts": (FindArtifacts, "Recover files this user previously generated across sessions. Search by saved filename or artifact handle, and page only when finding an older saved file. This does not search external data sources for new datasets; an empty saved-file lookup proves nothing about those sources. For fresh retrieval, discover/load the relevant MCP capability. Returns saved candidates and a read_result reference. Use an unambiguous supplied artifact handle with remember.focus/selected or the next operation; clarify ambiguous matches. No new data processing or delivery occurs."),
     "resolve_resource": (ResolveResource, "Locate a named file using this user's known datasets, including other sessions. Waits internally for prerequisites and returns a grounded handle only after resolving a unique current location. Call the relevant file MCP next; this action does not retrieve schema/records. Do not poll or report internal preparation to the user."),
     "remember": (Remember, "Save explicit choices or necessary user outcomes. Use supplied object handles; runtime owns IDs and execution bookkeeping. No simultaneous call is required."),
     "request_input": (Ask, "Ask for indispensable missing input. Empty outcomes and optional follow-ups belong in the final reply. Options accept labels or label/value objects."),
@@ -210,9 +210,22 @@ def builtin_definitions(planning=False, *, artifacts=False, agent_profile=DATASE
     definitions = deepcopy(definitions)
     schema = next(item["function"]["parameters"] for item in definitions if item["function"]["name"] == "remember")
     schema["properties"].pop("plan", None)
-    # Goal is the only referenced legacy memory contract; plan types are loaded
-    # together, once, when understanding the request actually requires them.
-    schema["$defs"] = {key: value for key, value in schema.get("$defs", {}).items() if key == "Goal"}
+    # Keep the reachable contracts, including nested goal intent, while leaving
+    # plan-only types unloaded. Every retained local reference must resolve.
+    available = schema.pop("$defs", {})
+    retained, pending = {}, [schema]
+    while pending:
+        value = pending.pop()
+        if isinstance(value, dict):
+            reference = value.get("$ref", "")
+            key = reference.removeprefix("#/$defs/")
+            if reference.startswith("#/$defs/") and key in available and key not in retained:
+                retained[key] = available[key]
+                pending.append(available[key])
+            pending.extend(value.values())
+        elif isinstance(value, list):
+            pending.extend(value)
+    schema["$defs"] = retained
     return definitions
 
 
@@ -221,13 +234,13 @@ def builtin_definitions(planning=False, *, artifacts=False, agent_profile=DATASE
 class Dialogue:
     def __init__(self, model=None, limits=None, *, token_counter=None, agent_profile=DATASET_QA_PROFILE):
         self.model, self.owned = model, model is None
+        self._http_clients, self._client_cleanup = None, []
         self.agent_profile = agent_profile
         self.limits = limits or Limits()
         self.token_counter = token_counter or TokenCounter(self.limits.tokenizer_path or os.getenv("DATASET_QA_TOKENIZER_PATH"))
 
     def _model(self):
         if self.model is None:
-            from langchain_openai import ChatOpenAI
             from infra.config_loader import get_settings
             from infra.non_thinking import non_thinking_options
             settings = get_settings()
@@ -238,10 +251,38 @@ class Dialogue:
             model = settings.llm.model
             # This applies to the shared client used by both tool calling and
             # conversation summaries, at the provider's request-protocol level.
-            self.model = ChatOpenAI(model=model, api_key=key, base_url=provider.base_url,
-                timeout=self.limits.model_timeout, max_retries=1, max_tokens=self.limits.output_tokens,
+            self.model = self._create_model(model=model, api_key=key, base_url=provider.base_url,
+                temperature=settings.llm.temperature, timeout=self.limits.model_timeout,
+                max_retries=1, max_tokens=self.limits.output_tokens,
                 **non_thinking_options(provider=settings.llm.provider, model=model, base_url=provider.base_url))
         return self.model
+
+    def _create_model(self, **options):
+        from langchain_openai import ChatOpenAI
+        from openai import DefaultAsyncHttpxClient, DefaultHttpxClient
+
+        # The provider wrapper can cache default HTTP clients across model
+        # instances. Explicit clients give this Dialogue exclusive ownership,
+        # including when another session closes or starts on a different loop.
+        sync = DefaultHttpxClient(timeout=self.limits.model_timeout)
+        asynchronous = None
+        try:
+            asynchronous = DefaultAsyncHttpxClient(timeout=self.limits.model_timeout)
+            model = ChatOpenAI(**options, http_client=sync, http_async_client=asynchronous)
+        except BaseException:
+            try:
+                sync.close()
+            finally:
+                if asynchronous is not None:
+                    try:
+                        loop = asyncio.get_running_loop()
+                    except RuntimeError:
+                        asyncio.run(asynchronous.aclose())
+                    else:
+                        self._client_cleanup.append(loop.create_task(asynchronous.aclose()))
+            raise
+        self._http_clients = (sync, asynchronous)
+        return model
 
     def messages(self, message, context):
         data = {key: value for key, value in context.items() if key not in {"history", "unsummarized_history"}}
@@ -364,13 +405,26 @@ class Dialogue:
         current = next((i for i, message in enumerate(messages) if message.id=="qa-current-request"), 2)
         fixed_size = 1+cost([messages[0], messages[current]])
         context = json.loads(messages[1].content)
-        protected = {key: context[key] for key in ("references", "request_source", "request_objects", "request_artifacts", "pending", "reference_issue", "operations", "response_basis", "execution_decision", "search_outcomes", "plan", "outcome_status", "delivery_links", "artifact_catalog", "published_artifacts", "history_coverage") if context.get(key)}
+        # Navigation is already paged by the gateway, and delivery facts are
+        # short authoritative records produced by the runtime. Keep both whole:
+        # clipping a service name hides capabilities; clipping an acceptance
+        # flag can turn an incomplete result into an apparent completed task.
+        protected = {key: context[key] for key in ("references", "request_source", "request_objects", "request_artifacts", "pending", "reference_issue", "operations", "response_basis", "execution_decision", "execution_summary", "search_outcomes", "plan", "outcome_status", "delivery_status", "delivery_links", "mcp_servers", "discovery_state", "artifact_catalog", "published_artifacts", "history_coverage") if context.get(key)}
         if context.get("memory"):
             # Keep explicit choices/constraints, with the existing secret filter.
             protected["memory"] = project(context["memory"], len(encode(context["memory"])))[0]
 
         def required_size(value):
             return fixed_size+cost([HumanMessage(encode(value))])
+
+        def navigation_size(value):
+            # Descriptions can be rediscovered. Reserve whole identities before
+            # shrinking the current tool's evidence or admitting older history.
+            if "mcp_servers" in value:
+                minimal = {**value, "mcp_servers": navigation_identity(value["mcp_servers"])}
+                if required_size(minimal) < required_size(value):
+                    value.update(minimal)
+            return required_size(value)
 
         def overflow(required, latest=0):
             unit = "tokens" if framing else "chars"
@@ -382,6 +436,8 @@ class Dialogue:
             return QAError("context_too_large", "必要上下文超过本轮预算，已取得的结果仍保留", detail=detail)
 
         required = required_size(protected)
+        if required>available:
+            required = navigation_size(protected)
         if required>available:
             raise overflow(required)
         groups = []
@@ -437,6 +493,8 @@ class Dialogue:
 
         # Reserve the latest complete group before allocating any old history.
         latest = cost(groups[-1]) if groups else 0
+        if required+latest>available:
+            required = navigation_size(protected)
         if required+latest>available:
             raise overflow(required, latest)
         chosen = groups[-1:]
@@ -533,10 +591,18 @@ class Dialogue:
         return text
 
     async def close(self):
-        if self.owned and self.model is not None:
-            client = getattr(self.model, "root_async_client", None)
-            if client:
-                await client.close()
-            client = getattr(self.model, "root_client", None)
-            if client:
-                client.close()
+        if not self.owned:
+            return
+        clients, self._http_clients = self._http_clients, None
+        self.model = None
+        try:
+            if clients is not None:
+                sync, asynchronous = clients
+                try:
+                    await asynchronous.aclose()
+                finally:
+                    sync.close()
+        finally:
+            cleanup, self._client_cleanup = self._client_cleanup, []
+            if cleanup:
+                await asyncio.gather(*cleanup)
