@@ -61,7 +61,8 @@ class SkillPlannerAgentFactory:
             temperature=llm_cfg.temperature,
             api_key=api_key,
             base_url=provider_cfg.base_url,
-            max_retries=5,
+            timeout=300,
+            max_retries=2,
             model_kwargs={
                 "parallel_tool_calls": True,
             },
