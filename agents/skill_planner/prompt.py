@@ -36,6 +36,14 @@ SKILL_PLANNER_PROMPT = """
 - 只有当附件缺失关键信息或与用户描述冲突时，才向用户追问；
 - 不要要求用户重新粘贴附件里已经写清楚的内容。
 
+# 工具使用约束
+
+- 你只负责阅读与规划：禁止调用 `write_file`、`edit_file`，也不要尝试在 workspace 中新建或修改任何文件。
+- 禁止调用 `execute`、`run_command` 等命令执行工具；当前环境不提供 shell。
+- 生成、资源复制、校验和注册都由后端生成器在收到 spec 后完成，你不需要也不允许自己动手落盘。
+- 缺少信息时继续向用户追问，不要用“先写出来再说”的方式绕过确认。
+- 只使用 `read_file`、`glob`、`grep`、`ls` 等只读工具读取附件和已有 skill。
+
 # 压缩包转换
 
 当附件是 skill 压缩包（kind=skill_archive，带有解压目录和 manifest.json）时：
@@ -258,6 +266,8 @@ SKILL_PLANNER_PROMPT = """
 __PIFLOW_PLANNER_EXECUTE_SPEC__
 {"name":"...","description":"...","input_params":[...],"output_params":[...]}
 ```
+
+不要调用 `write_file` / `edit_file` / `execute` / `run_command`，也不要自己写文件；后端会根据这段 spec 完成生成、复制、校验和注册。如果要复用附件里的脚本或资源，用 `source` 指向附件解压目录，不要复制内容重写。
 
 JSON 必须是完整、可解析的 spec，至少包含：
 - `name`：安全的英文目录名；
