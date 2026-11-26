@@ -35,7 +35,8 @@ from services.chemical_data_access.models import (
     NumericRange,
     PubChemDownloadRequest,
 )
-from services.corpus_connector_service import export_record_file, query_pubchem_records
+from services.corpus_connector_service import export_record_file, query_pubchem_records, CompoundSearchType, \
+    CompoundProperty
 from services.dataset_service import (
     create_dataset_sample_download,
     get_dataset_detail,
