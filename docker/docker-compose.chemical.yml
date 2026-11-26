@@ -1,0 +1,68 @@
+# 化工环境专用部署文件（交付化工团队 / 客户机器使用）。
+# 与 docker-compose.yml（piflow:2.0.2 老部署）互不影响，不要混用。
+#
+# 使用：
+#   docker compose -f docker-compose.chemical.yml up -d
+#
+# 可在同目录 .env 中覆盖以下变量：
+#   CHEMICAL_IMAGE  镜像名，默认 flow-deepagents-chemical:latest
+#   SRC_DIR         后端源码目录，默认 /home/erte/flow-deepagents
+#   GAUSSIAN_DIR    宿主机 Gaussian 安装目录，默认 /home/erte/gaussian
+#   DIST_DIR        前端 dist 目录，默认 /home/erte/chemical-dist
+
+services:
+  postgres:
+    # 与 docker-compose.yml 保持同一个镜像来源。
+    # 离线环境拉不到时，在能联网的机器上 `docker save postgres:15 | gzip > pg15.tar.gz`
+    # 再拷过来 `docker load`，然后把这里改成 postgres:15。
+    image: registry.cn-hangzhou.aliyuncs.com/cnic-piflow/postgres:15
+    container_name: chemical-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: piflow
+      POSTGRES_USER: piflow
+      POSTGRES_PASSWORD: piflow123
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U piflow -d piflow"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 10s
+    volumes:
+      - ./postgres-data-chemical:/var/lib/postgresql/data
+    # 数据库只在 compose 网络内使用，不映射宿主机端口，避免与已有 5432 冲突。
+    # 需要外部连接时再放开：
+    # ports:
+    #   - "5432:5432"
+
+  app:
+    image: ${CHEMICAL_IMAGE:-flow-deepagents-chemical:latest}
+    container_name: flow-deepagents-chemical
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      DASHSCOPE_API_KEY: ${DASHSCOPE_API_KEY:-}
+      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+      CSTCLOUD_API_KEY: ${CSTCLOUD_API_KEY:-}
+      DEEPSEEK_API_KEY: ${DEEPSEEK_API_KEY:-}
+      GLM_API_KEY: ${GLM_API_KEY:-}
+    ports:
+      - "5181:5174"   # 唯一入口：前端 + /api/piflow/v1 同源代理
+      - "8082:8081"   # 后端直连，仅调试用
+    volumes:
+      # 源码：容器内路径固定为 /opt/flow-deepagents
+      # （PYTHONPATH、nginx 配置软链都依赖这个路径，不能改）
+      - ${SRC_DIR:-/home/erte/flow-deepagents}:/opt/flow-deepagents
+      # Gaussian：挂到镜像 ENV 里写死的路径，无需额外覆盖变量。
+      # 宿主机 Gaussian 必须是已解压安装的目录（含 g16/ 和 scr/）。
+      - ${GAUSSIAN_DIR:-/home/erte/gaussian}:/data/chemdc/Gaussian
+      # 前端产物：预构建 dist，只读
+      - ${DIST_DIR:-/home/erte/chemical-dist}:/usr/share/nginx/html:ro
+      # 配置覆盖：
+      # database.yaml 的 host 为 postgres，正好是上面的服务名
+      # app.yaml / llm.yaml 避免用到仓库里指向内网的默认配置
+      - ./config/database.yaml:/opt/flow-deepagents/config/database.yaml:ro
+      - ./config/llm.yaml:/opt/flow-deepagents/config/llm.yaml:ro
+      - ./config/app.yaml:/opt/flow-deepagents/config/app.yaml:ro
