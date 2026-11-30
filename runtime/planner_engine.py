@@ -112,6 +112,15 @@ def _generate_planner_skill(spec: dict[str, Any], thread_id: str) -> dict[str, A
     return module.generate(spec, output_root, bool(spec.get("overwrite", False)), thread_id)
 
 
+def _marker_safe_length(text: str) -> int:
+    """Length of text that can be streamed without leaking a partial execute marker."""
+    limit = min(len(text), len(PLANNER_EXECUTE_SPEC_MARKER) - 1)
+    for size in range(limit, 0, -1):
+        if PLANNER_EXECUTE_SPEC_MARKER.startswith(text[-size:]):
+            return len(text) - size
+    return len(text)
+
+
 def _format_execution_result(result: dict[str, Any]) -> str:
     return "\n".join(
         part
@@ -560,6 +569,52 @@ class PlannerEngine:
             raise RuntimeError("planner agent is not initialized")
         return self.agent
 
+    _HISTORY_KEEP_MESSAGES = 10
+
+    async def _compact_thread_history(self, thread_id: str, user_id: str, request_id: str) -> None:
+        """Drop tool-call messages from the checkpoint so later turns stay small.
+
+        Only each earlier turn's user text and final answer matter to the planner;
+        keeping read_file results makes every later model call slower.
+        """
+        agent = self._require_agent()
+        config = self._config(thread_id, user_id)
+        try:
+            state = await agent.aget_state(config)
+            messages = list((getattr(state, "values", None) or {}).get("messages") or [])
+        except Exception:
+            log.warning("planner history inspection failed request_id=%s", request_id, exc_info=True)
+            return
+        if not messages:
+            return
+
+        stale = [
+            message
+            for message in messages
+            if getattr(message, "type", None) == "tool"
+            or (getattr(message, "type", None) == "ai" and getattr(message, "tool_calls", None))
+        ]
+        stale_ids = {id(message) for message in stale}
+        kept = [message for message in messages if id(message) not in stale_ids]
+        overflow = kept[: max(len(kept) - self._HISTORY_KEEP_MESSAGES, 0)]
+
+        remove_ids = [getattr(message, "id", None) for message in [*stale, *overflow]]
+        remove_ids = [message_id for message_id in remove_ids if message_id]
+        if not remove_ids:
+            return
+
+        from langchain_core.messages import RemoveMessage
+
+        try:
+            await agent.aupdate_state(
+                config,
+                {"messages": [RemoveMessage(id=message_id) for message_id in remove_ids]},
+            )
+        except Exception:
+            log.warning("planner history compaction failed request_id=%s", request_id, exc_info=True)
+            return
+        log.info("planner history compacted request_id=%s removed=%s", request_id, len(remove_ids))
+
     async def _reply_with_skill_context(self, reference: str, thread_id: str, user_id: str) -> str:
         """Let the planner interpret a skill-provided continuation without owning its policy."""
         events: list[Any] = []
@@ -643,6 +698,7 @@ class PlannerEngine:
 
         if not answer:
             answer = "未收到可执行的 skill 规格，请重新确认生成请求。"
+        await self._compact_thread_history(thread_id, user_id, request_id)
         # PlannerEngine intentionally does not persist planner chats.
         # save_message(user_id, thread_id, "assistant", answer)
         log.info("planner request finished request_id=%s answer_chars=%s", request_id, len(answer))
@@ -663,6 +719,7 @@ class PlannerEngine:
         agent = self._require_agent()
         started = time.time()
         latest_answer = ""
+        emitted_answer = ""
         latest_reasoning = ""
         token_usage = None
         update_events: list[Any] = []
@@ -727,14 +784,23 @@ class PlannerEngine:
                 latest_answer,
                 _message_content_text(getattr(response, "content", "")),
             )
-            if answer_delta and PLANNER_EXECUTE_SPEC_MARKER not in latest_answer:
-                yield {
-                    "type": "message_delta",
-                    "request_id": request_id,
-                    "delta": answer_delta,
-                    "content": latest_answer,
-                    "node": metadata.get("langgraph_node") if isinstance(metadata, dict) else None,
-                }
+            if not answer_delta or PLANNER_EXECUTE_SPEC_MARKER in latest_answer:
+                continue
+
+            # Withhold a trailing fragment that may grow into the execute marker,
+            # so the control token never reaches the UI.
+            safe_content = latest_answer[:_marker_safe_length(latest_answer)]
+            visible_delta = safe_content[len(emitted_answer):]
+            if not visible_delta:
+                continue
+            emitted_answer = safe_content
+            yield {
+                "type": "message_delta",
+                "request_id": request_id,
+                "delta": visible_delta,
+                "content": safe_content,
+                "node": metadata.get("langgraph_node") if isinstance(metadata, dict) else None,
+            }
 
         if not latest_answer and update_events:
             latest_answer, fallback_usage = _extract_final_response(update_events)
@@ -785,6 +851,7 @@ class PlannerEngine:
 
         # PlannerEngine intentionally does not persist planner chats.
         # save_message(user_id, thread_id, "assistant", latest_answer)
+        await self._compact_thread_history(thread_id, user_id, request_id)
         yield {
             "type": "done",
             "request_id": request_id,

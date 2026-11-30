@@ -5,7 +5,7 @@ import uuid
 from pathlib import Path
 from typing import Any
 
-from fastapi import HTTPException, Request, APIRouter, File, Form, UploadFile
+from fastapi import Depends, HTTPException, Request, APIRouter, File, Form, UploadFile
 from pydantic import BaseModel
 from starlette.responses import StreamingResponse
 
@@ -17,6 +17,7 @@ from runtime.engine import AgentEngine
 from runtime.planner_engine import PlannerEngine, save_planner_attachment
 from runtime.workspace_manager import WorkspaceManager
 from services.dataspace_source_service import check_dataspace_source_file
+from security.auth_dependency import get_optional_current_user
 
 router = APIRouter(tags=["Chat & Sessions"])
 log = logging.getLogger("flow.api")
@@ -241,13 +242,12 @@ async def chat(req: ChatRequest, request: Request):
 
 @router.post("/planner/upload")
 async def planner_upload(
-    user_id: str = Form(...),
     thread_id: str = Form(...),
     file: UploadFile = File(...),
+    user_id: str = Form(""),
+    current_user: dict[str, Any] | None = Depends(get_optional_current_user),
 ):
-    normalized_user_id = user_id.strip()
-    if not normalized_user_id:
-        raise HTTPException(status_code=400, detail="user_id is required")
+    normalized_user_id = (current_user or {}).get("user_id") or user_id.strip() or "default_user"
 
     content = await file.read()
     try:

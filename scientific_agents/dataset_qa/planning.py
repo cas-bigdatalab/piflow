@@ -4,7 +4,8 @@ Plans contain only intent, parameters and source pointers. Receipts remain in th
 existing operations ledger; neither a planner nor a review can invent success.
 """
 from copy import deepcopy
-from typing import Annotated, Literal
+import json
+from typing import Annotated, Any, Literal
 
 from jsonschema import Draft202012Validator
 from pydantic import BaseModel, ConfigDict, Field, model_validator
@@ -21,12 +22,64 @@ class Contract(BaseModel):
     model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
 
 
+class SourceRequirements(Contract):
+    """Explicit source constraints; unspecified dimensions retain selected data."""
+    criteria: dict[str, Any] | None = Field(...,
+        description="Explicit query constraints for the selected source. Each supplied parameter must match its complete value; omitted parameters are retained. Null adds no query constraint.")
+    fields: list[Annotated[str, Field(min_length=1, max_length=200)]] | None = Field(..., max_length=256,
+        description="Explicit complete field selection, if requested. Null retains the selected source fields without an additional constraint.")
+
+    @model_validator(mode="before")
+    @classmethod
+    def finite_json(cls, value):
+        if isinstance(value, cls):
+            return value
+        try:
+            encoded = json.dumps(value, ensure_ascii=False, allow_nan=False, separators=(",", ":"))
+        except (TypeError, ValueError, RecursionError) as exc:
+            raise ValueError("Source requirements must be finite JSON.") from exc
+        if len(encoded) > 6000:
+            raise ValueError("Source requirements exceed the bounded intent contract.")
+        pending = [value]
+        while pending:
+            item = pending.pop()
+            if isinstance(item, dict):
+                if any(not isinstance(key, str) for key in item):
+                    raise ValueError("Source requirement keys must be strings.")
+                pending.extend(item.values())
+            elif isinstance(item, list):
+                pending.extend(item)
+            elif item is not None and not isinstance(item, (str, int, float, bool)):
+                raise ValueError("Source requirements must contain only JSON values.")
+        return value
+
+    @model_validator(mode="after")
+    def distinct_fields(self):
+        if self.fields is not None:
+            self.fields = list(dict.fromkeys(self.fields))
+        return self
+
+    def __eq__(self, other):
+        if not isinstance(other, SourceRequirements):
+            return NotImplemented
+        return same_identity(self.model_dump(), other.model_dump())
+
+    def refines(self, previous: "SourceRequirements") -> bool:
+        """Allow added constraints without erasing or changing accepted values."""
+        return ((not previous.criteria or self.criteria is not None and all(
+            key in self.criteria and same_identity(self.criteria[key], value)
+            for key, value in previous.criteria.items()))
+            and (previous.fields is None or same_identity(self.fields, previous.fields)))
+
+
 class CallIntent(Contract):
     """Requested operation, separate from the selected tool's capabilities."""
     operation: str | None = Field(default=None, min_length=1, max_length=80,
         description="Requested operation from advertised capability operations, e.g. export for representation-only conversion; filtering is a different operation.")
     output_format: str | None = Field(default=None, min_length=1, max_length=40,
         description="User-requested output format; preserve it when choosing or correcting a tool.")
+    source_requirements: SourceRequirements | None = Field(default=None,
+        description="Explicit current source constraints for an export. Use null dimensions for pure format conversion; preserve constraints already declared during this request.")
 
 
 class Check(Contract):
@@ -118,11 +171,14 @@ class FromStep(Contract):
 
 class Invocation(CallIntent):
     key: Key
+    goal: Key | None = Field(default=None,
+        description="Existing supplied goal ID when this step continues that goal. Omit when the matching goal is unique; never invent an ID or reuse it for an independent fresh outcome.")
     tool: str = Field(min_length=1, max_length=200)
     arguments: dict = Field(default_factory=dict)
     fresh: bool = Field(default=False, description="True only for an explicitly independent fresh execution. Random/non-idempotent tools are never coalesced.")
     object: str | FromStep | None = Field(default=None, description="Supplied handle or dependency object pointer; resolve ambiguity first.")
-    inputs: dict[str, FromStep] = Field(default_factory=dict, max_length=16)
+    inputs: dict[str, FromStep] = Field(default_factory=dict, max_length=16,
+        description="Exact value dependencies. Scalar parameters need scalar result paths; use object for a source record whose identifiers are runtime-bound.")
     depends_on: list[Key] = Field(default_factory=list, max_length=16)
 
     def dependencies(self):
@@ -206,10 +262,14 @@ def validate_revision(previous, plan):
     steps = {step.key: step for step in plan.steps}
     for step in old.steps:
         current_step = steps.get(step.key)
-        if current_step is not None and any(getattr(step, field) is not None
+        if current_step is None and step.source_requirements is not None:
+            raise QAError("invalid_parameters", "计划修订须保留已声明来源要求的步骤标识", detail={"step": step.key})
+        if current_step is not None and (any(getattr(step, field) is not None
                 and getattr(current_step, field) != getattr(step, field)
-                for field in ("operation", "output_format")):
-            raise QAError("invalid_parameters", "计划修订须保留已声明的操作目的和输出格式", detail={"step": step.key})
+                for field in ("operation", "output_format"))
+                or step.source_requirements is not None and (current_step.source_requirements is None
+                    or not current_step.source_requirements.refines(step.source_requirements))):
+            raise QAError("invalid_parameters", "计划修订须保留已声明的操作目的和输出格式，以及来源要求", detail={"step": step.key})
     current = {outcome.key: outcome for outcome in plan.outcomes}
     for outcome in old.outcomes:
         value = current.get(outcome.key)
@@ -218,6 +278,23 @@ def validate_revision(previous, plan):
                 or not all(check in value.checks for check in outcome.checks)
                 or not all(check in value.targets for check in outcome.targets)):
             raise QAError("invalid_parameters", "计划修订须保留尚需交付的成果及原有要求")
+
+
+def plan_decision(saved=None, *, planning=False):
+    """Describe the next semantic decision; validation and dispatch stay in code."""
+    if saved:
+        revision = saved["revision"]
+        if saved.get("reviewed") != revision:
+            return {"phase": "review", "revision": revision,
+                "next_action": {"name": "review_plan", "arguments": {
+                    "revision": revision, "covered": [item["key"] for item in saved["spec"]["outcomes"]]}},
+                "guidance": "Compare this plan with the current request. Confirm only if scope and constraints match; otherwise revise remember.plan. Saving again does not confirm it."}
+        return {"phase": "execute", "revision": revision,
+            "guidance": "Runtime schedules ready steps from this reviewed plan; no repeated registration is needed."}
+    if planning:
+        return {"phase": "plan", "next_action": {"name": "remember", "field": "plan"},
+            "guidance": "Submit the required tool steps in remember.plan. Goals alone do not provide executable arguments or dependencies."}
+    return None
 
 
 def plan_view(saved, operations):
@@ -235,6 +312,7 @@ def plan_view(saved, operations):
         # compile_workflow on revision; models need not copy runtime bookkeeping.
         editable.append(value)
     return {"revision": saved["revision"], "reviewed": saved.get("reviewed") == saved["revision"],
+        "decision": plan_decision(saved),
         "outcomes": [outcome.model_dump() for outcome in plan.outcomes],
         "editable": {"steps": editable},
         "step_status": {step.key: (operations.get(saved["operations"][step.key]) or {}).get("state", "pending")
@@ -250,7 +328,7 @@ def plan_input(value):
     if not isinstance(value, dict):
         return value
     value = deepcopy(value)
-    observations = {"revision", "reviewed", "acceptance", "decisions", "step_status"}
+    observations = {"revision", "reviewed", "acceptance", "decision", "decisions", "step_status"}
     if "editable" in value and set(value) <= observations | {"editable", "outcomes"}:
         value = value["editable"]
     if not isinstance(value, dict):

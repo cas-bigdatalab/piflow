@@ -5,6 +5,7 @@ from contextlib import AsyncExitStack, asynccontextmanager
 from copy import deepcopy
 from dataclasses import dataclass, field, replace
 from hashlib import sha256
+import json
 import logging
 from pathlib import Path
 import re
@@ -38,7 +39,8 @@ def transient(error, depth=0):
 
 
 def terms(text):
-    words = re.findall(r"[a-z0-9_]+|[^\W\d_]+", str(text).casefold())
+    # Keep ASCII identifiers intact even when adjacent to non-ASCII text.
+    words = re.findall(r"[a-z0-9_]+|[^\W\d_a-z]+", str(text).casefold())
     result = set(words)
     for word in words:
         if any(ord(c)>127 for c in word):
@@ -75,6 +77,22 @@ class Tool:
     @property
     def title(self):
         return str(self.annotations.get("title") or self.name)[:200]
+
+    @property
+    def plan_signature(self):
+        """Stable schema and adapter identity for saved plan restoration."""
+        from .capabilities import profile
+        descriptor = profile(self).model_dump(exclude={"label", "name_paths"})
+        if descriptor.get("artifact") and descriptor["artifact"].get("kind") == "record_resource":
+            # The original resource kind was implicit. An additive file kind
+            # must not invalidate saved plans for unchanged record tools.
+            descriptor["artifact"].pop("kind")
+        value = {"schema": self.schema,
+            "annotations": {key: self.annotations.get(key) for key in
+                ("readOnlyHint", "destructiveHint", "idempotentHint", "openWorldHint")},
+            "qa": descriptor}
+        return sha256(json.dumps(value, sort_keys=True, ensure_ascii=False,
+            separators=(",", ":"), allow_nan=False).encode()).hexdigest()
 
     def definition(self):
         if self._definition is not None:
@@ -232,12 +250,14 @@ class ToolSession:
     def __init__(self, gateway, servers, stack):
         self.gateway, self.servers, self.stack = gateway, servers, stack
         self.clients, self.connections, self.loaded = {}, {}, OrderedDict()
+        self.plan_pins = {}
         self.connection_errors, self.discovery_errors = {}, {}
         self.connection_locks, self.discovery_locks = {}, {}
         self.definition_errors = {}
         self.limits = gateway.limits
         self.request_query = ""
         self.request_resources = ()
+        self.disclosed = {}
 
     async def retry(self, error, attempt, deadline, server, phase):
         if (attempt>=self.limits.transport_retries or not transient(error)
@@ -265,7 +285,9 @@ class ToolSession:
         result = {"items": [{"name": n, "description": self.servers[n].description[:300]} for n in page]}
         for row in result["items"]:
             groups = {}
-            for tool in self.cached_tools(row["name"]) or []:
+            catalogue = self.cached_tools(row["name"])
+            row["discovered"] = catalogue is not None
+            for tool in catalogue or []:
                 routing = profile(tool).routing
                 if routing:
                     group = groups.setdefault(routing.group, routing.model_dump())
@@ -275,6 +297,60 @@ class ToolSession:
                 row["groups"] = list(groups.values())
         if offset+len(page)<len(names):
             result["next_offset"] = offset+len(page)
+        return result
+
+    def relevant_servers(self, query=None):
+        """Rank configured authority descriptions independently of cache warmth.
+
+        With no lexical evidence, expose the directory rather than pretending
+        that whatever happened to be cached covers the current request.
+        """
+        wanted = terms(self.request_query if query is None else query)
+        scores = {name: len(wanted & terms(name+" "+spec.description))
+            for name, spec in self.servers.items()}
+        matching = [name for name in self.servers if scores[name] > 0]
+        return sorted(matching or self.servers, key=lambda name: -scores[name])
+
+    def discovery_status(self, *, limit=None):
+        """Coverage is disclosed relevant definitions, not a nonempty cache.
+
+        This is a conservative navigation aid. It cannot establish that a tool
+        actually meets the user's intent, which remains a model decision.
+        """
+        from .routing import relevance, select_tools
+
+        checked, pending, unavailable = [], [], []
+        for server in self.relevant_servers():
+            if server in self.discovery_errors:
+                unavailable.append(server)
+                continue
+            cached = self.cached_tools(server)
+            if cached is None:
+                pending.append({"server": server})
+                continue
+            # Offsets share load()'s full ordering, including rejected entries.
+            # Otherwise a rejected definition before a valid one can send the
+            # next discovery request back to the same page indefinitely.
+            catalogue = select_tools([*cached, *self.definition_errors.get(server, [])],
+                self.request_query, resources=self.request_resources)
+            valid = [tool for tool in catalogue if isinstance(tool, Tool)]
+            relevant = [tool for tool in valid if relevance(tool, self.request_query)] or valid
+            missing = [tool for tool in relevant if self.disclosed.get(tool.alias) != tool]
+            if missing:
+                pending.append({"server": server, "next_offset": catalogue.index(missing[0])})
+            elif self.definition_errors.get(server):
+                unavailable.append(server)
+            else:
+                checked.append(server)
+        result = {"checked_servers": checked, "pending": pending,
+            "unavailable_servers": unavailable, "complete": not pending and not unavailable}
+        if limit is not None:
+            # Compute coverage before bounding the model-facing directory. Keep
+            # identifiers whole; omitted rows remain available via navigation.
+            result.update(checked_total=len(checked), pending_total=len(pending),
+                unavailable_total=len(unavailable), details_tool="list_mcp_servers")
+            for key in ("checked_servers", "pending", "unavailable_servers"):
+                result[key] = result[key][:max(0, limit)]
         return result
 
     async def client(self, server):
@@ -411,12 +487,86 @@ class ToolSession:
             raise error
         return tools
 
+    def _plan_budget(self, tools):
+        tools = list(tools)
+        reason = ("tool_budget" if len(tools)>self.limits.max_tools else
+            "schema_budget" if len(encode([tool.definition() for tool in tools]))>self.limits.schema_chars else None)
+        if reason:
+            raise QAError("invalid_parameters", "计划所需能力超过当前加载预算，尚未执行", detail={
+                "reason": reason, "phase": "plan_validation", "dispatched": False,
+                "guidance": "Keep the accepted plan intact and reduce the capabilities required by the proposed revision."})
+
+    def protect_plan(self, names):
+        """Commit a bounded working set only after a plan has passed validation."""
+        from .capabilities import resolve_tool
+
+        selected = {}
+        for name in names:
+            tool = resolve_tool(name, self.loaded)
+            tool = self.plan_pins.get(tool.alias, tool)
+            if tool.server not in self.servers or not self.gateway.allows(tool):
+                raise QAError("tool_not_available", "当前助手未开放此工具", 403)
+            selected[tool.alias] = tool if tool._definition is not None else checked_tool(tool)
+        self._plan_budget(selected.values())
+        manifest = [{"server": tool.server, "name": tool.name, "signature": tool.plan_signature}
+            for tool in selected.values()]
+        pins = deepcopy(selected)
+        # Separate snapshots keep incidental schema mutation from changing an
+        # accepted plan. No server-wide cache or another task's pins are changed.
+        self.loaded.update(deepcopy(pins))
+        self.plan_pins = pins
+        return manifest
+
+    async def restore_plan(self, saved):
+        """Restore a saved working set without replaying any execution receipt."""
+        from .capabilities import resolve_tool
+
+        if not saved:
+            self.plan_pins = {}
+            return
+        names = [step["tool"] for step in saved["spec"]["steps"]]
+        manifest = saved.get("tool_definitions")
+        if manifest is None:
+            # Old receipts retain their existing loaded-tool requirement.
+            self.protect_plan(names)
+            return
+        current = [{"server": tool.server, "name": tool.name, "signature": tool.plan_signature}
+            for tool in self.plan_pins.values()]
+        if current == manifest and all(alias in self.loaded for alias in self.plan_pins):
+            return
+        catalogues, selected = {}, {}
+        for entry in manifest:
+            server = entry["server"]
+            if server not in catalogues:
+                catalogues[server] = await self.tools(server)
+            tool = next((tool for tool in catalogues[server] if tool.name == entry["name"]), None)
+            if tool is None or tool.plan_signature != entry["signature"]:
+                raise QAError("invalid_parameters", "计划所需能力已变化，请重新核对计划，尚未执行", detail={
+                    "server": server, "tool": entry["name"], "phase": "plan_restore", "dispatched": False,
+                    "guidance": "Review the changed capability before continuing; preserve completed receipts and do not replay successful steps."})
+            selected[tool.alias] = tool
+        if {resolve_tool(name, selected).alias for name in names} != set(selected):
+            raise QAError("invalid_parameters", "计划能力清单与步骤不一致，尚未执行")
+        self._plan_budget(selected.values())
+        # Validate the complete restored set before changing either the visible
+        # catalogue or its protection. Unrelated older entries may be evicted.
+        proposed = OrderedDict((alias, tool) for alias, tool in self.loaded.items() if alias not in selected)
+        proposed.update(deepcopy(selected))
+        while (len(proposed)>self.limits.max_tools
+                or len(encode([tool.definition() for tool in proposed.values()]))>self.limits.schema_chars):
+            proposed.pop(next(alias for alias in proposed if alias not in selected))
+        self.loaded.clear()
+        self.loaded.update(proposed)
+        self.plan_pins = deepcopy(selected)
+
     def include(self, page):
         loaded = []
         evictions, admitted = {}, set()
         for tool in page:
             if tool.server not in self.servers or not self.gateway.allows(tool):
                 continue
+            if tool.alias in self.plan_pins:
+                tool = deepcopy(self.plan_pins[tool.alias])
             if tool._definition is None:
                 try:
                     tool = checked_tool(tool)
@@ -436,7 +586,14 @@ class ToolSession:
                 reason = "tool_budget" if len(self.loaded)>self.limits.max_tools else "schema_budget"
                 # Ranked pages arrive best first. Preserve earlier admissions
                 # from this page; LRU eviction applies only to older pages.
-                alias = next((value for value in self.loaded if value not in admitted), tool.alias)
+                alias = next((value for value in self.loaded
+                    if value not in admitted and value not in self.plan_pins), None)
+                if alias is None:
+                    alias = next((value for value in reversed(self.loaded) if value not in self.plan_pins), None)
+                if alias is None:
+                    raise QAError("invalid_parameters", "当前计划所需能力超过加载预算，已保留其定义", detail={
+                        "reason": reason, "phase": "plan_validation", "dispatched": False,
+                        "guidance": "Restore the accepted plan's loading budget before continuing; its definitions cannot be evicted."})
                 self.loaded.pop(alias)
                 evictions[alias] = reason
             if tool.alias in self.loaded:
@@ -448,6 +605,13 @@ class ToolSession:
         if omitted:
             result["not_loaded"] = omitted
             result["hint"] = "部分能力超过加载预算；请缩小query或limit后重新加载所需能力。"
+            if self.plan_pins:
+                result["protected_tools"] = list(self.plan_pins)
+                result["hint"] = "当前计划所需能力已保留；其余能力超过加载预算，请缩小加载范围或修订计划。"
+        for item in result["items"]:
+            if not item.get("error") and item["name"] in self.loaded:
+                tool = self.loaded[item["name"]]
+                self.disclosed[tool.alias] = tool
         return result
 
     def prime(self, query, references=(), *, resources=()):
@@ -455,17 +619,25 @@ class ToolSession:
         candidates = [tool for server in self.servers for tool in self.cached_tools(server) or []]
         recent = {(ref.get("server"), ref.get("name")) for ref in references if isinstance(ref, dict)}
         from .routing import select_tools
-        candidates = select_tools(candidates, query, recent=recent, resources=resources)
+        candidates = select_tools(candidates, query, recent=recent, resources=resources, source_scope=True)
         return self.include(candidates[:min(4, self.limits.max_tools)])
 
     async def prepare(self, query, references=(), *, resources=()):
         """Use cached schemas, or discover one unambiguous configured service.
 
-        Multiple services retain on-demand routing. No fan-out, business call,
-        additional model request, or retry policy is introduced by preparation.
+        Multiple services retain on-demand routing, except a uniquely matching
+        advertised service can be prepared without an additional model turn.
+        A warm unrelated service must not prevent that lookup. No fan-out or
+        business execution is performed here.
         """
         self.request_query = query
         self.request_resources = tuple(resources)
+        related = self.relevant_servers(query)
+        if len(related) == 1 and self.cached_tools(related[0]) is None:
+            try:
+                await self.tools(related[0])  # Discover once; prime chooses the initial definitions.
+            except QAError:
+                pass  # Keep isolated discovery feedback and other services usable.
         self.prime(query, references, resources=resources)
         if not self.loaded and len(self.servers)==1:
             try:
@@ -477,7 +649,7 @@ class ToolSession:
         from .routing import select_tools
         query = query or self.request_query
         catalogue = select_tools([*await self.tools(server), *self.definition_errors.get(server, [])], query,
-            group=group, resources=self.request_resources)
+            group=group, resources=self.request_resources, source_query=self.request_query or query)
         page = catalogue[offset:offset+limit]
         result = self.include(item for item in page if isinstance(item, Tool))
         result["items"].extend(deepcopy(item) for item in page if isinstance(item, dict))
@@ -501,6 +673,9 @@ class ToolSession:
             raise QAError("tool_not_loaded", "工具未加载，请先发现并加载相应定义")
         if tool.server not in self.servers or not self.gateway.allows(tool):
             raise QAError("tool_not_available", "当前助手未开放此工具", 403)
+        if alias in self.plan_pins:
+            tool = deepcopy(self.plan_pins[alias])
+            self.loaded[alias] = tool
         from jsonschema import ValidationError
 
         try:
@@ -531,7 +706,20 @@ class ToolSession:
                 # Evolving the compiled validator retains the ORIGINAL local
                 # reference resolver ($defs, anchors and recursive schemas).
                 validator = validator.evolve(schema=known)
-            validator.validate(arguments)
+            try:
+                validator.validate(arguments)
+            except ValidationError:
+                from .arguments import normalize_numbers
+                normalized = normalize_numbers(arguments, validator.schema)
+                if normalized == arguments:
+                    raise
+                # Commit only after the full contract accepts the candidate.
+                # Preflight, dispatch and execution receipts share these values.
+                validator.validate(normalized)
+                if len(encode(normalized)) > self.limits.context_chars:
+                    raise QAError("invalid_parameters", "工具参数超过运行预算")
+                arguments.clear()
+                arguments.update(normalized)
         except ValidationError as exc:
             actual_type = next((name for name in ("null", "boolean", "integer", "number", "string", "array", "object")
                 if validator.TYPE_CHECKER.is_type(exc.instance, name)), "unknown")

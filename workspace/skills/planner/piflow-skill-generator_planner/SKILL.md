@@ -98,6 +98,16 @@ tag: 智能处理
 
 安装依赖或配置前置环境时，若不明确安装的流程或操作，需要调用网络工具获取安装指南或官方文档，或者直接调用搜索查询安装步骤，不要假设已经知道如何安装或配置。
 
+## 运行环境约束（planner 专用）
+
+本 skill 运行在算子生成器（planner）中，宿主环境不提供 shell，也不允许模型直接写文件：
+
+- 不要调用 `write_file` / `edit_file`，不要调用 `execute` / `run_command`；
+- 不要执行 `generate_piflow_skill.py`、`validate_piflow_skill.py`、`py_compile` 或任何冒烟测试；
+- 生成、资源复制、校验和注册都由后端生成器在收到 spec 后完成；
+- 你的唯一交付物是 `__PIFLOW_PLANNER_EXECUTE_SPEC__` 加一个完整 JSON spec；
+- 下文“命令”“自测引导”“三层调用模型”等章节只用于理解生成器能力，不要真的执行。
+
 ## 路径规则
 
 deepagent 的虚拟文件环境以 `workspace` 为根。生成的技能必须放在 `skills/generated/<skill-name>`（相对于 workspace 根），这样 PiFlow 才能发现。
@@ -233,6 +243,7 @@ skill-name/
 推荐使用 UTF-8 JSON spec：
 
 - `name`：必填，技能目录名和 frontmatter 名称，使用大驼峰命名（如 `MetaTagAggregator`）。
+- `name_zh`：必填，技能中文显示名，会写入 `SKILL.md` frontmatter 和 `skill.json`，并被注册到数据库；缺失时技能列表里的中文名为空。不要留空，也不要直接复用英文 `name`。
 - `title`：可选，正文标题和 UI 显示名的候选值。
 - `description`：必填，技能能力说明。仅在用户明确要求生成/保存 skill，或任务完成后需要沉淀成功流程时描述 skill 生成能力；不要把宽泛的数据处理诉求直接写成触发词。
 - `description`：必填，技能能力说明。描述用户如何显式触发此 skill，不要把宽泛的数据处理诉求写成默认优先入口。
@@ -257,6 +268,8 @@ skill-name/
 - `rewrite_followup_hint`：可选；用于在生成结果中覆盖默认的改写 follow-up 提示语。
 
 ## 命令
+
+以下命令由后端生成器执行，planner 不直接运行；planner 只需输出完整 spec，不要尝试调用 shell。
 
 一键生成并注册技能：
 
@@ -343,6 +356,7 @@ python scripts/validate_piflow_skill.py skills/<skill-name> --mode files-only
 ```json
 {
   "name": "CleanExampleTransformer",
+  "name_zh": "示例文本清洗算子",
   "title": "Clean Example Transformer",
   "description": "清理文本中的示例片段。",
   "version": "1.0.0",
@@ -410,6 +424,8 @@ python scripts/validate_piflow_skill.py skills/<skill-name> --mode files-only
 >>  一次性任务叙述。用户要求“总结今天的市场”或“分析这个 PR”，并不构成一个值得创建技能的工作类别。
 
 ## 自测引导
+
+> planner 环境无法执行命令：以下自测由后端生成器或人工在部署环境完成。planner 侧只做只读检查（`read_file` 回读 spec 依赖的文件），不要运行 `py_compile` 或脚本。
 
 除 `validate_piflow_skill.py` 外，生成中等及以上复杂度 skill 时，至少执行以下自测：
 

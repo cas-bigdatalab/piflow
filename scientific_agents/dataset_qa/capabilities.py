@@ -13,9 +13,9 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from .contracts import QAError
 from .context import pointer_tokens, same_identity
 from .references import at_path, identifier_in_request
-from .search import SearchProfile, TaskDirective
+from .search import DEFAULT_SEARCH_POLICY, SearchProfile, task_schema
 from .resource_index.model import DirectorySpec
-from .planning import ResultContract
+from .planning import Check, ResultContract
 from .routing import Routing
 from .artifacts import ArtifactSpec
 
@@ -23,9 +23,10 @@ from .artifacts import ArtifactSpec
 PROFILES = {
     ("piflow-corpus", "search_corpus_datasets"): {"label": "候选数据集", "collection": "/items", "search": {
         "query": "query", "page": "page", "page_size": "page_size", "total": "/pagination/total",
-        "identity": ["/cstr", "/id"], "opaque_filters": ["field", "subject", "title"]}},
+        "identity": ["/cstr", "/id"], "opaque_filters": ["field", "subject", "title"],
+        "policy": DEFAULT_SEARCH_POLICY.model_dump()}},
     ("piflow-corpus", "get_corpus_dataset_detail"): {"label": "数据集详情", "atomic": True, "object": "", "bind": {"cstr": ["/cstr", "/raw/cstr"]}},
-    ("piflow-corpus", "get_corpus_dataset_directory"): {"label": "数据预览", "atomic": True,
+    ("piflow-corpus", "get_corpus_dataset_directory"): {"label": "目录结构", "atomic": True,
         "bind": {"cstr": ["/cstr", "/raw/cstr"]}, "directory": {
             "identity": ["cstr"], "parent": "file_id", "nodes": ["/data", "/data/data"],
             "node_id": "/fileId", "name": "/name", "is_file": "/isFile", "download_url": "/downloadUrl",
@@ -56,8 +57,14 @@ class Profile(BaseModel):
     label: str | None = Field(default=None, min_length=1, max_length=80,
         description="User-facing capability name, independent of execution diagnostics.")
     bind: dict[str, list[str]] = Field(default_factory=dict, max_length=16)
+    input_checks: list[Check] = Field(default_factory=list, max_length=16,
+        description="Optional checks on the complete selected record, including accepted record types or identifier namespaces. Not inferred from routing or service names.")
+    identity_paths: list[str] = Field(default_factory=list, max_length=8,
+        description="Additional record fields distinguishing identity, such as a database namespace. All must agree before distinct references can share an outcome.")
     collection: str | None = None
     object: str | None = None
+    name_paths: list[str] = Field(default_factory=list, max_length=8,
+        description="Name field JSON Pointers relative to each declared object or collection record.")
     atomic: bool = False
     plan_required: bool = False
     search: SearchProfile | None = None
@@ -73,7 +80,7 @@ def profile(tool):
     value = metadata.get("qa", PROFILES.get((tool.server, tool.name), {})) if isinstance(metadata, dict) else {}
     try:
         result = Profile.model_validate(value)
-    except ValidationError as exc:
+    except (ValidationError, QAError) as exc:
         raise QAError("invalid_schema", "服务的对象绑定定义无效", 502) from exc
     properties = tool.schema.get("properties", {})
     if result.artifact:
@@ -103,7 +110,9 @@ def profile(tool):
                 raise QAError("invalid_schema", "结果校验的参数不在工具定义中", 502)
             for path in [*result.result.target_paths, *result.result.argument_paths.values()]:
                 pointer_tokens(path)
-        for path in [result.collection, result.object, *(path for paths in result.bind.values() for path in paths)]:
+        for path in [result.collection, result.object, *result.name_paths, *result.identity_paths,
+                *(check.path for check in result.input_checks),
+                *(path for paths in result.bind.values() for path in paths)]:
             if path is not None:
                 pointer_tokens(path)
         if result.search:
@@ -127,6 +136,14 @@ def resolve_tool(name, loaded):
     return matches[0]
 
 
+def export_operation(descriptor, intent=None):
+    """Representation-only semantics come from the declared capability/intent."""
+    intent = intent.model_dump() if isinstance(intent, BaseModel) else intent or {}
+    return bool(descriptor.artifact and descriptor.artifact.consume and descriptor.routing
+        and "export" in descriptor.routing.operations
+        and (intent.get("operation") == "export" or descriptor.routing.operations == ["export"]))
+
+
 def validate_intent(tool, intent, arguments=None):
     """Check a declared operation against its adapter, independent of tool names.
 
@@ -139,6 +156,11 @@ def validate_intent(tool, intent, arguments=None):
     descriptor = profile(tool)
     operation, fmt = intent.get("operation"), intent.get("output_format")
     routing = descriptor.routing
+    if (descriptor.artifact and descriptor.artifact.consume and routing
+            and "export" in routing.operations and len(routing.operations) > 1 and not operation):
+        raise QAError("invalid_parameters", "此能力提供多种数据操作，请先明确本轮操作", detail={
+            "field": "operation", "supported_operations": routing.operations, "dispatched": False,
+            "guidance": "Declare the requested operation. Representation-only export must preserve source selection; transformations use their own declared operation."})
     if operation and (not routing or operation not in routing.operations):
         raise QAError("invalid_parameters", "所选能力与本轮操作要求不一致，尚未执行", detail={
             "operation": operation, "supported_operations": routing.operations if routing else [],
@@ -183,8 +205,15 @@ def adapted(tool):
 
 def request_identifiers(tool, arguments, message):
     """Return only explicitly supplied bound IDs with complete input evidence."""
+    def supplied(key):
+        value = arguments[key]
+        if isinstance(value, list):
+            # Batch identifiers require provenance for EVERY member. Parsing
+            # separators or synthesizing values remains outside the runtime.
+            return bool(value) and all(identifier_in_request(item, message, key) for item in value)
+        return identifier_in_request(value, message, key)
     return {key: arguments[key] for key in profile(tool).bind
-        if key in arguments and identifier_in_request(arguments[key], message, key)}
+        if key in arguments and supplied(key)}
 
 
 def identifiers_from_request(tool, arguments, message):
@@ -193,36 +222,140 @@ def identifiers_from_request(tool, arguments, message):
     return bool(binding) and set(request_identifiers(tool, arguments, message))==set(binding)
 
 
+def directive_schema(descriptor, policy=None):
+    """One task contract for advertised native calls and runtime validation."""
+    task = task_schema(policy or (descriptor.search.policy if descriptor.search else None))
+    definitions = task.pop("$defs", {})
+    if (descriptor.artifact and descriptor.artifact.consume and descriptor.routing
+            and "export" in descriptor.routing.operations):
+        field = task["properties"]["source_requirements"]
+        for variant in field.get("anyOf", []):
+            if variant.get("$ref") == "#/$defs/SourceRequirements":
+                variant.clear()
+                variant.update(deepcopy(definitions["SourceRequirements"]))
+    else:
+        task["properties"].pop("source_requirements", None)
+    if descriptor.search:
+        task["required"].extend(["keywords", "original_keywords"])
+    else:
+        for key in ("keywords", "original_keywords"):
+            task["properties"].pop(key, None)
+    # Generated display titles repeat the field names in every tool. Keep all
+    # semantic descriptions and validation rules without that context overhead.
+    task.pop("title", None)
+    for field in task["properties"].values():
+        field.pop("title", None)
+    return task
+
+
+def model_input_schema(original):
+    """Express simple optional null defaults through omission in model input only."""
+    from jsonschema import Draft202012Validator
+
+    schema = deepcopy(original)
+    complex_keys = {"$ref", "$dynamicRef", "allOf", "oneOf", "if", "then", "else", "not",
+        "dependentRequired", "dependentSchemas", "dependencies"}
+    if not isinstance(schema, dict) or (complex_keys | {"anyOf", "minProperties", "patternProperties"}) & schema.keys():
+        return schema
+    required = set(schema.get("required", []))
+    for name, field in schema.get("properties", {}).items():
+        if (name in required or name.startswith("__qa_") or not isinstance(field, dict)
+                or "default" not in field or field["default"] is not None
+                or "const" in field or "enum" in field):
+            continue
+        pending, complex_field = [field], False
+        while pending:
+            item = pending.pop()
+            if isinstance(item, dict):
+                complex_field |= bool(complex_keys & item.keys())
+                pending.extend(item.values())
+            elif isinstance(item, list):
+                pending.extend(item)
+        if complex_field:
+            continue
+        candidate = deepcopy(field)
+        types = candidate.get("type")
+        if isinstance(types, list) and "null" in types and any(value != "null" for value in types):
+            candidate["type"] = [value for value in types if value != "null"]
+        elif isinstance(candidate.get("anyOf"), list):
+            branches = candidate["anyOf"]
+            candidate["anyOf"] = [branch for branch in branches if not (
+                isinstance(branch, dict) and branch.get("type") == "null"
+                and set(branch) <= {"type", "title", "description"})]
+            if not candidate["anyOf"] or len(candidate["anyOf"]) == len(branches):
+                continue
+        else:
+            continue
+        try:
+            if not Draft202012Validator(field).is_valid(None) or Draft202012Validator(candidate).is_valid(None):
+                continue
+        except Exception:
+            continue
+        candidate.pop("default")
+        if isinstance(candidate.get("examples"), list):
+            candidate["examples"] = [value for value in candidate["examples"] if value is not None]
+            if not candidate["examples"]:
+                candidate.pop("examples")
+        candidate["description"] = candidate.get("description", "") + (
+            " Omit this optional argument to use its null default; supply a concrete value only when needed.")
+        schema["properties"][name] = candidate
+    return schema
+
+
 def definition(tool):
-    schema = deepcopy(tool.schema)
+    schema = model_input_schema(tool.schema)
     descriptor = profile(tool)
+    if descriptor.directory:
+        from jsonschema import Draft202012Validator
+
+        parent = schema["properties"][descriptor.directory.parent]
+        root = "omit or use JSON null (unquoted)" if Draft202012Validator(tool.schema).evolve(schema=parent).is_valid(None) else "omit"
+        parent["description"] = parent.get("description", "") + (
+            " Root: " + root + ". "
+            "Child: use an exact directory-node ID from this dataset/source or an explicit user parameter.")
+        if ("default" in parent and parent["default"] is None
+                and Draft202012Validator(tool.schema).evolve(schema=parent).is_valid(None)):
+            parent.setdefault("examples", [None])
     if adapted(tool):
         schema.setdefault("properties", {}).update({
             SUPPORTING: {"type": ["boolean", "null"], "default": False, "description": "True for an auxiliary lookup rather than a requested outcome."},
         })
         bound = descriptor.bind
         if bound:
-            schema["properties"][OBJECT] = {"type": ["string", "null"], "description": "Supplied object handle. Omit to use current focus. Runtime binds its identifiers."}
+            schema["properties"][OBJECT] = {"type": ["string", "null"], "description": "Supplied object handle; omit for current focus or a unique scoped object. Runtime binds verified identifiers. Select explicitly if ambiguous."}
             schema["required"] = [key for key in schema.get("required", []) if key not in bound]
+            for key in bound:
+                if isinstance(field := schema["properties"].get(key), dict):
+                    field["description"] = field.get("description", "") + (
+                        " For a supplied object, omit this field: runtime copies its verified identifier. "
+                        "Select a different object with __qa_object instead of overriding its identifier. "
+                        "Direct identifiers explicitly provided by the user are also accepted.")
         if descriptor.search or descriptor.atomic:
-            task = TaskDirective.model_json_schema()
+            task = directive_schema(descriptor)
             if descriptor.search:
-                task["required"].extend(["keywords", "original_keywords"])
                 query = schema["properties"][descriptor.search.query]
                 query["description"] = query.get("description", "")+(
-                    " For broad discovery quote the user's subject in __qa_task.original_keywords; "
-                    "the complete keywords plan must search these original phrases before rewrites. "
+                    " Follow this capability's discovery policy in __qa_task.keywords. "
+                    "For broad discovery use its first original subject phrase as this query. "
                     "For an exact lookup set keywords and original_keywords to null and supply this argument normally.")
-            else:
-                task["properties"].pop("keywords", None)
-                task["properties"].pop("original_keywords", None)
             schema["properties"][TASK] = task
-            schema.setdefault("required", []).append(TASK)
+            if descriptor.search:
+                # Scope alone cannot distinguish exact lookup from discovery.
+                schema.setdefault("required", []).append(TASK)
+            else:
+                # Explicit auxiliary scope suffices for an atomic operation.
+                schema.setdefault("allOf", []).append({"anyOf": [
+                    {"required": [TASK]},
+                    {"required": [SUPPORTING], "properties": {SUPPORTING: {"const": True}}}]})
     contract = descriptor.result
     kind = contract.kind if contract else tool.name
-    description = tool.description+"\nQA outcome kind: "+kind
-    if descriptor.routing and descriptor.routing.operations:
-        description += "\nSupported operations: "+", ".join(descriptor.routing.operations)
+    description = tool.description+"\nQA outcome kind: "+kind+"\nMCP service: "+tool.server
+    if descriptor.routing:
+        description += "\nTool group: "+descriptor.routing.group
+        if descriptor.routing.source:
+            description += "\nData source: "+descriptor.routing.source
+        if descriptor.routing.operations:
+            description += "\nSupported operations: "+", ".join(descriptor.routing.operations)
     if descriptor.plan_required:
         description += ("\nPlan required: remember.plan, review_plan. Preserve CURRENT source, changed conditions, quantity and requested format; "
             "add export/conversion as needed. Intermediate files do not fulfill a different format.")
@@ -241,9 +374,18 @@ def inputs(tool, arguments, record=None):
         values.pop(SUPPORTING, None)
         values.pop(GOAL, None)
         values.pop(TASK, None)
-    binding = profile(tool).bind
+    descriptor = profile(tool)
+    binding = descriptor.bind
     if record is not None:
+        if descriptor.artifact and descriptor.artifact.consume and (
+                not isinstance(record, dict) or record.get("kind", "record_resource") != descriptor.artifact.kind):
+            raise QAError("invalid_parameters", "所选文件类型不适用于此操作，请使用兼容的文件处理能力",
+                detail={"origin": "object_contract"})
         from jsonschema import Draft202012Validator
+
+        if not all(check.matches(record) for check in descriptor.input_checks):
+            raise QAError("invalid_parameters", "所选对象与此操作接受的来源或类型不匹配，尚未执行", detail={
+                "origin": "object_contract", "guidance": "Choose a compatible grounded record using the declared input contract. Shared field names do not prove compatible identifiers; do not rewrite source metadata."})
 
         validator = Draft202012Validator(tool.schema)
         for key, paths in binding.items():
@@ -275,6 +417,18 @@ def inputs(tool, arguments, record=None):
         if key not in values and isinstance(field, dict) and "default" in field:
             values[key] = deepcopy(field["default"])
     return values
+
+
+def same_object_identity(tool, left, right):
+    """Compare explicitly declared namespaces before binding-ID equivalence."""
+    for path in profile(tool).identity_paths:
+        try:
+            a, b = at_path(left, path), at_path(right, path)
+        except QAError:
+            return False
+        if a is None or b is None or not same_identity(a, b):
+            return False
+    return True
 
 
 def normalize_identity(value, validator):

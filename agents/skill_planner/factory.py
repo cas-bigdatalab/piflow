@@ -3,6 +3,7 @@ import os
 from deepagents import create_deep_agent
 from deepagents.backends import CompositeBackend, StoreBackend
 from deepagents.backends.filesystem import FilesystemBackend
+from langchain.agents.middleware import wrap_model_call
 from langchain_openai import ChatOpenAI
 from langgraph.checkpoint.memory import MemorySaver
 from langgraph.store.memory import InMemoryStore
@@ -10,6 +11,26 @@ from langgraph.store.memory import InMemoryStore
 from infra.config_loader import get_settings
 from runtime.workspace_manager import WorkspaceManager
 from .prompt import build_skill_planner_system_prompt
+
+
+# The planner only reads attachments and existing skills. Generation, copying,
+# validation and registration are done by the backend generator, so write tools
+# must not be exposed to the model.
+_PLANNER_BLOCKED_TOOLS = {"write_file", "edit_file"}
+
+
+def _tool_name(tool) -> str:
+    if hasattr(tool, "name"):
+        return str(tool.name)
+    if isinstance(tool, dict):
+        return str(tool.get("name", ""))
+    return ""
+
+
+@wrap_model_call
+async def _read_only_filesystem_tools(request, handler):
+    tools = [tool for tool in request.tools if _tool_name(tool) not in _PLANNER_BLOCKED_TOOLS]
+    return await handler(request.override(tools=tools))
 
 
 class SkillPlannerAgentFactory:
@@ -40,7 +61,8 @@ class SkillPlannerAgentFactory:
             temperature=llm_cfg.temperature,
             api_key=api_key,
             base_url=provider_cfg.base_url,
-            max_retries=5,
+            timeout=300,
+            max_retries=2,
             model_kwargs={
                 "parallel_tool_calls": True,
             },
@@ -80,6 +102,7 @@ class SkillPlannerAgentFactory:
             store=store,
             checkpointer=memory,
             skills=["skills/planner"],
+            middleware=[_read_only_filesystem_tools],
             interrupt_on={
                 "write_file": False,
                 "read_file": False,
