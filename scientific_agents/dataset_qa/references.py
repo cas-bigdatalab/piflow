@@ -231,6 +231,25 @@ def identifier_in_request(value, message, field="", *, labelled_only=False):
     return False
 
 
+def declared_identifier(value, message, field):
+    """Require a field declaration without imposing a format on its value."""
+    if not field or not identifier_in_request(value, message, field):
+        return False
+    token = str(value)
+    label = r"(?<![A-Za-z0-9_])[`\"'“‘]?(?i:" + re.escape(field) + r")[`\"'”’]?(?![A-Za-z0-9_])"
+    assignment = (r"(?:\s*[:=：]\s*|\s+(?:(?i:is|equals)\s+)?|"
+        r"\s*(?:(?:的)?(?:值|编号|号)?(?:是|为)|查询|检索)\s*[:：]?\s*)")
+    pattern = label + assignment + r"[`\"'“‘]?" + re.escape(token)
+    for match in re.finditer(pattern, message):
+        after = message[match.end():match.end()+1]
+        if not after or not _identity_character(after, token):
+            return True
+        if after == "." and (match.end()+1 == len(message)
+                or not _identity_character(message[match.end()+1], token)):
+            return True
+    return False
+
+
 def _identity_character(character, token):
     if any(letter.isascii() and letter.isalnum() for letter in token):
         return character.isascii() and (character.isalnum() or character in "_-./:@%+~")

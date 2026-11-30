@@ -12,7 +12,7 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from .contracts import QAError
 from .context import pointer_tokens, same_identity
-from .references import at_path, identifier_in_request
+from .references import at_path, declared_identifier, identifier_in_request
 from .search import DEFAULT_SEARCH_POLICY, SearchProfile, task_schema
 from .resource_index.model import DirectorySpec
 from .planning import Check, ResultContract
@@ -25,13 +25,15 @@ PROFILES = {
         "query": "query", "page": "page", "page_size": "page_size", "total": "/pagination/total",
         "identity": ["/cstr", "/id"], "opaque_filters": ["field", "subject", "title"],
         "policy": DEFAULT_SEARCH_POLICY.model_dump()}},
-    ("piflow-corpus", "get_corpus_dataset_detail"): {"label": "数据集详情", "atomic": True, "object": "", "bind": {"cstr": ["/cstr", "/raw/cstr"]}},
+    ("piflow-corpus", "get_corpus_dataset_detail"): {"label": "数据集详情", "atomic": True, "object": "", "bind": {"cstr": ["/cstr", "/raw/cstr"]},
+        "identifier_lookup": {"cstr": "search_corpus_datasets"}},
     ("piflow-corpus", "get_corpus_dataset_directory"): {"label": "目录结构", "atomic": True,
-        "bind": {"cstr": ["/cstr", "/raw/cstr"]}, "directory": {
+        "bind": {"cstr": ["/cstr", "/raw/cstr"]}, "identifier_lookup": {"cstr": "search_corpus_datasets"}, "directory": {
             "identity": ["cstr"], "parent": "file_id", "nodes": ["/data", "/data/data"],
             "node_id": "/fileId", "name": "/name", "is_file": "/isFile", "download_url": "/downloadUrl",
             "status": ["/code", "/data/code"]}},
-    ("piflow-corpus", "sample_corpus_dataset"): {"label": "采样结果", "atomic": True, "bind": {"cstr": ["/cstr", "/raw/cstr"]}},
+    ("piflow-corpus", "sample_corpus_dataset"): {"label": "采样结果", "atomic": True, "bind": {"cstr": ["/cstr", "/raw/cstr"]},
+        "identifier_lookup": {"cstr": "search_corpus_datasets"}},
     ("piflow-corpus", "get_corpus_file_schema"): {"label": "文件字段结构", "atomic": True,
         "result": {"kind": "schema", "requires": [{"path": "/schema"},
             {"path": "/warnings", "test": "at_most", "value": 0, "optional": True}],
@@ -57,6 +59,8 @@ class Profile(BaseModel):
     label: str | None = Field(default=None, min_length=1, max_length=80,
         description="User-facing capability name, independent of execution diagnostics.")
     bind: dict[str, list[str]] = Field(default_factory=dict, max_length=16)
+    identifier_lookup: dict[str, str] = Field(default_factory=dict, max_length=16,
+        description="Bound fields requiring an explicit user field label or source record. Unlabelled text is keywords for the named same-server search tool; other fields keep their existing input policy.")
     input_checks: list[Check] = Field(default_factory=list, max_length=16,
         description="Optional checks on the complete selected record, including accepted record types or identifier namespaces. Not inferred from routing or service names.")
     identity_paths: list[str] = Field(default_factory=list, max_length=8,
@@ -93,6 +97,8 @@ def profile(tool):
     if any(key not in properties or not paths
             for key, paths in result.bind.items()):
         raise QAError("invalid_schema", "服务的对象绑定字段或来源路径无效", 502)
+    if any(key not in result.bind or not name.strip() for key, name in result.identifier_lookup.items()):
+        raise QAError("invalid_schema", "标识检索须对应已声明的绑定字段和检索工具", 502)
     if result.search:
         search = result.search
         if result.collection is None or any(key not in properties for key in
@@ -205,14 +211,16 @@ def adapted(tool):
 
 def request_identifiers(tool, arguments, message):
     """Return only explicitly supplied bound IDs with complete input evidence."""
+    descriptor = profile(tool)
     def supplied(key):
         value = arguments[key]
+        check = declared_identifier if key in descriptor.identifier_lookup else identifier_in_request
         if isinstance(value, list):
             # Batch identifiers require provenance for EVERY member. Parsing
             # separators or synthesizing values remains outside the runtime.
-            return bool(value) and all(identifier_in_request(item, message, key) for item in value)
-        return identifier_in_request(value, message, key)
-    return {key: arguments[key] for key in profile(tool).bind
+            return bool(value) and all(check(item, message, key) for item in value)
+        return check(value, message, key)
+    return {key: arguments[key] for key in descriptor.bind
         if key in arguments and supplied(key)}
 
 
@@ -328,8 +336,17 @@ def definition(tool):
                 if isinstance(field := schema["properties"].get(key), dict):
                     field["description"] = field.get("description", "") + (
                         " For a supplied object, omit this field: runtime copies its verified identifier. "
-                        "Select a different object with __qa_object instead of overriding its identifier. "
-                        "Direct identifiers explicitly provided by the user are also accepted.")
+                        "Select a different object with __qa_object instead of overriding its identifier. ")
+                    if lookup := descriptor.identifier_lookup.get(key):
+                        field["description"] += (
+                            "Accept raw input only when the user explicitly labels it as " + key + ". "
+                            "Otherwise use the original text as keywords in " + lookup + " on this service, "
+                            "as an auxiliary lookup (__qa_supporting=true, complete_request=false), "
+                            "then select the matching returned object and continue this operation. "
+                            "Reuse an already identified object when requested; do not ask users to supply internal IDs. "
+                            "Only ask to choose when matches are ambiguous; no matches means the object was not located.")
+                    else:
+                        field["description"] += "Direct identifiers explicitly provided by the user are also accepted."
         if descriptor.search or descriptor.atomic:
             task = directive_schema(descriptor)
             if descriptor.search:

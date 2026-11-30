@@ -154,7 +154,7 @@ def test_group_routing_binding_dedup_and_future_child_scope():
             for tool in all_tools:
                 if tool.name not in {"query_pubchem_compounds", "export_dataset"}:
                     continue
-                legacy = profile(tool).model_dump(exclude={"label", "name_paths"})
+                legacy = profile(tool).model_dump(exclude={"label", "name_paths", "identifier_lookup"})
                 legacy["artifact"].pop("kind")
                 body = {"schema": tool.schema, "annotations": {key: tool.annotations.get(key) for key in
                     ("readOnlyHint", "destructiveHint", "idempotentHint", "openWorldHint")}, "qa": legacy}

@@ -524,7 +524,7 @@ def test_real_mcp_nested_directory_to_file_content(engine, monkeypatch, wrapped,
         dialogue = BareDialogue(load("piflow-corpus", query="get_corpus_dataset_directory"),
             remote("get_corpus_dataset_directory", cstr="sample-id", **{TASK: {"complete_request": True}}), text())
         service = DatasetQA(engine, dialogue, MCPGateway({"piflow-corpus": Server(corpus_mcp.mcp)}), index_policy=POLICY)
-        first = await collect(service, session(service), "查看sample-id的数据目录")
+        first = await collect(service, session(service), "查看 CSTR=sample-id 的数据目录")
         assert_completed(service, None, first[-1])
         assert result_cards(first)[0]["data"]["items"][0]==directory("sample-id")
         await service.resources.lookup("alice", "data.jsonl")

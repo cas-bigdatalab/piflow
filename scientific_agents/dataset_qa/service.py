@@ -1780,10 +1780,15 @@ class DatasetQA:
                     # Direct identifiers supplied by the user need no prior
                     # search. Identifiers absent from sources/request are unsafe.
                     if not grounded_identifier:
+                        missing = sorted(set(descriptor.bind) - grounded_fields)
+                        lookup_tools = [{"field": key, "server": tool.server, "tool": descriptor.identifier_lookup[key]}
+                            for key in missing if key in descriptor.identifier_lookup]
                         raise QAError("invalid_parameters", "请从已有结果选择对象，不能使用无来源的标识", detail={
-                            "fields": sorted(set(descriptor.bind) - grounded_fields),
+                            "fields": missing,
                             "available_objects": list(handles)[:12],
-                            "guidance": "Use a supplied object handle, or for a planned dependency revise plan.editable: set object to the source step key and omit its bound identifiers from arguments. Scalar references belong in inputs={parameter:{step,path}}. Do not invent identifiers or bypass the plan with direct calls."})
+                            **({"lookup_tools": lookup_tools} if lookup_tools else {}),
+                            "guidance": "Use a supplied object handle, or for a planned dependency revise plan.editable: set object to the source step key and omit its bound identifiers from arguments. Scalar references belong in inputs={parameter:{step,path}}. Do not invent identifiers or bypass the plan with direct calls."
+                                + (" Unlabelled user text is search keywords, not an identifier. Use lookup_tools as auxiliary searches with the original wording, then bind the matching returned object and continue the requested operation. Do not ask the user for an internal ID." if lookup_tools else "")})
                 if descriptor.search and directive and directive.keywords:
                     prepared[descriptor.search.query] = directive.keywords[0]
                 matches = []

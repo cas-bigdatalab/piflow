@@ -82,7 +82,9 @@ class Tool:
     def plan_signature(self):
         """Stable schema and adapter identity for saved plan restoration."""
         from .capabilities import profile
-        descriptor = profile(self).model_dump(exclude={"label", "name_paths"})
+        # Lookup hints govern user-input interpretation and discovery, not the
+        # MCP schema or source bindings of an already accepted plan.
+        descriptor = profile(self).model_dump(exclude={"label", "name_paths", "identifier_lookup"})
         if descriptor.get("artifact") and descriptor["artifact"].get("kind") == "record_resource":
             # The original resource kind was implicit. An additive file kind
             # must not invalidate saved plans for unchanged record tools.
@@ -619,7 +621,16 @@ class ToolSession:
         candidates = [tool for server in self.servers for tool in self.cached_tools(server) or []]
         recent = {(ref.get("server"), ref.get("name")) for ref in references if isinstance(ref, dict)}
         from .routing import select_tools
+        from .capabilities import profile
         candidates = select_tools(candidates, query, recent=recent, resources=resources, source_scope=True)
+        if candidates:
+            primary = candidates[0]
+            names = set(profile(primary).identifier_lookup.values())
+            lookups = [tool for tool in candidates[1:]
+                if tool.server == primary.server and tool.name in names and profile(tool).search]
+            # Keep the requested operation and its declared lookup together
+            # ahead of incidental matches, within the existing schema budget.
+            candidates = [primary, *lookups, *[tool for tool in candidates[1:] if tool not in lookups]]
         return self.include(candidates[:min(4, self.limits.max_tools)])
 
     async def prepare(self, query, references=(), *, resources=()):
