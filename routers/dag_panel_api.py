@@ -12,8 +12,6 @@ from runtime.dag_manager import get_skill_type_counts
 
 router = APIRouter()
 
-CORPUS_SKILL_DISCIPLINARY_FIELDS = ["数据集访问", "数据集预览", "数据集采样", "数据集检索"]
-
 
 @router.get("/dag/task/getTasks")
 async def get_tasks(
@@ -300,15 +298,9 @@ async def list_corpus_skills_api(
     is_type_filter: bool = True,
 ):
     try:
-        if disciplinary_field is None:
-            fields = CORPUS_SKILL_DISCIPLINARY_FIELDS
-        elif disciplinary_field in CORPUS_SKILL_DISCIPLINARY_FIELDS:
-            fields = [disciplinary_field]
-        else:
-            result = {"total": 0, "data": []}
-            if page is not None and page_size is not None:
-                result.update({"page": page, "page_size": page_size})
-            return {"message": "success", "result": result, "code": 200}
+        # No disciplinary field means no field restriction: return all skills.
+        # If supplied, keep it as an optional ordinary filter without a whitelist.
+        fields = [disciplinary_field] if disciplinary_field is not None else None
 
         result = get_dag_skills_by_condition(
             page=page,
