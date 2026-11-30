@@ -23,6 +23,7 @@
     },
     {
       "name": "citation_styles",
+      "role": "data",
       "type": "string",
       "required": false,
       "default": "all",
@@ -30,6 +31,7 @@
     },
     {
       "name": "remove_inline_refs",
+      "role": "data",
       "type": "string",
       "required": false,
       "default": "True",
@@ -37,6 +39,7 @@
     },
     {
       "name": "remove_reference_section",
+      "role": "data",
       "type": "string",
       "required": false,
       "default": "False",
@@ -44,6 +47,7 @@
     },
     {
       "name": "preserve_context",
+      "role": "data",
       "type": "string",
       "required": false,
       "default": "True",
@@ -51,6 +55,7 @@
     },
     {
       "name": "text_field",
+      "role": "data",
       "type": "string",
       "required": false,
       "default": "text",
@@ -95,5 +100,5 @@
     "--text_field",
     "{text_field}"
   ],
-  "tag": "清洗"
+  "tag": "数据清洗"
 }

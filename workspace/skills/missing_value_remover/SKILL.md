@@ -9,27 +9,37 @@ name_zh: 缺失值删除算子
 tag: 数据清洗
 input_params:
   - name: input
+    name_zh: 输入文件路径
+    role: input_data
     type: string
     required: true
     description: 输入文件路径（支持CSV/TSV/Excel/JSON等）
 
   - name: output
+    name_zh: 输出文件路径
+    role: output_data
     type: string
     required: true
     description: 输出文件路径
 
   - name: columns
+    name_zh: 要处理的字段
+    role: data
     type: string
     required: false
     description: 要处理的字段，逗号分隔，默认全部字段
 
   - name: strategy
+    name_zh: 删除策略
+    role: data
     type: string
     required: false
     default: "drop"
     description: 删除策略（drop/drop_cols）
 
   - name: threshold
+    name_zh: 删除阈值
+    role: data
     type: string
     required: false
     default: "0.5"
@@ -37,6 +47,8 @@ input_params:
 
 output_params:
   - name: output
+    name_zh: 删除缺失值后的数据文件
+    role: output_data
     type: csv_file
     description: 删除缺失值后的数据文件
 tag: 数据清洗

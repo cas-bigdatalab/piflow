@@ -6,20 +6,26 @@ license: Proprietary. LICENSE.txt has complete terms
 name_zh: 提取PDF文件的元数据（标题、作者、主题、页数等），输出为JSON格式算子
 input_params:
   - name: input_path
+    name_zh: 输入PDF文件路径
+    role: input_data
     type: string
     required: true
     description: 输入PDF文件路径
 
   - name: output_path
+    name_zh: 输出JSON文件路径
+    role: output_data
     type: string
     required: true
     description: 输出JSON文件路径
 
 output_params:
   - name: output_path
+    name_zh: PDF元数据JSON文件
+    role: output_data
     type: json_file
     description: PDF元数据JSON文件
-tag: 数据解析
+tag: 数据抽取
 publisher: COMMUNITY
 ---
 

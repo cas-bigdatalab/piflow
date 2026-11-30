@@ -9,33 +9,45 @@ description: |
 name_zh: 数据横向关联算子
 input_params:
   - name: input_files
+    name_zh: 输入文件路径列表
+    role: input_data
     type: string
     required: true
     description: 输入文件路径列表，多个文件用逗号分隔
 
   - name: output
+    name_zh: 输出文件路径
+    role: output_data
     type: string
     required: true
     description: 输出文件路径
 
   - name: join_key
+    name_zh: 关联键字段名
+    role: data
     type: string
     required: true
     description: 关联键字段名（必须在所有文件中存在）
 
   - name: join_how
+    name_zh: 关联方式
+    role: data
     type: string
     required: false
     default: inner
     description: 关联方式：inner（内连接）、left（左连接）、right（右连接）、outer（全连接）
 
   - name: use_dask
+    name_zh: 是否使用Dask处理大数据
+    role: data
     type: string
     required: false
     default: "False"
     description: 是否使用Dask处理大数据
 
   - name: blocksize
+    name_zh: Dask分块大小
+    role: data
     type: string
     required: false
     default: "64MB"
@@ -43,9 +55,11 @@ input_params:
 
 output_params:
   - name: output
+    name_zh: 关联后的数据文件
+    role: output_data
     type: csv_file
     description: 关联后的数据文件
-tag: 数据衍生
+tag: 数据重组
 publisher: COMMUNITY
 ---
 
