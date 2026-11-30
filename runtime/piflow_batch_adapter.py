@@ -5,7 +5,7 @@ import json
 import uuid
 from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 
 from repositories.piflow_batch_store import (
     create_batch,
@@ -135,6 +135,7 @@ def _run_one_item(
     workspace_root: Path,
     python_home: str | None,
     retry_count: int,
+    dag_submitter: Callable[..., Any],
 ) -> None:
     for attempt in range(retry_count + 1):
         attempts = attempt + 1
@@ -148,7 +149,7 @@ def _run_one_item(
         try:
             for output_path in output_paths:
                 output_path.parent.mkdir(parents=True, exist_ok=True)
-            process = submit_frontend_dag(
+            process = dag_submitter(
                 _build_item_definition(
                     definition_json,
                     source_path=input_virtual_path,
@@ -187,6 +188,7 @@ def submit_batch_frontend_dag(
     output_dir: str | Path | None = None,
     workspace_root: str | Path | None = None,
     python_home: str | None = None,
+    dag_submitter: Callable[..., Any] = submit_frontend_dag,
 ) -> dict[str, Any]:
     """Create a persisted batch and return before background execution starts."""
     if max_parallel < 1:
@@ -304,6 +306,7 @@ def submit_batch_frontend_dag(
         max_parallel=max_parallel,
         retry_count=retry_count,
         stop_on_failure=stop_on_failure,
+        dag_submitter=dag_submitter,
     )
     executor.shutdown(wait=False)
 
@@ -325,6 +328,7 @@ def _execute_batch(
     max_parallel: int,
     retry_count: int,
     stop_on_failure: bool,
+    dag_submitter: Callable[..., Any],
 ) -> None:
     update_batch(batch_id, status="RUNNING")
     next_index = 0
@@ -344,6 +348,7 @@ def _execute_batch(
             workspace_root=workspace_root,
             python_home=python_home,
             retry_count=retry_count,
+            dag_submitter=dag_submitter,
         )
 
     try:

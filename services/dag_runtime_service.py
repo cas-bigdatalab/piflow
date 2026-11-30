@@ -12,7 +12,8 @@ from zoneinfo import ZoneInfo
 
 from services.dag_panel_service import get_panel_dag_json
 from runtime.dag_manager import get_dag_task
-from runtime.piflow_adapter import stop_registered_process, submit_frontend_dag
+from chemical import submit_chemical_dag
+from runtime.piflow_adapter import stop_registered_process
 from runtime.piflow_run_query import (
     get_piflow_stop_log_paths_by_job_id,
     get_piflow_stop_output_path_by_job_id,
@@ -317,8 +318,9 @@ def run_dag_task(
     if definition_json is None:
         raise ValueError(f"dag definition not found: {dag_task_id}")
 
-    process = submit_frontend_dag(
+    process = submit_chemical_dag(
         definition_json=definition_json,
+        run_type="SINGLE",
         workspace_root=workspace_root,
         user_id=create_user_id,
         python_home=python_home,

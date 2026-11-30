@@ -23,6 +23,7 @@ def _default_config_path() -> Path:
 def submit_chemical_dag(
     definition_json: dict[str, Any],
     *,
+    run_type: str = "SINGLE",
     config: ChemicalConfig | None = None,
     config_path: str | Path | None = None,
     workspace_root: str | Path | None = None,
@@ -48,6 +49,7 @@ def submit_chemical_dag(
 
     return submit_frontend_dag(
         definition_json=plan.dag_definition,
+        run_type=run_type,
         workspace_root=workspace_root,
         user_id=user_id,
         python_home=python_home,

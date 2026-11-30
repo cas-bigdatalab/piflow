@@ -1,7 +1,7 @@
 import logging
 
 from enums.workflow_template_enums import TEMPLATE_TAG_VALUES, TemplatePublisher
-from runtime.piflow_adapter import submit_frontend_dag
+from chemical import submit_chemical_dag
 from runtime.workflow_template_manager import (
     delete_workflow_template_by_template_id,
     get_workflow_field_count,
@@ -108,8 +108,9 @@ def run_workflow_template(user_id: str, template_id: str) -> dict:
     if not template_json:
         raise ValueError(f"workflow template json is empty: {template_id}")
 
-    process = submit_frontend_dag(
+    process = submit_chemical_dag(
         definition_json=template_json,
+        run_type="SINGLE",
         user_id=user_id,
     )
 
