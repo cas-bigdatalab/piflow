@@ -9,40 +9,54 @@ name_zh: 文献引用标记移除算子
 tag: 数据清洗
 input_params:
   - name: input
+    name_zh: 输入文件路径
+    role: input_data
     type: string
     required: true
     description: 输入文件路径（支持txt/json/jsonl/csv等）
 
   - name: output
+    name_zh: 输出文件路径
+    role: output_data
     type: string
     required: true
     description: 输出文件路径
 
   - name: citation_styles
+    name_zh: 要移除的引用格式
+    role: data
     type: string
     required: false
     default: all
     description: 要移除的引用格式（all=全部, numeric=数字型[1], author_year=作者年份型(Smith,2020), superscript=上标型）
 
   - name: remove_inline_refs
+    name_zh: 是否移除行内引用标记
+    role: data
     type: string
     required: false
     default: "True"
     description: 是否移除行内引用标记
 
   - name: remove_reference_section
+    name_zh: 是否移除参考文献章节
+    role: data
     type: string
     required: false
     default: "False"
     description: 是否移除参考文献章节
 
   - name: preserve_context
+    name_zh: 是否保留引用周围的上下文
+    role: data
     type: string
     required: false
     default: "True"
     description: 是否保留引用周围的上下文（避免产生多余空格）
 
   - name: text_field
+    name_zh: JSON/JSONL输入时的文本字段名
+    role: data
     type: string
     required: false
     default: text
@@ -50,14 +64,20 @@ input_params:
 
 output_params:
   - name: output
+    name_zh: 清理后的文件
+    role: output_data
     type: file
     description: 清理后的文件
 
   - name: total_count
+    name_zh: 处理的样本总数
+    role: data
     type: integer
     description: 处理的样本总数
 
   - name: citations_removed
+    name_zh: 移除的引用标记数量
+    role: data
     type: integer
     description: 移除的引用标记数量
 

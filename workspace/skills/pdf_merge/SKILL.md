@@ -6,20 +6,26 @@ license: Proprietary. LICENSE.txt has complete terms
 name_zh: 将多个PDF文件合并为一个PDF文件算子
 input_params:
   - name: input_paths
+    name_zh: 输入PDF文件路径列表
+    role: data
     type: list
     required: true
     description: 输入PDF文件路径列表（多个以空格分隔）
 
   - name: output_path
+    name_zh: 输出PDF文件路径
+    role: output_data
     type: string
     required: true
     description: 输出PDF文件路径
 
 output_params:
   - name: output_path
+    name_zh: 合并后的PDF文件
+    role: output_data
     type: pdf_file
     description: 合并后的PDF文件
-tag: 数据转换
+tag: 格式转换
 publisher: COMMUNITY
 ---
 

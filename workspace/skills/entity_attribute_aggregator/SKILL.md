@@ -10,68 +10,92 @@ description: |
 name_zh: 实体属性聚合算子
 input_params:
   - name: input
+    name_zh: 输入JSON文件路径
+    role: input_data
     type: string
     required: true
     description: 输入JSON文件路径
 
   - name: output
+    name_zh: 输出JSON文件路径
+    role: output_data
     type: string
     required: true
     description: 输出JSON文件路径
 
   - name: api_model
+    name_zh: API模型名称
+    role: data
     type: string
     required: true
     description: API模型名称（如 qwen2.5-72b-instruct, gpt-4o）
 
   - name: entity
+    name_zh: 要提取属性的实体名称
+    role: data
     type: string
     required: true
     description: 要提取属性的实体名称
 
   - name: attribute
+    name_zh: 要提取的属性名称
+    role: data
     type: string
     required: true
     description: 要提取的属性名称（如身份背景、主要经历）
 
   - name: input_key
+    name_zh: 输入文档的键名
+    role: data
     type: string
     required: false
     default: event_description
     description: 输入文档的键名
 
   - name: output_key
+    name_zh: 输出结果的键名
+    role: data
     type: string
     required: false
     default: entity_attribute
     description: 输出结果的键名
 
   - name: word_limit
+    name_zh: 输出字数限制
+    role: data
     type: int
     required: false
     default: 100
     description: 输出字数限制
 
   - name: max_token_num
+    name_zh: 输入文档的最大token数
+    role: data
     type: int
     required: false
     description: 输入文档的最大token数
 
   - name: api_endpoint
+    name_zh: API端点URL
+    role: data
     type: string
     required: false
     description: API端点URL
 
   - name: example_prompt
+    name_zh: 示例提示词
+    role: data
     type: string
     required: false
     description: 示例提示词
 
 output_params:
   - name: output
+    name_zh: 聚合后的实体属性JSON文件
+    role: output_data
     type: json_file
     description: 聚合后的实体属性JSON文件
-tag: 数据衍生
+tag: 数据重组
 publisher: COMMUNITY
 ---
 

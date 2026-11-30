@@ -67,5 +67,5 @@
     "--threshold",
     "{threshold}"
   ],
-  "tag": "清洗"
+  "tag": "数据清洗"
 }

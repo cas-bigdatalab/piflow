@@ -8,42 +8,60 @@ name_zh: pdf_ocr_artifact_cleaner_PDF/OCR伪影清洗算子
 tag: 数据清洗
 input_params:
   - name: input_path
+    name_zh: 输入文件路径
+    role: input_data
     type: string
     required: true
     description: 输入文件路径
   - name: output_path
+    name_zh: 输出文件路径
+    role: output_data
     type: string
     required: true
     description: 输出文件路径
   - name: text_columns
+    name_zh: 处理的文本列
+    role: data
     type: string
     required: false
     description: 处理的文本列，逗号分隔
   - name: no_dehyphenate
+    name_zh: 是否关闭断行连字符修复
+    role: data
     type: string
     required: false
     default: "False"
     description: 是否关闭断行连字符修复
   - name: no_strip_page_numbers
+    name_zh: 是否关闭页码去除
+    role: data
     type: string
     required: false
     default: "False"
     description: 是否关闭页码去除
   - name: no_normalize_ligatures
+    name_zh: 是否关闭Unicode连字归一化
+    role: data
     type: string
     required: false
     default: "False"
     description: 是否关闭Unicode连字归一化
   - name: header_pattern
+    name_zh: 页眉正则
+    role: data
     type: string
     required: false
     description: 页眉正则
   - name: footer_pattern
+    name_zh: 页脚正则
+    role: data
     type: string
     required: false
     description: 页脚正则
 output_params:
   - name: output_path
+    name_zh: 清洗后的结构化数据文件
+    role: output_data
     type: csv_file
     description: 清洗后的结构化数据文件
 tag: 数据清洗

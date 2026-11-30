@@ -2,7 +2,7 @@
   "name": "pdf_ocr_artifact_cleaner",
   "version": "1.0.0",
   "description": "PDF/OCR伪影清洗：修复断行连字符拼接（dehyphenation）、去除页眉页脚页码、归一化Unicode连字（ligature），适配学术论文PDF提取文本的后处理清洗。",
-  "tag": "清洗",
+  "tag": "数据清洗",
   "language": "python",
   "script_path": "scripts/pdf_ocr_artifact_cleaner.py",
   "entrypoint": "python scripts/pdf_ocr_artifact_cleaner.py",
@@ -23,14 +23,14 @@
     },
     {
       "name": "text_columns",
-      "role": "config",
+      "role": "data",
       "type": "string",
       "required": false,
       "description": "处理的文本列，逗号分隔"
     },
     {
       "name": "no_dehyphenate",
-      "role": "config",
+      "role": "data",
       "type": "string",
       "required": false,
       "description": "关闭断行连字符修复（默认开启）",
@@ -38,7 +38,7 @@
     },
     {
       "name": "no_strip_page_numbers",
-      "role": "config",
+      "role": "data",
       "type": "string",
       "required": false,
       "description": "关闭独立页码行去除（默认开启）",
@@ -46,7 +46,7 @@
     },
     {
       "name": "no_normalize_ligatures",
-      "role": "config",
+      "role": "data",
       "type": "string",
       "required": false,
       "description": "关闭Unicode连字归一化（默认开启）",
@@ -54,14 +54,14 @@
     },
     {
       "name": "header_pattern",
-      "role": "config",
+      "role": "data",
       "type": "string",
       "required": false,
       "description": "匹配页眉行的正则表达式"
     },
     {
       "name": "footer_pattern",
-      "role": "config",
+      "role": "data",
       "type": "string",
       "required": false,
       "description": "匹配页脚行的正则表达式"

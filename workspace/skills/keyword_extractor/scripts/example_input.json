@@ -1,7 +1,0 @@
-{
-  "input": "{input}",
-  "output": "{output}",
-  "text_field": "{text_field}",
-  "label_field": "keywords",
-  "topk": 5
-}

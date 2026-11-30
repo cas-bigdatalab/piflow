@@ -8,29 +8,41 @@ description: '模糊去重工具。使用标准库相似度匹配检测并处理
 name_zh: 模糊去重算子
 input_params:
 - name: input
+  name_zh: 输入文件路径
+  role: input_data
   type: string
   required: true
   description: 输入文件路径（支持CSV/TSV/Excel/JSON等）
 - name: output
+  name_zh: 输出文件路径
+  role: output_data
   type: string
   required: true
   description: 输出文件路径
 - name: subset
+  name_zh: 用于比对相似度的文本字段
+  role: data
   type: string
   required: false
   description: 用于比对相似度的文本字段
 - name: similarity_threshold
+  name_zh: 相似度阈值
+  role: data
   type: string
   required: false
   default: "0.9"
   description: 相似度阈值（0-1），默认0.9
 - name: keep
+  name_zh: 保留策略
+  role: data
   type: string
   required: false
   default: first
   description: 保留策略（first/last/none/mark）
 output_params:
 - name: output
+  name_zh: 去重后的数据文件
+  role: output_data
   type: csv_file
   description: 去重后的数据文件
 tag: 数据清洗

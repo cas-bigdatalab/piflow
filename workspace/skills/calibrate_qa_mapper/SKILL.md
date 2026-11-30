@@ -7,44 +7,60 @@ description: |
 name_zh: 基于参考文本校准问答对算子
 input_params:
   - name: input_path
+    name_zh: 输入JSON文件路径
+    role: input_data
     type: string
     required: true
     description: 输入JSON文件路径
 
   - name: output_path
+    name_zh: 输出JSON文件路径
+    role: output_data
     type: string
     required: true
     description: 输出JSON文件路径
 
   - name: api_model
+    name_zh: LLM模型名称
+    role: data
     type: string
     required: true
     description: LLM模型名称，如 'qwen2.5-72b-instruct'
 
   - name: api_endpoint
+    name_zh: API端点URL
+    role: data
     type: string
     required: false
     description: API端点URL
 
   - name: response_path
+    name_zh: 响应内容路径
+    role: data
     type: string
     required: false
     default: choices.0.message.content
     description: 响应内容路径
 
   - name: text_key
+    name_zh: 参考文本字段名
+    role: data
     type: string
     required: false
     default: text
     description: 参考文本字段名
 
   - name: query_key
+    name_zh: 问题字段名
+    role: data
     type: string
     required: false
     default: query
     description: 问题字段名
 
   - name: response_key
+    name_zh: 回答字段名
+    role: data
     type: string
     required: false
     default: response
@@ -52,9 +68,11 @@ input_params:
 
 output_params:
   - name: output_path
+    name_zh: 校准后的问答对JSON文件
+    role: output_data
     type: json_file
     description: 校准后的问答对JSON文件，包含校准后的query和response
-tag: 数据转换
+tag: 数据标准化
 publisher: COMMUNITY
 ---
 

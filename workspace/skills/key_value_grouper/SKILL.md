@@ -7,16 +7,22 @@ description: |
 name_zh: 根据给定键中的值将样本分组为批处理样本算子
 input_params:
   - name: input_path
+    name_zh: 输入JSON文件路径
+    role: input_data
     type: string
     required: true
     description: 输入JSON文件路径
 
   - name: output_path
+    name_zh: 输出JSON文件路径
+    role: output_data
     type: string
     required: true
     description: 输出JSON文件路径
 
   - name: group_by_keys
+    name_zh: 分组键
+    role: data
     type: string
     required: false
     default: text
@@ -24,9 +30,11 @@ input_params:
 
 output_params:
   - name: output_path
+    name_zh: 分组后的JSON文件
+    role: output_data
     type: json_file
     description: 分组后的JSON文件，每组样本的字段值为数组
-tag: 数据衍生
+tag: 数据重组
 publisher: COMMUNITY
 ---
 

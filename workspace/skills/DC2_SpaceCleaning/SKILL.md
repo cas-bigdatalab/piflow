@@ -8,17 +8,23 @@ description: |
 name_zh: 质控_字符串空格清理算子
 input_params:
   - name: input_path
+    name_zh: 输入文件路径
+    role: input_data
     type: string
     required: true
     description: 输入文件路径（支持CSV/TSV/Excel等）
 
   - name: output_path
+    name_zh: 输出文件路径
+    role: output_data
     type: string
     required: true
     description: 输出文件路径（清理后的文件）
 
 output_params:
   - name: output_path
+    name_zh: 清理空格后的结构化数据文件
+    role: output_data
     type: csv_file
     description: 清理空格后的结构化数据文件
 tag: 数据清洗
