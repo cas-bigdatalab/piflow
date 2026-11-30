@@ -4,3 +4,4 @@ enabled_agents:
   - forecast
   - dataset_qa
   - pubchem
+  - bdbe

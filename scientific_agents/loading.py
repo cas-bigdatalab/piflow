@@ -10,6 +10,7 @@ import yaml
 
 from .paths import AGENTS_ROOT
 from .agent_profiles import AgentProfile, DATASET_QA_PROFILE
+from .bdbe.profile import PROFILE as BDBE_PROFILE
 from .pubchem.profile import PROFILE as PUBCHEM_PROFILE
 
 
@@ -117,6 +118,7 @@ AGENTS = {
     "dataset_qa": AgentSpec(prepare_dataset_qa, ".unified.adapters.dataset_qa:DatasetQAAdapter",
         None, "dataset_qa_sessions", "id", DATASET_QA_PROFILE),
     "pubchem": AgentSpec.tool_agent(PUBCHEM_PROFILE),
+    "bdbe": AgentSpec.tool_agent(BDBE_PROFILE),
 }
 DEFAULT_AGENTS = ("forecast", "dataset_qa")
 

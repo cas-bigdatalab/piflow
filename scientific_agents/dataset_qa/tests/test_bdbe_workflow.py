@@ -1,9 +1,13 @@
 """Shared QA runtime integration: source-backed follow-ups, no custom planner."""
 import asyncio
 
+import pytest
+
 from mcp_servers import bdbe_mcp
 from mcp_servers.corpus_mcp import mcp
 
+from ...agent_profiles import DATASET_QA_PROFILE
+from ...bdbe.profile import PROFILE as BDBE_PROFILE
 from ..capabilities import TASK
 from ..contracts import Server
 from ..mcp import MCPGateway
@@ -16,7 +20,8 @@ from .test_file_pipeline import files
 from .test_local_artifacts import download_client
 
 
-def test_search_detail_download_followups_with_real_mcp(engine, files, upstream, download_client, monkeypatch):
+@pytest.mark.parametrize("agent_profile", [DATASET_QA_PROFILE, BDBE_PROFILE], ids=lambda p: p.agent_id)
+def test_search_detail_download_followups_with_real_mcp(engine, files, upstream, download_client, monkeypatch, agent_profile):
     calls = []
     def search(**kw):
         calls.append(("search", kw))
@@ -34,7 +39,7 @@ def test_search_detail_download_followups_with_real_mcp(engine, files, upstream,
             remote("get_bdbe_metadata_detail", **{TASK: {"complete_request": True}}), text("已取得详情。"),
             remote("download_bdbe_genbank", **{TASK: {"complete_request": True,
                 "operation": "download", "output_format": "gbff"}}), text("文件已准备好。"))
-        service = DatasetQA(engine, dialogue, MCPGateway({"piflow-corpus": Server(mcp)}))
+        service = DatasetQA(engine, dialogue, MCPGateway({"piflow-corpus": Server(mcp)}), agent_profile=agent_profile)
         try:
             sid = session(service)
             first = await collect(service, sid, "在 BDBE 找 ngs 相关的数据", "search")
@@ -59,13 +64,14 @@ def test_search_detail_download_followups_with_real_mcp(engine, files, upstream,
     asyncio.run(run())
 
 
-def test_explicit_accession_batch_uses_one_download_call(engine, files, upstream, download_client):
+@pytest.mark.parametrize("agent_profile", [DATASET_QA_PROFILE, BDBE_PROFILE], ids=lambda p: p.agent_id)
+def test_explicit_accession_batch_uses_one_download_call(engine, files, upstream, download_client, agent_profile):
     async def run():
         dialogue = BareDialogue(
             remote("download_bdbe_genbank", dataids=["NC_000001", "NC_000002"],
                 **{TASK: {"complete_request": True, "operation": "download", "output_format": "gbff"}}),
             text("已准备好 GenBank 文件。"))
-        service = DatasetQA(engine, dialogue, MCPGateway({"piflow-corpus": Server(mcp)}))
+        service = DatasetQA(engine, dialogue, MCPGateway({"piflow-corpus": Server(mcp)}), agent_profile=agent_profile)
         try:
             values = await collect(service, session(service), "从 BDBE 下载 NC_000001、NC_000002 的 GenBank 文件")
             cards = result_cards(values)

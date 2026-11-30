@@ -9,6 +9,7 @@ from sqlalchemy import inspect, update
 
 from .. import loading
 from ..agent_profiles import AgentProfile, DATASET_QA_PROFILE, ToolScope
+from ..bdbe.profile import PROFILE as BDBE_PROFILE
 from ..dataset_qa.contracts import QAError
 from ..dataset_qa.dialogue import Dialogue, SYSTEM, builtin_definitions
 from ..dataset_qa.persistence import Store, dumps
@@ -65,12 +66,13 @@ def test_registry_rejects_cross_agent_storage_collisions(monkeypatch):
         loading.validate_enabled(["dataset_qa", "pubchem"])
 
 
-def test_storage_namespaces_preserve_qa_ids_and_isolate_memory_tasks(engine):
-    qa, specialist = Store(engine), Store(engine, agent_profile=PROFILE)
+@pytest.mark.parametrize("agent_profile", [PROFILE, BDBE_PROFILE], ids=lambda p: p.agent_id)
+def test_storage_namespaces_preserve_qa_ids_and_isolate_memory_tasks(engine, agent_profile):
+    qa, specialist = Store(engine), Store(engine, agent_profile=agent_profile)
     qs = qa.create("alice", "QA", "same")
-    ps = specialist.create("alice", "PubChem", "same")
+    ps = specialist.create("alice", agent_profile.label, "same")
     assert qs["id"] == "qa-" + sha256(dumps(["alice", "same"]).encode()).hexdigest()[:32]
-    assert ps["id"].startswith("pubchem-") and ps["id"] != qs["id"]
+    assert ps["id"].startswith(agent_profile.session_prefix + "-") and ps["id"] != qs["id"]
     for own, other, row in [(qa, specialist, qs), (specialist, qa, ps)]:
         tid = own.submit("alice", row["id"], "turn", {"message": "first"}, None, "owner")[0]["id"]
         own.write("alice", row["id"], tid, context={"memory": {"choice": row["title"]}})
@@ -80,25 +82,26 @@ def test_storage_namespaces_preserve_qa_ids_and_isolate_memory_tasks(engine):
         assert own.task_session("bob", tid) is None
         own.finish("alice", row["id"], tid, "COMPLETED", message="已保存")
     assert json.loads(qa.session("alice", qs["id"])["context"])["memory"] == {"choice": "QA"}
-    restored = Store(engine, agent_profile=PROFILE)
-    assert json.loads(restored.session("alice", ps["id"])["context"])["memory"] == {"choice": "PubChem"}
+    restored = Store(engine, agent_profile=agent_profile)
+    assert json.loads(restored.session("alice", ps["id"])["context"])["memory"] == {"choice": agent_profile.label}
     qa.delete("alice", qs["id"])
     assert restored.session("alice", ps["id"])["status"] == "ACTIVE"
     assert set(inspect(engine).get_table_names()) == {
-        prefix + "_" + suffix for prefix in ("dataset_qa", "agent_pubchem")
+        prefix + "_" + suffix for prefix in ("dataset_qa", agent_profile.storage_namespace)
         for suffix in ("sessions", "tasks", "items", "events")}
 
 
-def test_expired_task_recovery_only_touches_its_agent_namespace(engine):
-    qa, specialist = Store(engine), Store(engine, agent_profile=PROFILE)
-    qs, ps = qa.create("alice", "QA", "same"), specialist.create("alice", "PubChem", "same")
+@pytest.mark.parametrize("agent_profile", [PROFILE, BDBE_PROFILE], ids=lambda p: p.agent_id)
+def test_expired_task_recovery_only_touches_its_agent_namespace(engine, agent_profile):
+    qa, specialist = Store(engine), Store(engine, agent_profile=agent_profile)
+    qs, ps = qa.create("alice", "QA", "same"), specialist.create("alice", agent_profile.label, "same")
     qt = qa.submit("alice", qs["id"], "turn", {"message": "first"}, None, "qa-owner")[0]
     pt = specialist.submit("alice", ps["id"], "turn", {"message": "first"}, None, "old-process")[0]
     with specialist.transaction() as conn:
         conn.execute(update(specialist.tasks).where(specialist.tasks.c.id == pt["id"]).values(expires=0))
     assert qa.heartbeat("qa-owner") == {qt["id"]}
     assert specialist.task("alice", ps["id"], pt["id"])["status"] == "RUNNING"
-    restored = Store(engine, agent_profile=PROFILE)
+    restored = Store(engine, agent_profile=agent_profile)
     assert restored.heartbeat("new-process") == set()
     assert restored.task("alice", ps["id"], pt["id"])["status"] == "FAILED"
     assert restored.session("alice", ps["id"])["active_task_id"] is None
