@@ -52,6 +52,12 @@ def submit_chemical_dag(
         )
     else:
         chemical_config = database_config
+    flow_name = str(
+        definition_json.get("flow_name")
+        or definition_json.get("name")
+        or definition_json.get("dag_name")
+        or ""
+    )
     plan = schedule_chemical_dag(definition_json, config=chemical_config)
     runtime_metadata = {
         decision.node_id: {
@@ -60,6 +66,8 @@ def submit_chemical_dag(
             "resource_bindings": decision.resource_bindings,
             "execution_node_name": decision.execution_node_name,
             "transformed": decision.transformed,
+            "flow_name": flow_name,
+            "user_id": user_id or "",
         }
         for decision in plan.decisions
         if decision.required_software and decision.resource_node_name

@@ -5,7 +5,7 @@ from __future__ import annotations
 import os
 from pathlib import Path
 
-from fastapi import APIRouter, Body, HTTPException
+from fastapi import APIRouter, Body, HTTPException, Query
 
 from .service import ChemicalService
 
@@ -13,10 +13,14 @@ router = APIRouter(prefix="/chemical", tags=["Chemical Nodes"])
 _SERVICE: ChemicalService | None = None
 
 
-def _serialize_node(detail) -> dict:
+def _serialize_node(detail, *, include_running: bool = False) -> dict:
     result = dict(detail.__dict__)
     result["software"] = list(detail.software_details)
     result.pop("software_details", None)
+    if not include_running:
+        result.pop("current_running", None)
+    else:
+        result["current_running"] = list(detail.current_running)
     return result
 
 
@@ -40,10 +44,15 @@ def get_chemical_service() -> ChemicalService:
 
 
 @router.get("/nodes")
-async def list_nodes():
+async def list_nodes(include_running: bool = Query(False)):
     try:
-        details = get_chemical_service().list_node_details()
-        result = [_serialize_node(item) for item in details]
+        details = get_chemical_service().list_node_details(
+            include_running=include_running,
+        )
+        result = [
+            _serialize_node(item, include_running=include_running)
+            for item in details
+        ]
         statistics = {
             "node_count": len(details),
             "software_instance_total": sum(len(item.software) for item in details),
@@ -66,12 +75,27 @@ async def list_nodes():
 
 
 @router.get("/nodes/{node_name}")
-async def get_node(node_name: str):
+async def get_node(node_name: str, include_running: bool = Query(False)):
     try:
-        result = _serialize_node(get_chemical_service().get_node_detail(node_name))
+        result = _serialize_node(
+            get_chemical_service().get_node_detail(
+                node_name,
+                include_running=include_running,
+            ),
+            include_running=include_running,
+        )
         return {"code": 200, "message": "success", "result": result}
     except KeyError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=str(exc)) from exc
+
+
+@router.get("/nodes/{node_name}/running-jobs")
+async def list_running_jobs(node_name: str):
+    try:
+        result = get_chemical_service().list_running_jobs(node_name)
+        return {"code": 200, "message": "success", "result": result}
     except Exception as exc:
         raise HTTPException(status_code=500, detail=str(exc)) from exc
 

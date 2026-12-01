@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from concurrent.futures import ThreadPoolExecutor, as_completed
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime
 from pathlib import Path
 from threading import RLock
@@ -23,6 +23,8 @@ from .node_repository import (
     fetch_node_record,
     fetch_node_records,
     has_software as db_has_software,
+    list_running_jobs,
+    recover_stale_running_jobs as recover_stale_running_jobs_rows,
     set_running_count,
     sync_config_nodes,
     update_node_software,
@@ -55,6 +57,7 @@ class ChemicalNodeDetail:
     last_refreshed_at: datetime | None
     software_instances: dict[str, int]
     software_details: tuple[dict[str, Any], ...] = ()
+    current_running: tuple[dict[str, Any], ...] = ()
 
 
 class ChemicalService:
@@ -95,6 +98,11 @@ class ChemicalService:
         with get_connection() as conn:
             ensure_schema(conn)
             self._sync_config(conn, self._config.nodes)
+
+    def recover_stale_running_jobs(self) -> int:
+        self.ensure_schema()
+        with get_connection() as conn:
+            return recover_stale_running_jobs_rows(conn)
 
     def ensure_schema(self) -> None:
         with get_connection() as conn:
@@ -147,19 +155,44 @@ class ChemicalService:
                 )
         return self.list_node_details()
 
-    def list_node_details(self) -> list[ChemicalNodeDetail]:
+    def list_node_details(
+        self,
+        *,
+        include_running: bool = False,
+    ) -> list[ChemicalNodeDetail]:
         self.ensure_schema()
         with get_connection() as conn:
             records = fetch_node_records(conn)
-        return [self._record_to_detail(record) for record in records]
+        details = [self._record_to_detail(record) for record in records]
+        if not include_running:
+            return details
+        running = self.list_running_jobs()
+        by_node: dict[str, list[dict[str, Any]]] = {}
+        for job in running:
+            by_node.setdefault(str(job["node_name"]), []).append(dict(job))
+        return [
+            replace(detail, current_running=tuple(by_node.get(detail.name, [])))
+            for detail in details
+        ]
 
-    def get_node_detail(self, node_name: str) -> ChemicalNodeDetail:
+    def get_node_detail(
+        self,
+        node_name: str,
+        *,
+        include_running: bool = False,
+    ) -> ChemicalNodeDetail:
         self.ensure_schema()
         with get_connection() as conn:
             record = fetch_node_record(conn, node_name)
         if record is None:
             raise KeyError(f"chemical node not found: {node_name}")
-        return self._record_to_detail(record)
+        detail = self._record_to_detail(record)
+        if not include_running:
+            return detail
+        return replace(
+            detail,
+            current_running=tuple(self.list_running_jobs(node_name)),
+        )
 
     def get_node(self, node_name: str) -> ChemicalNodeDetail:
         """Backward-compatible alias for database-backed node lookup."""
@@ -215,6 +248,11 @@ class ChemicalService:
                 node_name=node_name,
                 software_key=software_key,
             )
+
+    def list_running_jobs(self, node_name: str | None = None) -> list[dict[str, Any]]:
+        self.ensure_schema()
+        with get_connection() as conn:
+            return list_running_jobs(conn, node_name=node_name)
 
     def change_software_instance_count(self, node_name: str, software: str, delta: int) -> None:
         self.ensure_schema()

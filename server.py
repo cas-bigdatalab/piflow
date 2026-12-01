@@ -63,6 +63,7 @@ async def lifespan(app: FastAPI):
     app.state.planner_engine = planner_engine
 
     try:
+        get_chemical_service().recover_stale_running_jobs()
         get_chemical_service().refresh()
     except Exception:
         log.exception("failed to refresh chemical nodes during startup")

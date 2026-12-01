@@ -13,6 +13,7 @@ from database.postgres import get_connection
 CHEMICAL_NODE_TABLE = "chemical_nodes"
 CHEMICAL_NODE_SOFTWARE_TABLE = "chemical_node_software"
 CHEMICAL_NODE_SOFTWARE_INSTANCE_TABLE = "chemical_node_software_instances"
+CHEMICAL_NODE_RUNNING_JOB_TABLE = "chemical_node_running_jobs"
 
 
 @dataclass(frozen=True)
@@ -130,6 +131,36 @@ def ensure_schema(connection=None) -> None:
                 f"""
                 CREATE INDEX IF NOT EXISTS idx_{CHEMICAL_NODE_SOFTWARE_INSTANCE_TABLE}_node_name
                 ON {CHEMICAL_NODE_SOFTWARE_INSTANCE_TABLE}(node_name)
+                """
+            )
+            cursor.execute(
+                f"""
+                CREATE TABLE IF NOT EXISTS {CHEMICAL_NODE_RUNNING_JOB_TABLE} (
+                    id BIGSERIAL PRIMARY KEY,
+                    process_id TEXT NOT NULL,
+                    job_id TEXT NOT NULL,
+                    node_name TEXT NOT NULL,
+                    software_key TEXT NOT NULL,
+                    stop_name TEXT NOT NULL DEFAULT '',
+                    flow_name TEXT NOT NULL DEFAULT '',
+                    user_id TEXT NOT NULL DEFAULT '',
+                    status TEXT NOT NULL DEFAULT 'RUNNING',
+                    started_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                    finished_at TIMESTAMPTZ,
+                    error_message TEXT NOT NULL DEFAULT '',
+                    created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                    updated_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                    UNIQUE (process_id, job_id, node_name, software_key),
+                    FOREIGN KEY (node_name, software_key)
+                        REFERENCES {CHEMICAL_NODE_SOFTWARE_TABLE}(node_name, software_key)
+                        ON DELETE RESTRICT
+                )
+                """
+            )
+            cursor.execute(
+                f"""
+                CREATE INDEX IF NOT EXISTS idx_{CHEMICAL_NODE_RUNNING_JOB_TABLE}_active
+                ON {CHEMICAL_NODE_RUNNING_JOB_TABLE}(node_name, status)
                 """
             )
     finally:
@@ -562,6 +593,213 @@ def delete_node_software(connection, *, node_name: str, software_key: str) -> No
             """,
             (node_name, software_key),
         )
+
+
+def start_running_jobs(
+    connection,
+    *,
+    process_id: str,
+    job_id: str,
+    stop_name: str,
+    flow_name: str,
+    user_id: str,
+    bindings: Iterable[tuple[str, str]],
+) -> None:
+    normalized = sorted(
+        {
+            (str(node_name).strip(), str(software).strip())
+            for node_name, software in bindings
+            if str(node_name).strip() and str(software).strip()
+        }
+    )
+    with connection.cursor() as cursor:
+        for node_name, software_key in normalized:
+            cursor.execute(
+                f"""
+                INSERT INTO {CHEMICAL_NODE_RUNNING_JOB_TABLE} (
+                    process_id, job_id, node_name, software_key,
+                    stop_name, flow_name, user_id, status,
+                    started_at, updated_at
+                )
+                VALUES (%s, %s, %s, %s, %s, %s, %s, 'RUNNING', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)
+                ON CONFLICT (process_id, job_id, node_name, software_key)
+                DO UPDATE SET status = 'RUNNING', finished_at = NULL,
+                              error_message = '', updated_at = CURRENT_TIMESTAMP
+                """,
+                (
+                    process_id,
+                    job_id,
+                    node_name,
+                    software_key,
+                    stop_name,
+                    flow_name,
+                    user_id,
+                ),
+            )
+        for node_name, software_key in normalized:
+            cursor.execute(
+                f"""
+                UPDATE {CHEMICAL_NODE_SOFTWARE_INSTANCE_TABLE}
+                SET running_count = running_count + 1,
+                    updated_at = CURRENT_TIMESTAMP
+                WHERE node_name = %s AND software = %s
+                """,
+                (node_name, software_key),
+            )
+
+
+def finish_running_job(
+    connection,
+    *,
+    process_id: str,
+    job_id: str,
+    status: str,
+    error_message: str = "",
+) -> None:
+    if status not in {"COMPLETED", "FAILED", "ABORTED"}:
+        raise ValueError(f"unsupported running job status: {status}")
+    with connection.cursor(cursor_factory=RealDictCursor) as cursor:
+        cursor.execute(
+            f"""
+            SELECT node_name, software_key
+            FROM {CHEMICAL_NODE_RUNNING_JOB_TABLE}
+            WHERE process_id = %s AND job_id = %s AND status = 'RUNNING'
+            FOR UPDATE
+            """,
+            (process_id, job_id),
+        )
+        bindings = cursor.fetchall()
+        if not bindings:
+            return
+        cursor.execute(
+            f"""
+            UPDATE {CHEMICAL_NODE_RUNNING_JOB_TABLE}
+            SET status = %s,
+                finished_at = CURRENT_TIMESTAMP,
+                error_message = %s,
+                updated_at = CURRENT_TIMESTAMP
+            WHERE process_id = %s AND job_id = %s AND status = 'RUNNING'
+            """,
+            (status, error_message, process_id, job_id),
+        )
+        for binding in bindings:
+            cursor.execute(
+                f"""
+                UPDATE {CHEMICAL_NODE_SOFTWARE_INSTANCE_TABLE}
+                SET running_count = GREATEST(running_count - 1, 0),
+                    updated_at = CURRENT_TIMESTAMP
+                WHERE node_name = %s AND software = %s
+                """,
+                (binding["node_name"], binding["software_key"]),
+            )
+
+
+def finish_process_running_jobs(
+    connection,
+    *,
+    process_id: str,
+    status: str,
+    error_message: str = "",
+) -> None:
+    with connection.cursor(cursor_factory=RealDictCursor) as cursor:
+        cursor.execute(
+            f"""
+            SELECT job_id, node_name, software_key
+            FROM {CHEMICAL_NODE_RUNNING_JOB_TABLE}
+            WHERE process_id = %s AND status = 'RUNNING'
+            FOR UPDATE
+            """,
+            (process_id,),
+        )
+        jobs = cursor.fetchall()
+        if not jobs:
+            return
+        cursor.execute(
+            f"""
+            UPDATE {CHEMICAL_NODE_RUNNING_JOB_TABLE}
+            SET status = %s,
+                finished_at = CURRENT_TIMESTAMP,
+                error_message = %s,
+                updated_at = CURRENT_TIMESTAMP
+            WHERE process_id = %s AND status = 'RUNNING'
+            """,
+            (status, error_message, process_id),
+        )
+        for job in jobs:
+            cursor.execute(
+                f"""
+                UPDATE {CHEMICAL_NODE_SOFTWARE_INSTANCE_TABLE}
+                SET running_count = GREATEST(running_count - 1, 0),
+                    updated_at = CURRENT_TIMESTAMP
+                WHERE node_name = %s AND software = %s
+                """,
+                (job["node_name"], job["software_key"]),
+            )
+
+
+def list_running_jobs(connection, *, node_name: str | None = None) -> list[dict[str, Any]]:
+    conditions = ["r.status = 'RUNNING'"]
+    params: list[Any] = []
+    if node_name is not None:
+        conditions.append("r.node_name = %s")
+        params.append(node_name)
+    with connection.cursor(cursor_factory=RealDictCursor) as cursor:
+        cursor.execute(
+            f"""
+            SELECT r.process_id, r.job_id, r.node_name, r.software_key,
+                   s.display_name, s.enabled, r.stop_name, r.flow_name,
+                   r.user_id, r.status, r.started_at, r.finished_at,
+                   r.error_message
+            FROM {CHEMICAL_NODE_RUNNING_JOB_TABLE} r
+            JOIN {CHEMICAL_NODE_SOFTWARE_TABLE} s
+              ON s.node_name = r.node_name
+             AND s.software_key = r.software_key
+            WHERE {' AND '.join(conditions)}
+            ORDER BY r.started_at ASC, r.id ASC
+            """,
+            params,
+        )
+        return list(cursor.fetchall())
+
+
+def recover_stale_running_jobs(connection) -> int:
+    """Mark jobs left by a dead service as aborted and release their counts."""
+    with connection.cursor(cursor_factory=RealDictCursor) as cursor:
+        cursor.execute(
+            f"""
+            SELECT node_name, software_key, COUNT(*) AS job_count
+            FROM {CHEMICAL_NODE_RUNNING_JOB_TABLE}
+            WHERE status = 'RUNNING'
+            GROUP BY node_name, software_key
+            """
+        )
+        bindings = cursor.fetchall()
+        cursor.execute(
+            f"""
+            UPDATE {CHEMICAL_NODE_RUNNING_JOB_TABLE}
+            SET status = 'ABORTED',
+                finished_at = CURRENT_TIMESTAMP,
+                error_message = 'service restarted before job completion',
+                updated_at = CURRENT_TIMESTAMP
+            WHERE status = 'RUNNING'
+            """
+        )
+        recovered = cursor.rowcount
+        for binding in bindings:
+            cursor.execute(
+                f"""
+                UPDATE {CHEMICAL_NODE_SOFTWARE_INSTANCE_TABLE}
+                SET running_count = GREATEST(running_count - %s, 0),
+                    updated_at = CURRENT_TIMESTAMP
+                WHERE node_name = %s AND software = %s
+                """,
+                (
+                    int(binding["job_count"]),
+                    binding["node_name"],
+                    binding["software_key"],
+                ),
+            )
+    return recovered
 
 
 def set_running_count(connection, *, node_name: str, software: str, count: int) -> None:

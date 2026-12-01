@@ -28,15 +28,24 @@ class ChemicalResourceTrackingListener(RunnerListener):
         return None
 
     def on_process_completed(self, ctx: ProcessContext) -> None:
-        return None
+        self._tracker.finish_process(
+            process_id=str(ctx.get_process().pid()),
+            status="COMPLETED",
+        )
 
     def on_process_failed(self, ctx: ProcessContext, error: Exception) -> None:
-        return None
+        self._tracker.finish_process(
+            process_id=str(ctx.get_process().pid()),
+            status="FAILED",
+            error_message=str(error),
+        )
 
     def on_process_aborted(self, ctx: ProcessContext) -> None:
-        # ProcessImpl may report abort before an in-flight stop returns. The
-        # active stop releases itself on completion or failure.
-        return None
+        self._tracker.finish_process(
+            process_id=str(ctx.get_process().pid()),
+            status="ABORTED",
+            error_message="process aborted",
+        )
 
     def on_job_initialized(self, ctx: JobContext) -> None:
         stop = ctx.get_stop_job().get_stop()
@@ -57,27 +66,44 @@ class ChemicalResourceTrackingListener(RunnerListener):
         if not bindings:
             return
 
-        self._tracker.reserve(bindings=bindings)
+        process_id, job_id = self._job_key(ctx)
+        self._tracker.start_job(
+            process_id=process_id,
+            job_id=job_id,
+            stop_name=str(ctx.get_stop_job().get_stop_name()),
+            flow_name=str(metadata.get("flow_name") or ""),
+            user_id=str(metadata.get("user_id") or ""),
+            bindings=bindings,
+        )
         with self._lock:
-            self._active[self._job_key(ctx)] = {
-                "bindings": bindings,
-            }
+            self._active[(process_id, job_id)] = {"bindings": bindings}
         ctx.put(
             CHEMICAL_RESOURCE_RESERVATION_KEY,
             {"bindings": bindings},
         )
 
     def on_job_completed(self, ctx: JobContext) -> None:
-        self._release(ctx)
+        self._finish(ctx, status="COMPLETED")
 
     def on_job_failed(self, ctx: JobContext, error: Exception) -> None:
-        self._release(ctx)
+        self._finish(ctx, status="FAILED", error_message=str(error))
 
-    def _release(self, ctx: JobContext) -> None:
+    def _finish(
+        self,
+        ctx: JobContext,
+        *,
+        status: str,
+        error_message: str = "",
+    ) -> None:
         with self._lock:
-            reservation = self._active.pop(self._job_key(ctx), None)
-        if reservation is not None:
-            self._tracker.release(**reservation)
+            self._active.pop(self._job_key(ctx), None)
+        process_id, job_id = self._job_key(ctx)
+        self._tracker.finish_job(
+            process_id=process_id,
+            job_id=job_id,
+            status=status,
+            error_message=error_message,
+        )
 
     @staticmethod
     def _job_key(ctx: JobContext) -> tuple[str, str]:
