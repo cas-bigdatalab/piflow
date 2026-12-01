@@ -47,6 +47,9 @@ def ensure_schema(connection=None) -> None:
                     enabled BOOLEAN NOT NULL DEFAULT TRUE,
                     last_config_synced_at TIMESTAMPTZ,
                     retired_at TIMESTAMPTZ,
+                    os_name TEXT NOT NULL DEFAULT '',
+                    os_version TEXT NOT NULL DEFAULT '',
+                    description TEXT NOT NULL DEFAULT '',
                     cpu_cores DOUBLE PRECISION,
                     cpu_usage_percent DOUBLE PRECISION,
                     memory_usage_percent DOUBLE PRECISION,
@@ -90,6 +93,18 @@ def ensure_schema(connection=None) -> None:
             cursor.execute(
                 f"ALTER TABLE {CHEMICAL_NODE_TABLE} "
                 "ADD COLUMN IF NOT EXISTS retired_at TIMESTAMPTZ"
+            )
+            cursor.execute(
+                f"ALTER TABLE {CHEMICAL_NODE_TABLE} "
+                "ADD COLUMN IF NOT EXISTS os_name TEXT NOT NULL DEFAULT ''"
+            )
+            cursor.execute(
+                f"ALTER TABLE {CHEMICAL_NODE_TABLE} "
+                "ADD COLUMN IF NOT EXISTS os_version TEXT NOT NULL DEFAULT ''"
+            )
+            cursor.execute(
+                f"ALTER TABLE {CHEMICAL_NODE_TABLE} "
+                "ADD COLUMN IF NOT EXISTS description TEXT NOT NULL DEFAULT ''"
             )
             cursor.execute(
                 f"""
@@ -263,6 +278,10 @@ def fetch_node_records(connection) -> list[dict[str, Any]]:
                 n.name,
                 n.ip,
                 n.port,
+                n.enabled,
+                n.os_name,
+                n.os_version,
+                n.description,
                 COALESCE(
                     (
                         SELECT jsonb_agg(ns.software_key ORDER BY ns.software_key)
@@ -330,6 +349,10 @@ def fetch_node_record(connection, node_name: str) -> dict[str, Any] | None:
                 n.name,
                 n.ip,
                 n.port,
+                n.enabled,
+                n.os_name,
+                n.os_version,
+                n.description,
                 COALESCE(
                     (
                         SELECT jsonb_agg(ns.software_key ORDER BY ns.software_key)
@@ -403,6 +426,8 @@ def update_node_resource(
     memory_gb: float | None,
     free_disk_gb: float | None,
     hostname: str,
+    os_name: str,
+    os_version: str,
     status: str,
     error_message: str,
 ) -> None:
@@ -418,6 +443,8 @@ def update_node_resource(
                 memory_gb = %s,
                 free_disk_gb = %s,
                 hostname = %s,
+                os_name = %s,
+                os_version = %s,
                 status = %s,
                 error_message = %s,
                 last_refreshed_at = CURRENT_TIMESTAMP,
@@ -433,11 +460,28 @@ def update_node_resource(
                 memory_gb,
                 free_disk_gb,
                 hostname,
+                os_name,
+                os_version,
                 status,
                 error_message,
                 node_name,
             ),
         )
+
+
+def update_node_description(connection, *, node_name: str, description: str) -> None:
+    with connection.cursor() as cursor:
+        cursor.execute(
+            f"""
+            UPDATE {CHEMICAL_NODE_TABLE}
+            SET description = %s,
+                updated_at = CURRENT_TIMESTAMP
+            WHERE name = %s AND enabled = TRUE
+            """,
+            (description, node_name),
+        )
+        if cursor.rowcount == 0:
+            raise KeyError(f"chemical node not found: {node_name}")
 
 def has_software(connection, *, node_name: str, software: str) -> bool:
     with connection.cursor(cursor_factory=RealDictCursor) as cursor:

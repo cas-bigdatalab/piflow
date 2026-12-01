@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import os
+import platform
 import shutil
 import socket
 import time
@@ -26,6 +27,8 @@ class ServerResource:
     memory_usage_percent: float = 0.0
     available_memory_gb: float = 0.0
     total_memory_gb: float = 0.0
+    os_name: str = ""
+    os_version: str = ""
 
 
 class RemoteExecutionFacade:
@@ -97,6 +100,8 @@ class RemoteExecutionFacade:
             ),
             available_memory_gb=available_memory_gb,
             total_memory_gb=total_memory_gb,
+            os_name=platform.system(),
+            os_version=platform.release(),
         )
 
     def get_run_result_meta(

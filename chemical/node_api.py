@@ -15,6 +15,9 @@ _SERVICE: ChemicalService | None = None
 
 def _serialize_node(detail, *, include_running: bool = False) -> dict:
     result = dict(detail.__dict__)
+    result["scheduling_status"] = (
+        "participating" if detail.enabled else "not_participating"
+    )
     result["software"] = list(detail.software_details)
     result.pop("software_details", None)
     if not include_running:
@@ -96,6 +99,27 @@ async def list_running_jobs(node_name: str):
     try:
         result = get_chemical_service().list_running_jobs(node_name)
         return {"code": 200, "message": "success", "result": result}
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=str(exc)) from exc
+
+
+@router.patch("/nodes/{node_name}")
+async def update_node(node_name: str, payload: dict = Body(...)):
+    try:
+        if "description" not in payload:
+            raise ValueError("description is required")
+        get_chemical_service().update_description(
+            node_name,
+            payload.get("description") or "",
+        )
+        result = _serialize_node(
+            get_chemical_service().get_node_detail(node_name)
+        )
+        return {"code": 200, "message": "success", "result": result}
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
     except Exception as exc:
         raise HTTPException(status_code=500, detail=str(exc)) from exc
 

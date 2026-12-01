@@ -27,6 +27,7 @@ from .node_repository import (
     recover_stale_running_jobs as recover_stale_running_jobs_rows,
     set_running_count,
     sync_config_nodes,
+    update_node_description,
     update_node_software,
     update_node_resource,
 )
@@ -58,6 +59,10 @@ class ChemicalNodeDetail:
     software_instances: dict[str, int]
     software_details: tuple[dict[str, Any], ...] = ()
     current_running: tuple[dict[str, Any], ...] = ()
+    enabled: bool = True
+    os_name: str = ""
+    os_version: str = ""
+    description: str = ""
 
 
 class ChemicalService:
@@ -103,6 +108,15 @@ class ChemicalService:
         self.ensure_schema()
         with get_connection() as conn:
             return recover_stale_running_jobs_rows(conn)
+
+    def update_description(self, node_name: str, description: str) -> None:
+        self.ensure_schema()
+        with get_connection() as conn:
+            update_node_description(
+                conn,
+                node_name=node_name,
+                description=str(description or "").strip(),
+            )
 
     def ensure_schema(self) -> None:
         with get_connection() as conn:
@@ -150,6 +164,8 @@ class ChemicalService:
                     memory_gb=row.memory_gb,
                     free_disk_gb=row.free_disk_gb,
                     hostname=row.hostname,
+                    os_name=row.os_name,
+                    os_version=row.os_version,
                     status=row.status,
                     error_message=row.error_message,
                 )
@@ -336,6 +352,8 @@ class ChemicalService:
                 memory_gb=float(resource.memory_gb),
                 free_disk_gb=float(resource.free_disk_gb),
                 hostname=str(resource.hostname or ""),
+                os_name=str(getattr(resource, "os_name", "") or ""),
+                os_version=str(getattr(resource, "os_version", "") or ""),
                 status="healthy",
                 error_message="",
                 last_refreshed_at=datetime.now().astimezone(),
@@ -364,6 +382,8 @@ class ChemicalService:
             memory_gb=None,
             free_disk_gb=None,
             hostname="",
+            os_name="",
+            os_version="",
             status="unreachable",
             error_message=error_message,
             last_refreshed_at=datetime.now().astimezone(),
@@ -397,6 +417,10 @@ class ChemicalService:
             memory_gb=record.get("memory_gb"),
             free_disk_gb=record.get("free_disk_gb"),
             hostname=str(record.get("hostname") or ""),
+            enabled=bool(record.get("enabled", True)),
+            os_name=str(record.get("os_name") or ""),
+            os_version=str(record.get("os_version") or ""),
+            description=str(record.get("description") or ""),
             status=str(record.get("status") or "unknown"),
             error_message=str(record.get("error_message") or ""),
             last_refreshed_at=record.get("last_refreshed_at"),

@@ -42,6 +42,8 @@ message GetServerResourceResponse {
   double memory_usage_percent = 6;
   double available_memory_gb = 7;
   double total_memory_gb = 8;
+  string os_name = 9;
+  string os_version = 10;
 }
 
 message GetRunResultMetaRequest {

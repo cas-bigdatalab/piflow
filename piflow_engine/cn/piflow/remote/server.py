@@ -95,6 +95,8 @@ class RemoteExecutionService(remote_execution_pb2_grpc.RemoteExecutionServiceSer
                 memory_gb=resource.memory_gb,
                 free_disk_gb=resource.free_disk_gb,
                 hostname=resource.hostname,
+                os_name=resource.os_name,
+                os_version=resource.os_version,
             )
         except Exception as exc:
             logger.exception("GetServerResource failed")
