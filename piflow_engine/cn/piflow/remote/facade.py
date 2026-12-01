@@ -27,6 +27,8 @@ class ServerResource:
     memory_usage_percent: float = 0.0
     available_memory_gb: float = 0.0
     total_memory_gb: float = 0.0
+    used_disk_gb: float = 0.0
+    total_disk_gb: float = 0.0
     os_name: str = ""
     os_version: str = ""
 
@@ -88,11 +90,15 @@ class RemoteExecutionFacade:
 
     def get_server_resource(self) -> ServerResource:
         total_memory_gb, available_memory_gb = _memory_stats()
+        used_disk_gb, total_disk_gb, free_disk_gb = _disk_stats(self._workspace_root)
+        used_memory_gb = max(total_memory_gb - available_memory_gb, 0.0)
         return ServerResource(
             cpu_cores=float(_cpu_cores()),
             cpu_usage_percent=float(_cpu_usage_percent()),
-            memory_gb=available_memory_gb,
-            free_disk_gb=float(_free_disk_gb(self._workspace_root)),
+            memory_gb=used_memory_gb,
+            free_disk_gb=free_disk_gb,
+            used_disk_gb=used_disk_gb,
+            total_disk_gb=total_disk_gb,
             hostname=socket.gethostname(),
             memory_usage_percent=_memory_usage_percent(
                 total_memory_gb=total_memory_gb,
@@ -203,3 +209,14 @@ def _free_disk_gb(workspace_root: str | None) -> float:
         return float(usage.free) / (1024.0 ** 3)
     except OSError:
         return 0.0
+
+
+def _disk_stats(workspace_root: str | None) -> tuple[float, float, float]:
+    path = Path(workspace_root or ".").expanduser().resolve()
+    try:
+        usage = shutil.disk_usage(path)
+        total = float(usage.total) / (1024.0 ** 3)
+        free = float(usage.free) / (1024.0 ** 3)
+        return max(total - free, 0.0), total, free
+    except OSError:
+        return 0.0, 0.0, 0.0

@@ -44,6 +44,8 @@ message GetServerResourceResponse {
   double total_memory_gb = 8;
   string os_name = 9;
   string os_version = 10;
+  double used_disk_gb = 11;
+  double total_disk_gb = 12;
 }
 
 message GetRunResultMetaRequest {

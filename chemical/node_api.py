@@ -15,6 +15,19 @@ _SERVICE: ChemicalService | None = None
 
 def _serialize_node(detail, *, include_running: bool = False) -> dict:
     result = dict(detail.__dict__)
+    for field in (
+        "cpu_usage_percent",
+        "memory_usage_percent",
+        "available_memory_gb",
+        "total_memory_gb",
+        "memory_gb",
+        "free_disk_gb",
+        "used_disk_gb",
+        "total_disk_gb",
+    ):
+        value = result.get(field)
+        if value is not None:
+            result[field] = round(float(value), 2)
     result["scheduling_status"] = (
         "participating" if detail.enabled else "not_participating"
     )

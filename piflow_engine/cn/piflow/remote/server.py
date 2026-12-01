@@ -94,6 +94,8 @@ class RemoteExecutionService(remote_execution_pb2_grpc.RemoteExecutionServiceSer
                 total_memory_gb=resource.total_memory_gb,
                 memory_gb=resource.memory_gb,
                 free_disk_gb=resource.free_disk_gb,
+                used_disk_gb=resource.used_disk_gb,
+                total_disk_gb=resource.total_disk_gb,
                 hostname=resource.hostname,
                 os_name=resource.os_name,
                 os_version=resource.os_version,

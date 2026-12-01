@@ -123,11 +123,15 @@ RemoteExecutionClient(f"{node.ip}:{node.port}").get_server_resource()
 - `total_memory_gb`
 - `memory_gb`
 - `free_disk_gb`
+- `used_disk_gb`
+- `total_disk_gb`
 - `hostname`
 
 其中 `cpu_usage_percent` 和 `memory_usage_percent` 是远程节点短时间采样得到的使用率，范围为 `0-100`；
-`available_memory_gb` 和 `total_memory_gb` 的单位都是 GB。旧字段 `memory_gb` 仍保留，表示可用内存；
-`free_disk_gb` 表示剩余磁盘空间，单位也是 GB。
+`available_memory_gb`、`total_memory_gb`、`memory_gb`、`free_disk_gb`、`used_disk_gb` 和
+`total_disk_gb` 的单位都是 GB。`memory_gb` 表示已使用内存，`free_disk_gb` 表示可用磁盘空间，
+`used_disk_gb` 和 `total_disk_gb` 分别表示已使用磁盘量和磁盘总量。
+接口返回时除 `cpu_cores` 外，上述资源数值统一保留两位小数。
 
 维护注意：
 
@@ -207,9 +211,9 @@ RemoteExecutionClient(f"{node.ip}:{node.port}").get_server_resource()
 前端资源管理页面渲染约定：
 
 - CPU 使用率进度条取 `cpu_usage_percent`，CPU 核数显示 `cpu_cores`。
-- 内存使用率进度条取 `memory_usage_percent`。
+- 内存使用率进度条取 `memory_usage_percent`，已使用内存取 `memory_gb`。
 - 内存容量显示 `available_memory_gb / total_memory_gb GB`。
-- 兼容旧数据时，`available_memory_gb` 为空可回退使用 `memory_gb`。
+- 磁盘容量显示 `used_disk_gb / total_disk_gb GB`，剩余磁盘取 `free_disk_gb`。
 - 运行中实例数为 `software_instances` 字典所有值之和。
 - `healthy` 显示“正常”，`unreachable` 显示“异常”，`unknown` 显示“未知”。
 - `last_refreshed_at` 按 ISO-8601 时间解析并转换为前端本地时区。

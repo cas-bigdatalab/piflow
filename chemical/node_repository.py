@@ -25,6 +25,8 @@ class ChemicalNodeRecord:
     cpu_cores: float | None = None
     memory_gb: float | None = None
     free_disk_gb: float | None = None
+    used_disk_gb: float | None = None
+    total_disk_gb: float | None = None
     hostname: str = ""
     status: str = "unknown"
     error_message: str = ""
@@ -57,6 +59,8 @@ def ensure_schema(connection=None) -> None:
                     total_memory_gb DOUBLE PRECISION,
                     memory_gb DOUBLE PRECISION,
                     free_disk_gb DOUBLE PRECISION,
+                    used_disk_gb DOUBLE PRECISION,
+                    total_disk_gb DOUBLE PRECISION,
                     hostname TEXT NOT NULL DEFAULT '',
                     status TEXT NOT NULL DEFAULT 'unknown',
                     error_message TEXT NOT NULL DEFAULT '',
@@ -81,6 +85,14 @@ def ensure_schema(connection=None) -> None:
             cursor.execute(
                 f"ALTER TABLE {CHEMICAL_NODE_TABLE} "
                 "ADD COLUMN IF NOT EXISTS total_memory_gb DOUBLE PRECISION"
+            )
+            cursor.execute(
+                f"ALTER TABLE {CHEMICAL_NODE_TABLE} "
+                "ADD COLUMN IF NOT EXISTS used_disk_gb DOUBLE PRECISION"
+            )
+            cursor.execute(
+                f"ALTER TABLE {CHEMICAL_NODE_TABLE} "
+                "ADD COLUMN IF NOT EXISTS total_disk_gb DOUBLE PRECISION"
             )
             cursor.execute(
                 f"ALTER TABLE {CHEMICAL_NODE_TABLE} "
@@ -337,6 +349,8 @@ def fetch_node_records(connection) -> list[dict[str, Any]]:
                 n.total_memory_gb,
                 n.memory_gb,
                 n.free_disk_gb,
+                n.used_disk_gb,
+                n.total_disk_gb,
                 n.hostname,
                 n.status,
                 n.error_message,
@@ -420,6 +434,8 @@ def fetch_node_record(connection, node_name: str) -> dict[str, Any] | None:
                 n.total_memory_gb,
                 n.memory_gb,
                 n.free_disk_gb,
+                n.used_disk_gb,
+                n.total_disk_gb,
                 n.hostname,
                 n.status,
                 n.error_message,
@@ -457,6 +473,8 @@ def update_node_resource(
     total_memory_gb: float | None,
     memory_gb: float | None,
     free_disk_gb: float | None,
+    used_disk_gb: float | None,
+    total_disk_gb: float | None,
     hostname: str,
     os_name: str,
     os_version: str,
@@ -474,6 +492,8 @@ def update_node_resource(
                 total_memory_gb = %s,
                 memory_gb = %s,
                 free_disk_gb = %s,
+                used_disk_gb = %s,
+                total_disk_gb = %s,
                 hostname = %s,
                 os_name = %s,
                 os_version = %s,
@@ -491,6 +511,8 @@ def update_node_resource(
                 total_memory_gb,
                 memory_gb,
                 free_disk_gb,
+                used_disk_gb,
+                total_disk_gb,
                 hostname,
                 os_name,
                 os_version,

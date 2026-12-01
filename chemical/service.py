@@ -58,6 +58,8 @@ class ChemicalNodeDetail:
     total_memory_gb: float | None
     memory_gb: float | None
     free_disk_gb: float | None
+    used_disk_gb: float | None
+    total_disk_gb: float | None
     hostname: str
     status: str
     error_message: str
@@ -169,6 +171,8 @@ class ChemicalService:
                     total_memory_gb=row.total_memory_gb,
                     memory_gb=row.memory_gb,
                     free_disk_gb=row.free_disk_gb,
+                    used_disk_gb=row.used_disk_gb,
+                    total_disk_gb=row.total_disk_gb,
                     hostname=row.hostname,
                     os_name=row.os_name,
                     os_version=row.os_version,
@@ -432,6 +436,8 @@ class ChemicalService:
                 total_memory_gb=float(getattr(resource, "total_memory_gb", 0.0)),
                 memory_gb=float(resource.memory_gb),
                 free_disk_gb=float(resource.free_disk_gb),
+                used_disk_gb=float(getattr(resource, "used_disk_gb", 0.0)),
+                total_disk_gb=float(getattr(resource, "total_disk_gb", 0.0)),
                 hostname=str(resource.hostname or ""),
                 os_name=str(getattr(resource, "os_name", "") or ""),
                 os_version=str(getattr(resource, "os_version", "") or ""),
@@ -462,6 +468,8 @@ class ChemicalService:
             total_memory_gb=None,
             memory_gb=None,
             free_disk_gb=None,
+            used_disk_gb=None,
+            total_disk_gb=None,
             hostname="",
             os_name="",
             os_version="",
@@ -492,6 +500,8 @@ class ChemicalService:
             total_memory_gb=record.get("total_memory_gb"),
             memory_gb=record.get("memory_gb"),
             free_disk_gb=record.get("free_disk_gb"),
+            used_disk_gb=record.get("used_disk_gb"),
+            total_disk_gb=record.get("total_disk_gb"),
             hostname=str(record.get("hostname") or ""),
             enabled=bool(record.get("enabled", True)),
             os_name=str(record.get("os_name") or ""),
