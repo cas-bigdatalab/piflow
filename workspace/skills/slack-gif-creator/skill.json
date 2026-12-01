@@ -7,5 +7,7 @@
   "entrypoint": "",
   "input_params": [],
   "output_params": [],
-  "command_template": []
+  "command_template": [],
+  "tag": "智能处理",
+  "display_name_en": "GifGenerator"
 }

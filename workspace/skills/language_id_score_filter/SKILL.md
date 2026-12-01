@@ -7,7 +7,7 @@ description: |
   
   当用户提到语言识别过滤、语言检测、文本语言筛选、按语言过滤等需求时使用此skill。
 
-name_zh: 语言识别分数过滤器算子
+name_zh: 按语种识别置信评分过滤
 input_params:
   - name: input_path
     name_zh: 输入数据文件路径

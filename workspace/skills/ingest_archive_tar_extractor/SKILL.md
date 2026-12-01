@@ -1,6 +1,6 @@
 ---
 name: ingest_archive_tar_extractor
-name_zh: TAR 压缩包解压
+name_zh: TAR解压
 description: 'TAR 压缩包解压工具。递归扫描目录内 .tar / .tar.gz / .tar.bz2 / .tar.xz 文件，解压并输出解压清单。不负责
   zip、7z、rar 等其他格式的解压。
 

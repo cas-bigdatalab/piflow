@@ -5,7 +5,7 @@ compatibility:
   - python
   - requests
 
-name_zh: 单细胞测序数据集检索算子
+name_zh: 单细胞数据集检索
 input_params:
   - name: organism
     name_zh: 生物物种

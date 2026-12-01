@@ -3,7 +3,7 @@ name: xlsx_unpack
 description: 将XLSX文件解压为XML目录
 version: 1.0.0
 category: spreadsheet_processing
-name_zh: 将XLSX文件解压为XML目录算子
+name_zh: XLSX转XML
 input_params:
   - name: input_path
     name_zh: 输入XLSX文件路径

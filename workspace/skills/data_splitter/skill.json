@@ -82,5 +82,6 @@
     "--log_file",
     "{log_file}"
   ],
-  "tag": "数据筛选"
+  "tag": "数据重组",
+  "display_name_en": "DataRatioSplitter"
 }

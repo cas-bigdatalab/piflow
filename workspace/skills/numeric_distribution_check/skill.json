@@ -117,5 +117,6 @@
     "{qc_mark}",
     "--mark_field_name",
     "{mark_field_name}"
-  ]
+  ],
+  "display_name_en": "FieldDistributionChecker"
 }

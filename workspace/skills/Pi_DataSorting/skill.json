@@ -56,5 +56,7 @@
     "{id_field_name}",
     "--sort_order",
     "{sort_order}"
-  ]
+  ],
+  "tag": "数据标准化",
+  "display_name_en": "DataSorting"
 }

@@ -9,7 +9,7 @@ description: '文本内部重复片段模糊清理工具。读取 JSONL 文本�
   不负责跨记录去重、摘要改写或语义重写。
 
   '
-name_zh: 重复文本片段模糊清理算子
+name_zh: 重复片段去重
 tag: 数据清洗
 input_params:
 - name: input

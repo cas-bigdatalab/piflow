@@ -126,6 +126,7 @@ def init_dag_db():
             skill_id VARCHAR(128) NOT NULL,
             skill_name VARCHAR(255) NOT NULL,
             name_zh TEXT,
+            display_name_en VARCHAR(128),
             description TEXT,
             skill_path TEXT,
             file_path TEXT,
@@ -215,6 +216,12 @@ def migrate_dag_skills(cursor):
     cursor.execute("""
         ALTER TABLE dag_skills
         ADD COLUMN IF NOT EXISTS dynamic_ports JSONB DEFAULT '{}'::jsonb;
+    """)
+
+    # 新增 display_name_en（展示用英文名，不参与 skill 逻辑）
+    cursor.execute("""
+        ALTER TABLE dag_skills
+        ADD COLUMN IF NOT EXISTS display_name_en VARCHAR(128);
     """)
 
 def migrate_dag_task(cursor):
@@ -521,7 +528,7 @@ def get_dag_skill(skill_id: str) -> Optional[DagSkill]:
             with conn.cursor(cursor_factory=RealDictCursor) as cursor:
                 cursor.execute(
                     """
-                    SELECT id, skill_id, skill_name, name_zh, description, skill_path, file_path,
+                    SELECT id, skill_id, skill_name, name_zh, display_name_en, description, skill_path, file_path,
                            input_params, output_params, dynamic_ports, skill_type,
                            language, command, icon_path, version,
                            disciplinary_field, publisher,
@@ -538,6 +545,7 @@ def get_dag_skill(skill_id: str) -> Optional[DagSkill]:
                     skill_id=row["skill_id"],
                     skill_name=row["skill_name"],
                     name_zh=row.get("name_zh"),
+                    display_name_en=row.get("display_name_en"),
                     version=row.get("version", "1.0.0"),
                     description=row.get("description"),
                     skill_path=row.get("skill_path"),
@@ -575,7 +583,7 @@ def get_dag_skills_by_names(skill_names: List[str]) -> Dict[str, DagSkill]:
             with conn.cursor(cursor_factory=RealDictCursor) as cursor:
                 cursor.execute(
                     """
-                    SELECT id, skill_id, skill_name, name_zh, description, skill_path, file_path,
+                    SELECT id, skill_id, skill_name, name_zh, display_name_en, description, skill_path, file_path,
                            input_params, output_params, dynamic_ports, skill_type,
                            language, command, icon_path, version,
                            disciplinary_field, publisher,
@@ -597,6 +605,7 @@ def get_dag_skills_by_names(skill_names: List[str]) -> Dict[str, DagSkill]:
                 skill_id=row["skill_id"],
                 skill_name=name,
                 name_zh=row.get("name_zh"),
+                display_name_en=row.get("display_name_en"),
                 version=row.get("version", "1.0.0"),
                 description=row.get("description"),
                 skill_path=row.get("skill_path"),
@@ -656,7 +665,7 @@ def list_dag_skills(
                 offset = (page - 1) * page_size
                 cursor.execute(
                     f"""
-                    SELECT id, skill_id, skill_name, name_zh, description, skill_path, file_path,
+                    SELECT id, skill_id, skill_name, name_zh, display_name_en, description, skill_path, file_path,
                            input_params, output_params, dynamic_ports, skill_type,
                            language, command, icon_path, version,
                            disciplinary_field, publisher,
@@ -675,6 +684,7 @@ def list_dag_skills(
                         skill_id=row["skill_id"],
                         skill_name=row["skill_name"],
                         name_zh=row.get("name_zh"),
+                        display_name_en=row.get("display_name_en"),
                         version=row.get("version", "1.0.0"),
                         description=row.get("description"),
                         skill_path=row.get("skill_path"),
@@ -716,6 +726,7 @@ def list_dag_skills_by_type(
     publisher: str = None,
     is_type_filter: bool = True,
     exclude_skill_types: Optional[List[str]] = None,
+    exclude_skill_names: Optional[List[str]] = None,
 ) -> dict:
     try:
         with closing(get_connection()) as conn:
@@ -749,6 +760,11 @@ def list_dag_skills_by_type(
                     conditions.append(f"COALESCE(skill_type, '') NOT IN ({placeholders})")
                     params.extend(exclude_skill_types)
 
+                if exclude_skill_names:
+                    placeholders = ", ".join(["%s"] * len(exclude_skill_names))
+                    conditions.append(f"skill_name NOT IN ({placeholders})")
+                    params.extend(exclude_skill_names)
+
                 where = " AND ".join(conditions)
 
                 cursor.execute(
@@ -763,7 +779,7 @@ def list_dag_skills_by_type(
                     order_by = "ORDER BY CASE WHEN disciplinary_field = '化工' THEN 0 ELSE 1 END, skill_name"
 
                 select_cols = """
-                    SELECT id, skill_id, skill_name, name_zh, description, skill_path, file_path,
+                    SELECT id, skill_id, skill_name, name_zh, display_name_en, description, skill_path, file_path,
                            input_params, output_params, dynamic_ports, skill_type,
                            language, command, icon_path, version,
                            disciplinary_field, publisher,
@@ -788,6 +804,7 @@ def list_dag_skills_by_type(
                         skill_id=row["skill_id"],
                         skill_name=row["skill_name"],
                         name_zh=row.get("name_zh"),
+                        display_name_en=row.get("display_name_en"),
                         version=row.get("version", "1.0.0"),
                         description=row.get("description"),
                         skill_path=row.get("skill_path"),
@@ -1172,7 +1189,10 @@ def get_dag_task_id_by_message_id(message_id: str) -> Optional[str]:
     except Exception as e:
         raise RuntimeError("get_dag_task_id_by_message_id failed") from e
 
-def get_skill_type_counts(exclude_skill_types: Optional[List[str]] = None) -> list:
+def get_skill_type_counts(
+    exclude_skill_types: Optional[List[str]] = None,
+    exclude_skill_names: Optional[List[str]] = None,
+) -> list:
     try:
         with closing(get_connection()) as conn:
             with conn.cursor(cursor_factory=RealDictCursor) as cursor:
@@ -1182,6 +1202,10 @@ def get_skill_type_counts(exclude_skill_types: Optional[List[str]] = None) -> li
                     placeholders = ", ".join(["%s"] * len(exclude_skill_types))
                     conditions.append(f"COALESCE(skill_type, '') NOT IN ({placeholders})")
                     params.extend(exclude_skill_types)
+                if exclude_skill_names:
+                    placeholders = ", ".join(["%s"] * len(exclude_skill_names))
+                    conditions.append(f"skill_name NOT IN ({placeholders})")
+                    params.extend(exclude_skill_names)
                 where = " AND ".join(conditions)
                 cursor.execute(
                     f"""

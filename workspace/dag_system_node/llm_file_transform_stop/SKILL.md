@@ -1,7 +1,7 @@
 ---
 name: llm_file_transform_stop
 description: LLM 文件转换算子。用于读取一个文本文件，按照给定指令调用大模型进行内容转换，并输出新的文本文件。
-name_zh: LLM 文件转换算子
+name_zh: LLM文本转换
 input_params:
   - name: input
     name_zh: 上游文件引用

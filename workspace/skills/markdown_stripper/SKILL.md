@@ -5,7 +5,7 @@ description: |
   当用户提到Markdown清洗、去除MD标记、MD转纯文本等需求时使用此skill。
   适用于Markdown文件的语法净化，不负责CSV/表格数据的结构清洗。
 
-name_zh: Markdown标记清除算子
+name_zh: Markdown标记清洗
 input_params:
   - name: input_path
     name_zh: 输入文件路径

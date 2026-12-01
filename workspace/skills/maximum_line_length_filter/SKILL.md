@@ -7,7 +7,7 @@ description: |
   
   当用户提到最大行长度过滤、文本行长筛选、最长行过滤、按行长度过滤等需求时使用此skill。
 
-name_zh: 最大行长度过滤器算子
+name_zh: 按最大行长度过滤
 input_params:
   - name: input_path
     name_zh: 输入数据文件路径

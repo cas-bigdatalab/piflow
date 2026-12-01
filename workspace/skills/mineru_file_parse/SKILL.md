@@ -5,7 +5,7 @@ description: |
 
   本SKILL依赖requests库，请确保已安装。
 
-name_zh: MinerU文件解析算子
+name_zh: MinerU文件解析
 input_params:
   - name: file_path
     name_zh: 本地文件路径

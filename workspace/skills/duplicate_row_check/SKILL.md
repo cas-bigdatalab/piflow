@@ -5,7 +5,7 @@ description: '结构化表格重复行检测工具。仅检查CSV/TSV/Excel等�
   标记后续重复行并保留首次出现；不处理文本片段清理、文档去重或其他字段质控。
 
   '
-name_zh: 重复行检测算子
+name_zh: 重复行检测
 input_params:
 - name: input_path
   name_zh: 输入文件路径

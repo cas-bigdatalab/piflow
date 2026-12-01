@@ -25,5 +25,7 @@
       "min_count": 2,
       "max_count": null
     }
-  }
+  },
+  "tag": "流程控制",
+  "display_name_en": "Fork"
 }

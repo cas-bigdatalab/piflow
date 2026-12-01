@@ -67,5 +67,6 @@
     "{label_field}",
     "--topk",
     "{topk}"
-  ]
+  ],
+  "display_name_en": "KeywordExtractor"
 }

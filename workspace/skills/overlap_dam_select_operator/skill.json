@@ -26,5 +26,7 @@
   "command_template": [
     "python",
     "{script_path}"
-  ]
+  ],
+  "tag": "科学计算",
+  "display_name_en": "DamCandidateSelector"
 }

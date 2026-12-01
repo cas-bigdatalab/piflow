@@ -9,7 +9,7 @@ description: 'JSONL 随机采样工具。读取 JSONL 数据集，按抽样数�
   不负责分层采样、领域均衡采样、表格采样或其他格式转换。
 
   '
-name_zh: 随机采样算子
+name_zh: JSONL随机采样
 input_params:
 - name: input
   name_zh: 输入 JSONL 文件路径

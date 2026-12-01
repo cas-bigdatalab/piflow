@@ -56,5 +56,7 @@
     "{original}",
     "--validate",
     "{validate}"
-  ]
+  ],
+  "tag": "格式转换",
+  "display_name_en": "XmlToDocx"
 }

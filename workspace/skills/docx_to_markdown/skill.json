@@ -1,16 +1,10 @@
 {
   "name": "docx_to_markdown",
-
   "version": "1.0.0",
-
   "description": "将DOCX文档转换为Markdown格式，支持提取文本内容、标题样式、表格等元素。",
-
   "language": "python",
-
   "script_path": "scripts/run_docx_to_markdown.py",
-
   "entrypoint": "python scripts/run_docx_to_markdown.py",
-
   "input_params": [
     {
       "name": "input_path",
@@ -27,7 +21,6 @@
       "description": "输出Markdown文件路径"
     }
   ],
-
   "output_params": [
     {
       "name": "output_path",
@@ -37,7 +30,6 @@
       "description": "输出的Markdown文件(.md)"
     }
   ],
-
   "command_template": [
     "python",
     "{script_path}",
@@ -45,5 +37,7 @@
     "{input_path}",
     "--output_path",
     "{output_path}"
-  ]
+  ],
+  "tag": "格式转换",
+  "display_name_en": "DocxToMarkdown"
 }

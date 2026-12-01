@@ -1,6 +1,6 @@
 ---
 name: time_currency_normalizer
-name_zh: 时间货币归一算子
+name_zh: 时间货币归一
 description: '时间/货币归一工具。读取结构化文本数据，将常见日期格式统一为YYYY-MM-DD，将$、€、¥/￥前缀金额转换为USD/EUR/CNY数值表达。
 
   当用户提到统一日期格式、标准化货币金额、清洗时间表述等需求时使用此skill。

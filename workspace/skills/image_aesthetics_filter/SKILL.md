@@ -6,7 +6,7 @@ description: |
   即使用户没有明确说出"美学评分"，只要任务涉及根据图像美学质量来筛选数据，
   就应该使用此skill。
 
-name_zh: 图像美学过滤器算子
+name_zh: 按图像美学评分过滤
 input_params:
   - name: input
     name_zh: 输入JSON文件路径

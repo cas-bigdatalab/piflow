@@ -1,7 +1,7 @@
 ---
 name: source_stop
 description: DAG 输入源算子。用于声明工作流的输入文件，并为下游算子提供数据源引用。该算子没有上游输入，必须作为 DAG 的起始节点使用。
-name_zh: 输入源算子
+name_zh: 本地文件数据源
 input_params:
   - name: file_path
     name_zh: 输入文件路径

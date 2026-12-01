@@ -4,7 +4,7 @@ description: |
   基于参考文本校准问答对。当用户提到问答校准、校准QA、语言风格校准、问答对优化等需求时使用此skill。
   即使用户没有明确说出"校准"，只要任务涉及根据参考文本调整问答对使其更符合特定风格，就应该使用此skill。
 
-name_zh: 基于参考文本校准问答对算子
+name_zh: 问答对校准
 input_params:
   - name: input_path
     name_zh: 输入JSON文件路径

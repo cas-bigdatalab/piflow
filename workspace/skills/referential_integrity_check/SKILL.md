@@ -9,7 +9,7 @@ description: '引用完整性校验工具。读取子表及参考表，检查外
   不负责重复行、空值、列存在性、字段格式等其他校验任务。
 
   '
-name_zh: 引用完整性校验算子
+name_zh: 外键引用完整性校验
 input_params:
 - name: input_path
   name_zh: 子表文件路径

@@ -5,7 +5,7 @@ compatibility:
   - python
   - requests
 
-name_zh: 用于检索化学物质详细信息的技能算子
+name_zh: 化学物质检索算子
 input_params:
   - name: text
     name_zh: 化学分子式

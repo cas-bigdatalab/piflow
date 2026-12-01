@@ -96,5 +96,6 @@
     "{header_pattern}",
     "--footer_pattern",
     "{footer_pattern}"
-  ]
+  ],
+  "display_name_en": "PdfOcrCleaner"
 }

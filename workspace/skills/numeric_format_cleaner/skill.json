@@ -104,5 +104,6 @@
     "--stats_output",
     "{stats_output}"
   ],
-  "tag": "数据标准化"
+  "tag": "数据标准化",
+  "display_name_en": "NumericDataFormatter"
 }

@@ -5,7 +5,7 @@ description: |
   当用户提到格式识别、资源类型预判、采集入口分流、为文本/表格/文档/图像/HTML 选择后续处理路径等需求时使用此 skill。
   即使用户没有明确说出"格式识别"，只要任务涉及在采集入口判断文件类型并分配推荐处理路由，就应该使用此 skill。
   不负责读取正文内容、提取图像元信息、表格采集、文档解析、格式转换或实际执行后续处理。
-name_zh: 采集基础格式识别算子
+name_zh: 文件格式识别
 input_params:
   - name: input
     name_zh: 输入文件或目录路径
@@ -42,7 +42,7 @@ output_params:
     role: output_data
     type: jsonl_file
     description: 格式识别结果文件
-tag: 数据筛选
+tag: 数据抽取
 publisher: COMMUNITY
 ---
 

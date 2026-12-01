@@ -6,7 +6,7 @@ description: |
   即使用户没有明确说出"嵌套"或"聚合"，只要任务涉及将多个短文档整合成一个总结，
   就应该使用此skill。
 
-name_zh: 嵌套聚合算子
+name_zh: 文档整合
 input_params:
   - name: input
     name_zh: 输入JSON文件路径

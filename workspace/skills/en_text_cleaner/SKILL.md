@@ -7,8 +7,8 @@ description: '英文文本基础清洗工具。读取英文科研文本，展开
   适合外文论文、英文实验记录的基础规整，不负责翻译、语法改写或跨语言语义修复。
 
   '
-name_zh: 英文文本清洗优化算子
-tag: 数据清洗
+name_zh: 英文文本清洗
+tag: 数据标准化
 input_params:
 - name: input
   name_zh: 输入JSONL文件路径

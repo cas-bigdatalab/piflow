@@ -7,7 +7,7 @@ description: |
   
   当用户提到图像水印检测、图片无水印过滤、水印去除、检测图片水印等需求时使用此skill。
 
-name_zh: 图像水印过滤器算子
+name_zh: 图像水印过滤
 input_params:
   - name: input_path
     name_zh: 输入数据文件路径

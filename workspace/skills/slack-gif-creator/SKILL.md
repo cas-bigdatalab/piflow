@@ -4,7 +4,7 @@ description: Knowledge and utilities for creating animated GIFs optimized for Sl
 license: Complete terms in LICENSE.txt
 tag: 智能处理
 
-name_zh: Slack动画GIF创建算子
+name_zh: GIF动画生成
 publisher: COMMUNITY
 ---
 

@@ -59,7 +59,7 @@
       "description": "采集后的结构化表格记录文件"
     }
   ],
-  "tag": "数据筛选",
+  "tag": "数据重组",
   "script_path": "scripts/run_table_collector.py",
   "entrypoint": "python scripts/run_table_collector.py",
   "command_template": [
@@ -79,5 +79,6 @@
     "{output_format}"
   ],
   "version": "1.0.0",
-  "language": "python"
+  "language": "python",
+  "display_name_en": "TableDataMerge"
 }

@@ -1,7 +1,7 @@
 ---
 name: missing_operator_stop
 description: 用于 Workflow Planning 阶段的占位算子。当前 Skill 库不存在满足用户需求的业务 Skill 时，使用本算子保持 DAG 数据流完整，等待后续生成真实 Skill 后替换。
-name_zh: DAG占位算子
+name_zh: 占位算子
 input_params:
   - name: input
     name_zh: 上游输出引用
@@ -33,7 +33,7 @@ output_params:
     role: output_data
     type: string
     description: 供下游节点引用的输出占位参数
-tag: 占位
+tag: 流程控制
 node_category: system
 publisher: COMMUNITY
 ---

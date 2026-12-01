@@ -89,5 +89,6 @@
     "{remove_ip}",
     "--remove_phone",
     "{remove_phone}"
-  ]
+  ],
+  "display_name_en": "PrivacyTokenRemover"
 }

@@ -1,6 +1,6 @@
 ---
 name: gjf_editor
-name_zh: Gaussian gjf 文件编辑器
+name_zh: Gaussian输入文件（GJF）编辑
 description: 用于编辑或创建 Gaussian 输入文件（.gjf），支持添加 Link 0 指令（%chk、%oldchk、%nprocshared、%mem）、Route 行关键词、电荷和多重度。可对已有 gjf 文件进行参数填充，也可从零创建新的 gjf 文件。
 version: 1.0.0
 input_params:

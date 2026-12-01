@@ -1,6 +1,6 @@
 ---
 name: privacy_token_remover
-name_zh: 隐私标识清理算子
+name_zh: 隐私信息移除
 description: '隐私标识移除工具。读取结构化文本数据，按用户选择的类别删除或替换邮箱、IPv4 地址、电话号码等文本中的隐私标识。
 
   当用户提到移除邮箱、清洗 IP、替换电话、从文本里剔除隐私 token 等需求时使用此 skill。

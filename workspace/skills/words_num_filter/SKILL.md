@@ -7,7 +7,7 @@ description: |
   
   当用户提到单词数量过滤、文本字数筛选、按单词数过滤、按字数过滤等需求时使用此skill。
 
-name_zh: 单词数量过滤器算子
+name_zh: 按单词数量过滤
 input_params:
   - name: input_path
     name_zh: 输入数据文件路径 (JSON/JSONL格式)

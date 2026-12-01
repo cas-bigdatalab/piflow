@@ -9,7 +9,7 @@ description: '数值标准化工具。读取JSONL数据，按指定字段执行Z
   不负责四舍五入/小数位统一（见DC3_RoundOff）、文本清洗、类别编码或多字段联合统计分析。
 
   '
-name_zh: 数据标准化算子
+name_zh: 数值型数据标准化
 input_params:
 - name: input
   name_zh: 输入JSONL文件路径

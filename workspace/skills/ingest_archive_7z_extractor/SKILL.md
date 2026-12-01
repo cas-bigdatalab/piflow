@@ -1,6 +1,6 @@
 ---
 name: ingest_archive_7z_extractor
-name_zh: 7z 压缩包解压
+name_zh: 7z解压
 description: '7z 压缩包解压工具。递归扫描目录内 .7z 文件及分卷（.7z.001 等），解压并输出解压清单。依赖 py7zr 库。不负责 zip、rar
   等其他格式的解压。
 

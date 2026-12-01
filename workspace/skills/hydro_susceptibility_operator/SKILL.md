@@ -4,7 +4,7 @@ description: 山洪/水文敏感度计算算子。用户提到山洪敏感度、
 allowed-tools:
   - emit_operator
 
-name_zh: 山洪/水文敏感度计算算子
+name_zh: 水文敏感度计算
 input_params: 
   - name: operator_definition
     name_zh: 水文敏感度算子的标准JSON片段

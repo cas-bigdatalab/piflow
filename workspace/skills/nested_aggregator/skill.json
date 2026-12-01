@@ -83,5 +83,7 @@
     "{max_token_num}",
     "--api_endpoint",
     "{api_endpoint}"
-  ]
+  ],
+  "tag": "数据重组",
+  "display_name_en": "NestedAggregator"
 }

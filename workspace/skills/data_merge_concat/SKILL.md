@@ -6,7 +6,7 @@ description: |
   即使用户没有明确说出"拼接"，只要任务涉及将多个同构数据文件上下合并为一个，就应该使用此skill。
   不负责横向关联（join/merge on key）、字段级合并或非结构化文档聚合。如需按键值关联请使用其他skill。
 
-name_zh: 数据纵向拼接算子
+name_zh: 数据纵向拼接
 input_params:
   - name: input_files
     name_zh: 输入文件路径列表

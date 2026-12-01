@@ -1,7 +1,7 @@
 ---
 name: mysql_source_stop
 description: MySQL table source operator.
-name_zh: MySQL table source operator
+name_zh: MySQL数据源
 node_type: source
 input_params:
   - name: source_id

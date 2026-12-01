@@ -41,5 +41,6 @@
     "--output_path",
     "{output_path}"
   ],
-  "tag": "格式转换"
+  "tag": "格式转换",
+  "display_name_en": "TextToSmi"
 }

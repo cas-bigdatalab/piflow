@@ -4,7 +4,7 @@ description: |
   全角/半角字符规范化工具。读取结构化数据文件，将文本中的全角ASCII字符（字母、数字、标点）转换为半角形式，
   并可按需执行指定 Unicode 正规化。适用于中日韩混排科研文本的统一预处理，不负责空白行删除、拼写纠错或重复标点合并。
   当用户提到全角转半角、半角规范化、全半角统一、全角字母数字转换等需求时使用此skill。
-name_zh: fullwidth_halfwidth_normalizer_全角半角规范化算子
+name_zh: 全半角规范化
 input_params:
   - name: input_path
     name_zh: 输入文件路径

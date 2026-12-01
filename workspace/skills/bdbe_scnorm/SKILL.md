@@ -5,7 +5,7 @@ compatibility:
   - python
   - requests
 
-name_zh: 单细胞测序数据预处理算子
+name_zh: 单细胞表达矩阵标准化
 input_params:
   - name: input_file
     name_zh: 输入单细胞测序数据文件路径

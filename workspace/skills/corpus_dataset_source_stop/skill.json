@@ -39,5 +39,7 @@
     "{fileName}",
     "--output_dir",
     "{output_dir}"
-  ]
+  ],
+  "tag": "输入",
+  "display_name_en": "CorpusSource"
 }

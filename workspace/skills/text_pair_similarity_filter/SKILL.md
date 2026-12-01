@@ -7,7 +7,7 @@ description: |
   
   当用户提到文本对相似度过滤、文本对过滤、双文本相似度、文本配对过滤等需求时使用此skill。
 
-name_zh: 文本对相似度过滤器算子
+name_zh: 按文本对相似度过滤
 input_params:
   - name: input_path
     name_zh: 输入数据文件路径 (JSON/JSONL格式)

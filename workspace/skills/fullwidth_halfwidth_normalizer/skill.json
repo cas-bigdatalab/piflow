@@ -69,5 +69,6 @@
     "{norm_form}",
     "--keep_newlines",
     "{keep_newlines}"
-  ]
+  ],
+  "display_name_en": "FullHalfWidthNormalizer"
 }

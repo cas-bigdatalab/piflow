@@ -1,6 +1,6 @@
 ---
 name: ingest_archive_zip_extractor
-name_zh: ZIP 压缩包解压
+name_zh: ZIP解压
 description: 'ZIP 压缩包解压工具。递归扫描目录内 .zip 文件及分卷（.z01/.z02 等），合并分卷后解压并输出解压清单。当用户需要批量解压
   zip 或分卷 zip 时使用此 skill。不负责 7z、rar 等其他格式的解压。
 

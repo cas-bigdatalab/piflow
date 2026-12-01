@@ -5,7 +5,7 @@ description: |
   当用户提到数据排序、升序排列、降序排列、按某字段排序等需求时使用此skill。
   即使用户没有明确说出"排序"，只要任务涉及对数据进行排序，就应该使用此skill。
 
-name_zh: 质控_数据排序算子
+name_zh: 数据排序
 input_params:
   - name: input_path
     name_zh: 输入文件路径

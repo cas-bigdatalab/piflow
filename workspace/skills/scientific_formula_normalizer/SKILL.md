@@ -5,7 +5,7 @@ description: |
   当用户提到科学公式规整、数学表达式标准化、上下标统一、运算符号统一、公式括号规范化等需求时使用此 skill。
   即使用户没有明确说出"scientific_formula_normalizer"，只要任务涉及数理、物理或统计科研文本内嵌公式的符号和排版规整，就应该使用此 skill。
   适用范围按用户给定目标和当前 skill 的实际能力描述；不要替用户额外拆分或取舍需求。
-name_zh: 科学公式格式规整算子
+name_zh: 科学公式规范化
 input_params:
   - name: input_path
     name_zh: 包含数理公式的 UTF-8 文本文件路径

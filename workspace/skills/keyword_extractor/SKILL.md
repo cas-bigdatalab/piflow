@@ -9,7 +9,7 @@ description: '关键词提取标注工具。读取包含文本字段的表格或
   不负责按预置领域关键词库做相关性筛选、文本清洗、分词结果展开或章节切分。
 
   '
-name_zh: 关键词提取算子
+name_zh: 关键词提取
 input_params:
 - name: input
   name_zh: 输入文件路径

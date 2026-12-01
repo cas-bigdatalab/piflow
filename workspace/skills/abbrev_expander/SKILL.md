@@ -3,8 +3,8 @@ name: abbrev_expander
 description: |
   领域缩略语展开 Skill：按内置或外部词典将独立缩略语替换为全称，可选在全称后保留原缩写。
   适用于技术文本、论文摘要和业务记录中的缩写清洗；不负责模糊缩写消歧或大小写无关替换。
-name_zh: 缩略语展开
-tag: 数据清洗
+name_zh: 缩略语标准化
+tag: 数据标准化
 input_params:
   - name: input_path
     name_zh: 输入结构化文件路径

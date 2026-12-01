@@ -7,7 +7,7 @@ description: |
   
   当用户提到token数量过滤、文本token数筛选、按token数过滤、文本分词过滤等需求时使用此skill。
 
-name_zh: Token数量过滤器算子
+name_zh: 按Token数量过滤
 input_params:
   - name: input_path
     name_zh: 输入数据文件路径 (JSON/JSONL格式)

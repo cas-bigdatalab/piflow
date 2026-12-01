@@ -47,5 +47,7 @@
     "{output_path}",
     "--mode",
     "{mode}"
-  ]
+  ],
+  "tag": "数据标准化",
+  "display_name_en": "ChineseConvertMapper"
 }

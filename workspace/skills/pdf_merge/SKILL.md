@@ -3,7 +3,7 @@ name: pdf_merge
 description: 将多个PDF文件合并为一个PDF文件。当用户需要合并PDF文档时使用此skill。
 license: Proprietary. LICENSE.txt has complete terms
 
-name_zh: 将多个PDF文件合并为一个PDF文件算子
+name_zh: PDF合并
 input_params:
   - name: input_paths
     name_zh: 输入PDF文件路径列表

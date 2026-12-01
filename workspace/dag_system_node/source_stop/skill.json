@@ -22,5 +22,7 @@
       "description": "提供给下游算子引用的数据源输出占位"
     }
   ],
-  "command_template": []
+  "command_template": [],
+  "tag": "输入",
+  "display_name_en": "LocalFileSource"
 }

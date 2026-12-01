@@ -5,7 +5,7 @@ description: '精确去重工具。使用pandas精确匹配检测并处理数据
   当用户提到精确去重、完全重复检测、数据去重等需求时使用此skill。
 
   '
-name_zh: 精确去重算子
+name_zh: 按字段精确去重
 input_params:
 - name: input
   name_zh: 输入文件路径

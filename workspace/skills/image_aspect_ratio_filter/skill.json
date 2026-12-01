@@ -77,5 +77,7 @@
     "{any_or_all}",
     "--image_key",
     "{image_key}"
-  ]
+  ],
+  "tag": "数据筛选",
+  "display_name_en": "ImageAspectRatioFilter"
 }

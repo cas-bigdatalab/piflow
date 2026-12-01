@@ -7,7 +7,7 @@ description: |
   
   当用户提到创建空数据集、生成空数据、初始化数据集、测试用空数据等需求时使用此skill。
 
-name_zh: 空数据格式化器算子
+name_zh: 空数据生成
 input_params:
   - name: output_path
     name_zh: 输出JSONL文件路径

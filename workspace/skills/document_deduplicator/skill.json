@@ -67,5 +67,7 @@
     "{lowercase}",
     "--ignore_non_character",
     "{ignore_non_character}"
-  ]
+  ],
+  "tag": "数据清洗",
+  "display_name_en": "DocumentDeduplicator"
 }

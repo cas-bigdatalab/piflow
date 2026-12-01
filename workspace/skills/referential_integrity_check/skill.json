@@ -85,5 +85,6 @@
     "{mark_field_name}",
     "--reference_path",
     "{reference_path}"
-  ]
+  ],
+  "display_name_en": "ForeignKeyIntegrityChecker"
 }

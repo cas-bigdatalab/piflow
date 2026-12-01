@@ -7,7 +7,7 @@ description: |
   
   当用户提到过滤图片、人脸占比、面部面积比例、图片人脸区域筛选、按人脸占比过滤等需求时使用此skill。
 
-name_zh: 图像人脸面积比例过滤器算子
+name_zh: 按人脸面积占比过滤
 input_params:
   - name: input_path
     name_zh: 输入数据文件路径

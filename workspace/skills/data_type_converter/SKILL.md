@@ -5,7 +5,7 @@ description: |
   当用户提到类型转换、数据格式转换、字段类型修改等需求时使用此skill。
   即使用户没有明确说出"类型转换"，只要任务涉及改变字段的数据类型，就应该使用此skill。
 
-name_zh: 数据类型转换算子
+name_zh: 数据类型转换
 input_params:
   - name: input
     name_zh: 输入文件路径

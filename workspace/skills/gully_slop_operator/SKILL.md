@@ -4,7 +4,7 @@ description: 沟道坡度特征计算算子。用户提到沟道坡度、DEM地�
 allowed-tools:
   - emit_operator
 
-name_zh: 沟道坡度特征计算算子
+name_zh: 沟道坡度计算
 input_params: 
   - name: operator_definition
     name_zh: 沟道坡度算子的标准JSON片段

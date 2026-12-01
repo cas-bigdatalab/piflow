@@ -47,5 +47,7 @@
     "{output_path}",
     "--group_by_keys",
     "{group_by_keys}"
-  ]
+  ],
+  "tag": "数据重组",
+  "display_name_en": "KeyValueGrouper"
 }

@@ -67,5 +67,6 @@
     "{mark_field_name}",
     "--dup_columns",
     "{dup_columns}"
-  ]
+  ],
+  "display_name_en": "DuplicateRowCheck"
 }

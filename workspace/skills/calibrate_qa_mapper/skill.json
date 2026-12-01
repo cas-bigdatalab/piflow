@@ -95,5 +95,7 @@
     "{query_key}",
     "--response_key",
     "{response_key}"
-  ]
+  ],
+  "tag": "数据标准化",
+  "display_name_en": "QACalibrater"
 }

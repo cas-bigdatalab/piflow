@@ -7,7 +7,7 @@ description: |
   
   当用户提到混合数据集、合并多个数据集、数据集混合、数据融合等需求时使用此skill。
 
-name_zh: 混合格式化器算子
+name_zh: 数据集混合
 input_params:
   - name: dataset_path
     name_zh: 数据集路径，支持带权重格式
@@ -67,7 +67,7 @@ output_params:
     role: output_data
     type: jsonl_file
     description: 混合后的JSONL数据集文件
-tag: 数据标准化
+tag: 数据重组
 publisher: COMMUNITY
 ---
 

@@ -9,7 +9,7 @@ description: '多编码文本统一转换工具。读取文本文件或目录，
   不负责非文本二进制文件处理、内容清洗或格式转换。
 
   '
-name_zh: 多编码文本统一转换算子
+name_zh: 文本编码转换
 input_params:
 - name: input
   name_zh: 输入文件或目录路径

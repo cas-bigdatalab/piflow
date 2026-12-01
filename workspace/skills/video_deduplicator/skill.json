@@ -67,5 +67,7 @@
     "{video_key}",
     "--text_key",
     "{text_key}"
-  ]
+  ],
+  "tag": "数据清洗",
+  "display_name_en": "VideoDeduplicator"
 }

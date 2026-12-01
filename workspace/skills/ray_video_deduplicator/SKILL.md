@@ -6,7 +6,7 @@ description: |
   即使用户没有明确说出"Ray"或"分布式"，只要任务涉及大规模视频去重处理，
   就应该使用此skill。
 
-name_zh: Ray分布式视频去重算子
+name_zh: Ray视频去重
 input_params:
   - name: input
     name_zh: 输入JSON文件路径

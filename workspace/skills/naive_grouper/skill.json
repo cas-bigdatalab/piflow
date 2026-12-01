@@ -37,5 +37,7 @@
     "{input_path}",
     "--output_path",
     "{output_path}"
-  ]
+  ],
+  "tag": "数据重组",
+  "display_name_en": "NaiveGrouper"
 }

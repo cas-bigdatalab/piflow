@@ -7,7 +7,7 @@ description: |
   
   当用户提到加载本地数据集、读取本地文件、格式化本地数据、数据集加载等需求时使用此skill。
 
-name_zh: 本地格式化器算子
+name_zh: 本地数据格式化
 input_params:
   - name: input_path
     name_zh: 数据集文件或目录路径

@@ -112,5 +112,6 @@
     "--add_bom",
     "{add_bom}"
   ],
-  "tag": "数据标准化"
+  "tag": "数据标准化",
+  "display_name_en": "EncodingConverter"
 }

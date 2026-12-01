@@ -5,7 +5,7 @@ compatibility:
   - python
   - requests
 
-name_zh: 单细胞样本性别判定算子
+name_zh: 单细胞性别判定
 input_params:
   - name: input_file
     name_zh: 输入单细胞样本数据文件路径

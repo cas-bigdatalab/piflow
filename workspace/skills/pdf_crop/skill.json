@@ -55,5 +55,7 @@
     "{bbox}",
     "--pages",
     "{pages}"
-  ]
+  ],
+  "tag": "格式转换",
+  "display_name_en": "PdfCropper"
 }

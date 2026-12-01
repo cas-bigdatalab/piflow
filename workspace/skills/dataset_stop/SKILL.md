@@ -1,7 +1,7 @@
 ---
 name: dataset_stop
 description: 数据集输入算子。用于从工程 workspace/dataset 目录加载指定数据集文件，并向下游算子提供数据引用。该算子没有上游输入，必须作为 DAG 的起始节点使用。
-name_zh: 数据集输入算子
+name_zh: 数据集数据源
 input_params:
   - name: dataset_path
     name_zh: 数据集文件路径

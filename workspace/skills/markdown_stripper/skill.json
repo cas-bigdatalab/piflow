@@ -69,5 +69,6 @@
     "{no_images}",
     "--no_tables",
     "{no_tables}"
-  ]
+  ],
+  "display_name_en": "MarkdownStripper"
 }

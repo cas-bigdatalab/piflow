@@ -1,7 +1,7 @@
 {
   "name": "time_anomaly_marker",
   "version": "1.0.0",
-  "tag": "数据清洗",
+  "tag": "数据校验",
   "description": "时序/数值异常标记工具。对指定或全部数值列进行Z-Score异常与差分突变检测，输出标记列和原因列，不删除数据，适用于时序稳态/突变异常识别。",
   "language": "python",
   "script_path": "scripts/time_anomaly_marker.py",
@@ -67,5 +67,6 @@
     "{z_threshold}",
     "--diff_threshold",
     "{diff_threshold}"
-  ]
+  ],
+  "display_name_en": "TimeAnomalyMarker"
 }

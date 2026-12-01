@@ -7,7 +7,7 @@ description: |
   
   当用户提到停用词过滤、停用词比例过滤、文本质量过滤、停用词占比检测等需求时使用此skill。
 
-name_zh: 停用词过滤器算子
+name_zh: 按停用词比例过滤
 input_params:
   - name: input_path
     name_zh: 输入数据文件路径 (JSON/JSONL格式)

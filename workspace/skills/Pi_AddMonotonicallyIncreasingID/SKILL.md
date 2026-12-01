@@ -6,7 +6,7 @@ description: |
   当用户提到添加ID、添加自增ID、添加序号、添加行号等需求时使用此skill。
   即使用户没有明确说出"添加ID"，只要任务涉及给数据添加自增ID，就应该使用此skill。
 
-name_zh: 质控_单调递增ID添加算子
+name_zh: 递增ID生成
 input_params:
   - name: input_path
     name_zh: 输入文件路径

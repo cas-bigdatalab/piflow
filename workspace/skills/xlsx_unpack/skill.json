@@ -37,5 +37,7 @@
     "{input_path}",
     "--output_dir",
     "{output_dir}"
-  ]
+  ],
+  "tag": "格式转换",
+  "display_name_en": "XlsxToXml"
 }

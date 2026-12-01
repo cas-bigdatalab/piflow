@@ -6,7 +6,7 @@ description: |
   即使用户没有明确说出 skill 名，只要任务是按明确片段从文本字段中移除内容，就应该使用此skill。
   不负责按类别自动识别 HTML、URL、emoji、数字、标点、控制字符等内容，这些应交给专用清洗 skill。
 
-name_zh: 文本片段删除算子
+name_zh: 指定文本片段删除
 input_params:
   - name: input
     name_zh: 输入文件路径

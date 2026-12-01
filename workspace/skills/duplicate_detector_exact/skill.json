@@ -58,5 +58,6 @@
     "--keep",
     "{keep}"
   ],
-  "tag": "数据清洗"
+  "tag": "数据清洗",
+  "display_name_en": "FieldExactDuplicator"
 }

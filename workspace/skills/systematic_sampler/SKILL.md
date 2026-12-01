@@ -9,7 +9,7 @@ description: '系统采样算子。按照固定间隔从数据中进行系统采
   不负责分层采样或随机采样。
 
   '
-name_zh: 系统采样算子
+name_zh: 等间隔采样
 input_params:
 - name: input
   name_zh: 输入JSONL文件路径

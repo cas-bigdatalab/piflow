@@ -3,7 +3,7 @@ name: pdf_crop
 description: 裁剪PDF页面边距。通过指定边界坐标(left,bottom,right,top)来裁剪页面区域。当用户需要裁剪PDF页面时使用此skill。
 license: Proprietary. LICENSE.txt has complete terms
 
-name_zh: 裁剪PDF页面边距算子
+name_zh: PDF边距裁剪
 input_params:
   - name: input_path
     name_zh: 输入PDF文件路径

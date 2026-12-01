@@ -224,6 +224,7 @@ def insert_dag_skill(
     skill_name: str,
     description: str,
     name_zh: str = None,
+    display_name_en: str = "",
     skill_path: str = "",
     file_path: str = "",
     input_params: dict = None,
@@ -250,12 +251,12 @@ def insert_dag_skill(
                     cursor.execute(
                         """
                         INSERT INTO dag_skills (
-                            skill_id, skill_name, name_zh, description, skill_path, file_path,
+                            skill_id, skill_name, name_zh, display_name_en, description, skill_path, file_path,
                             input_params, output_params, dynamic_ports, skill_type,
                             language, command, icon_path, version,
                             disciplinary_field, publisher
                         )
-                        VALUES (%s, %s, %s, %s, %s, %s, %s::jsonb, %s::jsonb, %s::jsonb, %s, %s, %s, %s, %s, %s, %s)
+                        VALUES (%s, %s, %s, %s, %s, %s, %s, %s::jsonb, %s::jsonb, %s::jsonb, %s, %s, %s, %s, %s, %s, %s)
 
 
                         ON CONFLICT (skill_name, version)
@@ -263,6 +264,7 @@ def insert_dag_skill(
                         DO UPDATE SET
                             skill_name = EXCLUDED.skill_name,
                             name_zh = EXCLUDED.name_zh,
+                            display_name_en = EXCLUDED.display_name_en,
                             description = EXCLUDED.description,
                             skill_path = EXCLUDED.skill_path,
                             file_path = EXCLUDED.file_path,
@@ -280,7 +282,7 @@ def insert_dag_skill(
                         RETURNING id, skill_id
                         """,
                         (
-                            skill_id, skill_name, name_zh, description, skill_path or "", file_path or "",
+                            skill_id, skill_name, name_zh, display_name_en or "", description, skill_path or "", file_path or "",
                             psycopg2.extras.Json(input_params or {}),
                             psycopg2.extras.Json(output_params or {}),
                             psycopg2.extras.Json(dynamic_ports or {}),
@@ -383,6 +385,26 @@ def _load_dynamic_ports_from_skill_json(skill_dir: Path) -> dict:
         return {}
 
 
+def _to_camel_case(name: str) -> str:
+    """将 skill_name 转为无下划线的大驼峰展示名。"""
+    parts = re.split(r"[^A-Za-z0-9]+", name or "")
+    return "".join(part[:1].upper() + part[1:] for part in parts if part)
+
+
+def _load_display_name_from_skill_json(skill_dir: Path, skill_name: str) -> str:
+    """从 skill.json 读取 display_name_en，缺省时由 skill_name 自动推导。"""
+    skill_json_path = skill_dir / "skill.json"
+    if skill_json_path.exists():
+        try:
+            data = json.loads(skill_json_path.read_text(encoding="utf-8"))
+            value = (data.get("display_name_en") or "").strip()
+            if value:
+                return value
+        except Exception:
+            pass
+    return _to_camel_case(skill_name)
+
+
 def _find_skill_script_path(skill_dir: Path) -> str:
     scripts_dir = skill_dir / "scripts"
     if not scripts_dir.exists():
@@ -444,6 +466,7 @@ def _process_single_skill_dir(skill_dir: Path, path_prefix: str) -> dict | None:
     input_params = info["input_params"]
     output_params = info["output_params"]
     dynamic_ports = _load_dynamic_ports_from_skill_json(skill_dir)
+    display_name_en = _load_display_name_from_skill_json(skill_dir, skill_name)
 
     # output_names = {p["name"] for p in output_params.get("params", [])}
     # input_params["params"] = [
@@ -459,6 +482,7 @@ def _process_single_skill_dir(skill_dir: Path, path_prefix: str) -> dict | None:
     return insert_dag_skill(
         skill_name=skill_name,
         name_zh=name_zh,
+        display_name_en=display_name_en,
         description=description,
         skill_path=skill_path,
         file_path=file_path,
@@ -632,6 +656,7 @@ def init_skill_to_database(skill_dir: Path, version: str, path_prefix: str = "sk
     input_params = info["input_params"]
     output_params = info["output_params"]
     dynamic_ports = _load_dynamic_ports_from_skill_json(skill_dir)
+    display_name_en = _load_display_name_from_skill_json(skill_dir, skill_name)
 
     skill_path = f"{path_prefix}/{skill_dir.name}"
     file_path = _find_skill_script_path(skill_dir)
@@ -642,6 +667,7 @@ def init_skill_to_database(skill_dir: Path, version: str, path_prefix: str = "sk
     return insert_dag_skill(
         skill_name=skill_name,
         name_zh=name_zh,
+        display_name_en=display_name_en,
         description=description,
         skill_path=skill_path,
         file_path=file_path,

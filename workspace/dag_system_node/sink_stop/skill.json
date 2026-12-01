@@ -30,5 +30,7 @@
     }
   ],
   "output_params": [],
-  "command_template": []
+  "command_template": [],
+  "tag": "输出",
+  "display_name_en": "LocalFileWriter"
 }

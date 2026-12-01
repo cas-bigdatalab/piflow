@@ -46,5 +46,7 @@
     "{output_path}",
     "--pages",
     "{pages}"
-  ]
+  ],
+  "tag": "数据抽取",
+  "display_name_en": "PdfTextExtractor"
 }

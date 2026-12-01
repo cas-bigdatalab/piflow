@@ -7,7 +7,7 @@ description: |
   
   当用户提到图像相似度检测、图像对过滤、双图相似度、图片相似度筛选、图像pair过滤等需求时使用此skill。
 
-name_zh: 图像对相似度过滤器算子
+name_zh: 按图像对相似度过滤
 input_params:
   - name: input_path
     name_zh: 输入数据文件路径

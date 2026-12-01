@@ -9,7 +9,7 @@ description: 'JSONL比例切分工具。读取JSONL数据集，按给定比例�
   不负责按固定条数均匀分块，不负责按份数切块，也不负责处理非JSONL输入。
 
   '
-name_zh: 数据分割算子
+name_zh: 按比例拆分
 input_params:
 - name: input
   name_zh: 输入JSONL文件路径
@@ -61,7 +61,7 @@ output_params:
   role: data
   type: object
   description: 分割统计信息
-tag: 数据筛选
+tag: 数据重组
 publisher: COMMUNITY
 ---
 

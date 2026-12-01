@@ -6,7 +6,7 @@ description: |
   当用户提到跨字段校验、字段间比较、逻辑约束检查、大小关系验证等需求时使用此skill。
   即使用户没有明确说出"跨字段"，只要任务涉及验证两个字段值之间的逻辑关系，就应该使用此skill。
 
-name_zh: cross_field_comparison_check_跨字段比较校验算子
+name_zh: 跨字段约束校验
 input_params:
   - name: input_path
     name_zh: 输入文件路径

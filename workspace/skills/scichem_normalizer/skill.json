@@ -48,5 +48,6 @@
     "{output_path}",
     "--text_columns",
     "{text_columns}"
-  ]
+  ],
+  "display_name_en": "ScichemNormalizer"
 }

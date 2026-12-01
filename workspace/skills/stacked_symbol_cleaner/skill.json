@@ -57,5 +57,6 @@
     "{text_columns}",
     "--min_repeat",
     "{min_repeat}"
-  ]
+  ],
+  "display_name_en": "StackedSymbolCleaner"
 }

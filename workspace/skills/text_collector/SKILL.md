@@ -5,7 +5,7 @@ description: |
   当用户提到文本文件采集、读取纯文本语料、汇总 Markdown/RST/日志文本、把本地文本文件转成结构化记录等需求时使用此 skill。
   即使用户没有明确说出"文本采集"，只要任务涉及把本地纯文本文件内容收集成统一记录，就应该使用此 skill。
   不负责文档解析、图片解析、表格读取、文本清洗或质量过滤。
-name_zh: 文本类数据采集接入算子
+name_zh: 文本数据合并
 input_params:
   - name: input
     name_zh: 输入文件或目录路径
@@ -58,7 +58,7 @@ output_params:
     role: output_data
     type: jsonl_file
     description: 采集后的结构化文本记录文件
-tag: 数据筛选
+tag: 数据重组
 publisher: COMMUNITY
 ---
 

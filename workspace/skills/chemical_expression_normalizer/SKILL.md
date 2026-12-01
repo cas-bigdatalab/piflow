@@ -5,7 +5,7 @@ description: |
   当用户提到化学式规范化、分子式下标统一、反应方程式排版、离子电荷格式、元素符号大小写或化学键标注统一等需求时使用此 skill。
   即使用户没有明确说出"chemical_expression_normalizer"，只要任务涉及化学化工或材料科研文本中的化学专业表达式书写规范化，就应该使用此 skill。
   仅优化表达式格式和排版，不改变物质组成、反应逻辑、计量系数、反应条件或其他科研内容。
-name_zh: 化学表达式规范化算子
+name_zh: 化学表达式规范化
 tag: 数据标准化
 input_params:
   - name: input_path

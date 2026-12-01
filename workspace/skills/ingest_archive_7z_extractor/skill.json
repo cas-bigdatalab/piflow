@@ -64,5 +64,6 @@
     "--max_entries",
     "{max_entries}"
   ],
-  "tag": "格式转换"
+  "tag": "格式转换",
+  "display_name_en": "7zExtractor"
 }

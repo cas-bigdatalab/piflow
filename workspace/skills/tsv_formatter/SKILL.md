@@ -7,7 +7,7 @@ description: |
   
   当用户提到TSV格式化、TSV数据加载、读取TSV文件、TSV转JSONL等需求时使用此skill。
 
-name_zh: TSV格式化器算子
+name_zh: TSV转jsonl
 input_params:
   - name: input_path
     name_zh: 输入TSV文件路径或目录
