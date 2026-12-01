@@ -8,7 +8,9 @@ from runtime.piflow_adapter import submit_frontend_dag
 
 from .config import ChemicalConfig
 from .dag_scheduler import schedule_chemical_dag
+from .service import ChemicalService
 from .resource_listener import ChemicalResourceTrackingListener
+from .node_api import get_chemical_service
 
 
 def _default_config_path() -> Path:
@@ -30,10 +32,26 @@ def submit_chemical_dag(
     user_id: str | None = None,
     python_home: str | None = None,
 ) -> Any:
-    """Schedule a Chemical DAG and submit it to the local PiFlow runner."""
-    chemical_config = config or ChemicalConfig.from_file(
-        config_path or _default_config_path()
+    """Schedule and submit a DAG using database-owned node software metadata.
+
+    ``config`` is retained for compatibility, but its node software list is
+    deliberately ignored. The database is the only source of truth for
+    software availability; the optional config can only provide the main-node
+    connection settings.
+    """
+    service = (
+        get_chemical_service()
+        if config_path is None
+        else ChemicalService(config_path or _default_config_path())
     )
+    database_config = service.get_effective_config()
+    if config is not None:
+        chemical_config = ChemicalConfig(
+            main_node=config.main_node,
+            nodes=database_config.nodes,
+        )
+    else:
+        chemical_config = database_config
     plan = schedule_chemical_dag(definition_json, config=chemical_config)
     runtime_metadata = {
         decision.node_id: {

@@ -5,12 +5,19 @@ from __future__ import annotations
 import os
 from pathlib import Path
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, Body, HTTPException
 
 from .service import ChemicalService
 
 router = APIRouter(prefix="/chemical", tags=["Chemical Nodes"])
 _SERVICE: ChemicalService | None = None
+
+
+def _serialize_node(detail) -> dict:
+    result = dict(detail.__dict__)
+    result["software"] = list(detail.software_details)
+    result.pop("software_details", None)
+    return result
 
 
 def _resolve_config_path() -> Path:
@@ -36,7 +43,7 @@ def get_chemical_service() -> ChemicalService:
 async def list_nodes():
     try:
         details = get_chemical_service().list_node_details()
-        result = [item.__dict__ for item in details]
+        result = [_serialize_node(item) for item in details]
         statistics = {
             "node_count": len(details),
             "software_instance_total": sum(len(item.software) for item in details),
@@ -61,7 +68,7 @@ async def list_nodes():
 @router.get("/nodes/{node_name}")
 async def get_node(node_name: str):
     try:
-        result = get_chemical_service().get_node_detail(node_name).__dict__
+        result = _serialize_node(get_chemical_service().get_node_detail(node_name))
         return {"code": 200, "message": "success", "result": result}
     except KeyError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
@@ -72,7 +79,63 @@ async def get_node(node_name: str):
 @router.post("/nodes/refresh")
 async def refresh_nodes():
     try:
-        result = [item.__dict__ for item in get_chemical_service().refresh()]
+        result = [_serialize_node(item) for item in get_chemical_service().refresh()]
         return {"code": 200, "message": "success", "result": result}
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=str(exc)) from exc
+
+
+@router.post("/nodes/{node_name}/software")
+async def add_software(node_name: str, payload: dict = Body(...)):
+    try:
+        software_key = payload.get("software_key")
+        if not isinstance(software_key, str) or not software_key.strip():
+            raise ValueError("software_key must be a non-empty string")
+        result = get_chemical_service().add_software(
+            node_name,
+            software_key,
+            display_name=payload.get("display_name"),
+            enabled=payload.get("enabled", True),
+        )
+        return {"code": 200, "message": "success", "result": result}
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=str(exc)) from exc
+
+
+@router.patch("/nodes/{node_name}/software/{software_key}")
+async def update_software(
+    node_name: str,
+    software_key: str,
+    payload: dict = Body(...),
+):
+    try:
+        result = get_chemical_service().update_software(
+            node_name,
+            software_key,
+            display_name=payload.get("display_name"),
+            enabled=payload.get("enabled"),
+        )
+        return {"code": 200, "message": "success", "result": result}
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=str(exc)) from exc
+
+
+@router.delete("/nodes/{node_name}/software/{software_key}")
+async def delete_software(node_name: str, software_key: str):
+    try:
+        get_chemical_service().delete_software(node_name, software_key)
+        return {"code": 200, "message": "success", "result": None}
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
     except Exception as exc:
         raise HTTPException(status_code=500, detail=str(exc)) from exc

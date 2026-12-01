@@ -7,7 +7,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
 from threading import RLock
-from typing import Callable, Iterable
+from typing import Any, Callable, Iterable
 
 from piflow_engine.cn.piflow.remote.client import RemoteExecutionClient
 
@@ -16,6 +16,8 @@ from database.postgres import get_connection
 from .config import ChemicalConfig, ChemicalNode, load_chemical_config
 from .node_repository import (
     change_running_count,
+    add_node_software,
+    delete_node_software,
     ensure_software_instances,
     ensure_schema,
     fetch_node_record,
@@ -23,6 +25,7 @@ from .node_repository import (
     has_software as db_has_software,
     set_running_count,
     sync_config_nodes,
+    update_node_software,
     update_node_resource,
 )
 
@@ -51,6 +54,7 @@ class ChemicalNodeDetail:
     error_message: str
     last_refreshed_at: datetime | None
     software_instances: dict[str, int]
+    software_details: tuple[dict[str, Any], ...] = ()
 
 
 class ChemicalService:
@@ -70,6 +74,22 @@ class ChemicalService:
     @property
     def config(self) -> ChemicalConfig:
         return self._config
+
+    def get_effective_config(self) -> ChemicalConfig:
+        """Return runtime configuration with node software loaded from PostgreSQL."""
+        self.initialize()
+        with get_connection() as conn:
+            records = fetch_node_records(conn)
+        nodes = tuple(
+            ChemicalNode(
+                name=str(record["name"]),
+                ip=str(record["ip"]),
+                port=int(record["port"]),
+                software=tuple(str(item) for item in record.get("software") or []),
+            )
+            for record in records
+        )
+        return ChemicalConfig(main_node=self._config.main_node, nodes=nodes)
 
     def initialize(self) -> None:
         with get_connection() as conn:
@@ -92,7 +112,7 @@ class ChemicalService:
 
         self.initialize()
 
-        nodes = config.nodes
+        nodes = self._effective_nodes()
         if not nodes:
             return []
 
@@ -125,7 +145,7 @@ class ChemicalService:
                     status=row.status,
                     error_message=row.error_message,
                 )
-        return rows
+        return self.list_node_details()
 
     def list_node_details(self) -> list[ChemicalNodeDetail]:
         self.ensure_schema()
@@ -151,6 +171,51 @@ class ChemicalService:
         with get_connection() as conn:
             return db_has_software(conn, node_name=node_name, software=software)
 
+    def add_software(
+        self,
+        node_name: str,
+        software_key: str,
+        *,
+        display_name: str | None = None,
+        enabled: bool = True,
+    ) -> dict[str, Any]:
+        self.ensure_schema()
+        with get_connection() as conn:
+            return add_node_software(
+                conn,
+                node_name=node_name,
+                software_key=software_key,
+                display_name=display_name,
+                enabled=enabled,
+            )
+
+    def update_software(
+        self,
+        node_name: str,
+        software_key: str,
+        *,
+        display_name: str | None = None,
+        enabled: bool | None = None,
+    ) -> dict[str, Any]:
+        self.ensure_schema()
+        with get_connection() as conn:
+            return update_node_software(
+                conn,
+                node_name=node_name,
+                software_key=software_key,
+                display_name=display_name,
+                enabled=enabled,
+            )
+
+    def delete_software(self, node_name: str, software_key: str) -> None:
+        self.ensure_schema()
+        with get_connection() as conn:
+            delete_node_software(
+                conn,
+                node_name=node_name,
+                software_key=software_key,
+            )
+
     def change_software_instance_count(self, node_name: str, software: str, delta: int) -> None:
         self.ensure_schema()
         with get_connection() as conn:
@@ -165,7 +230,16 @@ class ChemicalService:
             set_running_count(conn, node_name=node_name, software=software, count=count)
 
     def list_software_columns(self) -> tuple[str, ...]:
-        return tuple(sorted({software for node in self._config.nodes for software in node.software}))
+        self.initialize()
+        return tuple(
+            sorted(
+                {
+                    software
+                    for node in self._effective_nodes()
+                    for software in node.software
+                }
+            )
+        )
 
     def list_software_instance_table(self) -> list[ChemicalSoftwareInstanceRow]:
         return [
@@ -178,11 +252,33 @@ class ChemicalService:
 
     def _sync_config(self, conn, nodes: Iterable[ChemicalNode]) -> None:
         node_rows = [
-            {"name": node.name, "ip": node.ip, "port": node.port, "software": node.software}
+            {
+                "name": node.name,
+                "ip": node.ip,
+                "port": node.port,
+                "software": node.software,
+            }
             for node in nodes
         ]
-        sync_config_nodes(conn, node_rows)
-        ensure_software_instances(conn, node_rows)
+        inserted_names = sync_config_nodes(conn, node_rows)
+        if inserted_names:
+            ensure_software_instances(
+                conn,
+                [node for node in node_rows if node["name"] in inserted_names],
+            )
+
+    def _effective_nodes(self) -> tuple[ChemicalNode, ...]:
+        with get_connection() as conn:
+            records = fetch_node_records(conn)
+        return tuple(
+            ChemicalNode(
+                name=str(record["name"]),
+                ip=str(record["ip"]),
+                port=int(record["port"]),
+                software=tuple(str(item) for item in record.get("software") or []),
+            )
+            for record in records
+        )
 
     def _refresh_node(self, node: ChemicalNode) -> ChemicalNodeDetail:
         target = f"{node.ip}:{node.port}"
@@ -206,6 +302,7 @@ class ChemicalService:
                 error_message="",
                 last_refreshed_at=datetime.now().astimezone(),
                 software_instances={},
+                software_details=_software_details(node.software, {}),
             )
         except Exception as exc:
             return self._failed_detail(node, str(exc))
@@ -233,12 +330,22 @@ class ChemicalService:
             error_message=error_message,
             last_refreshed_at=datetime.now().astimezone(),
             software_instances={},
+            software_details=_software_details(node.software, {}),
         )
 
     @staticmethod
     def _record_to_detail(record) -> ChemicalNodeDetail:
         software = tuple(str(item) for item in record.get("software") or [])
         software_instances = dict(record.get("software_instances") or {})
+        software_details = tuple(
+            {
+                "software_key": str(item.get("software_key", "")),
+                "display_name": str(item.get("display_name", "")),
+                "enabled": bool(item.get("enabled", True)),
+                "running_count": int(item.get("running_count", 0)),
+            }
+            for item in (record.get("software_details") or [])
+        )
         return ChemicalNodeDetail(
             name=str(record["name"]),
             ip=str(record["ip"]),
@@ -256,7 +363,23 @@ class ChemicalService:
             error_message=str(record.get("error_message") or ""),
             last_refreshed_at=record.get("last_refreshed_at"),
             software_instances={str(k): int(v) for k, v in software_instances.items()},
+            software_details=software_details,
         )
+
+
+def _software_details(
+    software: Iterable[str],
+    running_counts: dict[str, int],
+) -> tuple[dict[str, Any], ...]:
+    return tuple(
+        {
+            "software_key": str(item),
+            "display_name": str(item),
+            "enabled": True,
+            "running_count": int(running_counts.get(str(item), 0)),
+        }
+        for item in software
+    )
 
 
 class ChemicalNodeResourceService(ChemicalService):
