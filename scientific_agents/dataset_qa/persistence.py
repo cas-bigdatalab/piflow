@@ -9,7 +9,7 @@ from uuid import uuid4
 
 from sqlalchemy import Column, Float, Integer, MetaData, String, Table, Text, UniqueConstraint, delete, func, insert, or_, select, update
 
-from .results import evidence
+from .results import evidence, prepare_delivery
 from .contracts import QAError
 from .references import matching_objects
 from .responses import delivery_link_suffix, terminal_reply
@@ -156,6 +156,47 @@ class Store:
             return conn.scalar(select(self.tasks.c.session_id).join(self.sessions, self.sessions.c.id == self.tasks.c.session_id)
                 .where(self.tasks.c.id == tid, self.sessions.c.user_id == user, self.sessions.c.status == "ACTIVE"))
 
+    def pending_question(self, user, sid, tid):
+        """Recover the addressed task's own interaction, never the latest sibling."""
+        task = self.task(user, sid, tid)
+        if task["status"] != "WAITING_INPUT":
+            return None
+        with self.transaction() as conn:
+            raw = conn.scalar(select(self.events.c.payload).where(self.events.c.task_id == tid,
+                self.events.c.payload.contains('"type": "interaction"', autoescape=True))
+                .order_by(self.events.c.id.desc()).limit(1))
+        question = json.loads(raw) if raw else {"question": "请补充该任务所需的信息。"}
+        return {"task_id": tid, **{key: question[key] for key in ("question", "options") if key in question}}
+
+    def _pending_questions(self, conn, sid, limit=8):
+        """Read waiting leaf tasks; a continued child's question supersedes its ancestors."""
+        tasks, superseded = [], set()
+        query = select(self.tasks.c.id, self.tasks.c.payload).where(
+            self.tasks.c.session_id == sid, self.tasks.c.status == "WAITING_INPUT")
+        for row in conn.execute(query.order_by(self.tasks.c.created_at.desc(), self.tasks.c.id.desc())):
+            saved = json.loads(row.payload)
+            if saved.get("resume") and saved.get("parent_task_id"):
+                superseded.add(saved["parent_task_id"])
+            if row.id not in superseded:
+                tasks.append({"task_id": row.id, "request": saved.get("message", "")[:240]})
+                if len(tasks) >= limit:
+                    break
+        if not tasks:
+            return []
+        questions = {}
+        query = select(self.events.c.task_id, self.events.c.payload).where(
+            self.events.c.task_id.in_([task["task_id"] for task in tasks]),
+            self.events.c.payload.contains('"type": "interaction"', autoescape=True))
+        for row in conn.execute(query.order_by(self.events.c.id.desc())):
+            questions.setdefault(row.task_id, json.loads(row.payload))
+        return [{**task, **{key: value for key, value in questions.get(task["task_id"],
+            {"question": "请补充该任务所需的信息。"}).items() if key in {"question", "options"}}} for task in tasks]
+
+    def pending_questions(self, user, sid):
+        with self.transaction() as conn:
+            self._session(conn, user, sid)
+            return self._pending_questions(conn, sid)
+
     def _item(self, conn, sid, tid, kind, payload, role="assistant", result_id=None):
         conn.execute(insert(self.items).values(session_id=sid, task_id=tid, kind=kind, role=role,
             payload=dumps(payload), result_id=result_id, created_at=now()))
@@ -178,6 +219,11 @@ class Store:
                 changes["stage"] = stage
             conn.execute(update(self.tasks).where(self.tasks.c.id == tid).values(**changes))
             if context is not None:
+                pending = json.loads(session["context"]).get("pending")
+                addressed = (payload if payload is not None else json.loads(row["payload"])).get("parent_task_id")
+                if (pending and pending["task_id"] not in {tid, addressed}
+                        and context.get("pending", {}).get("task_id") != tid):
+                    context = {**context, "pending": pending}
                 conn.execute(update(self.sessions).where(self.sessions.c.id == sid).values(context=dumps(context),
                     version=session["version"]+1, updated_at=now()))
             if card:
@@ -199,7 +245,7 @@ class Store:
             self._item(conn, sid, tid, "REFERENCE_EVIDENCE", card, result_id=card["result_id"])
             return card
 
-    def _retain_interrupted(self, conn, sid, payload, *, select_results):
+    def _retain_interrupted(self, conn, sid, tid, payload, *, select_results):
         """Finalize durable receipts without inferring new goals or new results.
 
         Called while holding the session lock, so cancellation/lease recovery
@@ -229,8 +275,17 @@ class Store:
             self.items.c.result_id.in_(ids), self.items.c.kind.in_(["TOOL_RESULT", "RESULT_CARD"]))))
         ids = [rid for rid in dict.fromkeys(ids) if rid in saved]
         if ids:
-            payload["delivery"] = ids
+            from .operations import Operations
+            cards, created, lineage, references = prepare_delivery(self._cards(conn, sid, ids),
+                Operations(operations), prefix=tid+":retained", plan=payload.get("plan"))
+            for card in created:
+                self._item(conn, sid, tid, "TOOL_RESULT", card, result_id=card["result_id"])
+            payload["delivery"] = [card["result_id"] for card in cards]
             payload["delivery_sources"] = list(ids)
+            if lineage:
+                payload["delivery_lineage"] = lineage
+            if references:
+                payload["references"] = references
 
     def finish(self, user, sid, tid, status, *, message="", error=None, interaction=None, expired_before=None):
         with self.transaction() as conn:
@@ -246,7 +301,7 @@ class Store:
             if status in {"CANCELLED", "FAILED"}:
                 interrupted = (status=="CANCELLED" or expired_before is not None or
                     (error or {}).get("error_code") in {"execution_unknown", "task_timeout", "service_unavailable", "model_timeout"})
-                self._retain_interrupted(conn, sid, payload, select_results=interrupted)
+                self._retain_interrupted(conn, sid, tid, payload, select_results=interrupted)
             if payload.get("error"):
                 # Error codes remain machine-readable; public text never comes
                 # from an exception's arbitrary backend message.
@@ -340,6 +395,11 @@ class Store:
                 if context.get("pending", {}).get("task_id")==parent_id:
                     context.pop("pending", None)
                 parent_id = previous.get("parent_task_id") if previous.get("resume") else None
+            waiting = self._pending_questions(conn, sid)
+            if len(waiting) == 1:
+                context["pending"] = {key: value for key, value in waiting[0].items() if key != "request"}
+            elif context.get("pending", {}).get("task_id") not in {item["task_id"] for item in waiting}:
+                context.pop("pending", None)
             conn.execute(update(self.sessions).where(self.sessions.c.id == sid).values(
                 active_task_id=None if session["active_task_id"] == tid else session["active_task_id"],
                 context=dumps(context), version=session["version"]+1, updated_at=now()))
@@ -477,6 +537,20 @@ class Store:
             scopes = [{"result_id": result_id}] if result_id else list(sources)
             seen, cards, matches, matched = set(), {}, [], set()
 
+            def selection_card(card):
+                identity = card.get("object_identity") or {}
+                if identity and ("mode" in identity or len(identity.get("fields", [])) == 1):
+                    return card
+                # Legacy cards recover their descriptor from the actual receipt,
+                # never their title, incidental data fields or a tool-name guess.
+                raw = conn.scalar(select(self.tasks.c.payload).join(self.items,
+                    self.items.c.task_id == self.tasks.c.id).where(self.items.c.session_id == sid,
+                    self.items.c.result_id == card["result_id"]))
+                if raw:
+                    from .capabilities import restore_object_identity
+                    return restore_object_identity(card, json.loads(raw))
+                return card
+
             def add(found):
                 for ref in found:
                     # A current focus and its parent candidate list may expose
@@ -488,7 +562,7 @@ class Store:
 
             for ref in scopes:
                 if ref["result_id"] not in cards:
-                    cards[ref["result_id"]] = self._cards(conn, sid, [ref["result_id"]])[0]
+                    cards[ref["result_id"]] = selection_card(self._cards(conn, sid, [ref["result_id"]])[0])
                 card = cards[ref["result_id"]]
                 seen.add(ref["result_id"])
                 add(matching_objects(card, identifier, ref))
@@ -507,7 +581,7 @@ class Store:
                 card = json.loads(raw)
                 if card["result_id"] not in seen:
                     seen.add(card["result_id"])
-                    add(matching_objects(card, identifier))
+                    add(matching_objects(selection_card(card), identifier))
                     if len(matches)>1:
                         return matches
             return matches

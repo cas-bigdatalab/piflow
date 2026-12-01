@@ -94,6 +94,8 @@ class Memory(Input):
     selected: list[str] | None = Field(default=None, max_length=32, description="Complete confirmed set of supplied object handles. Omit/null keeps it; [] clears it.")
     continuation: Literal["continue", "new"] | None = Field(default=None,
         description="Only when a question is pending: continue answers it; new starts an independent request. May accompany the native action.")
+    continuation_task_id: str | None = Field(default=None,
+        description="For multiple pending_tasks, select the supplied task_id the user is continuing. Omit for a single pending task; ask when the choice is unclear.")
 
 
 class Remember(Memory):
@@ -544,8 +546,8 @@ class Dialogue:
                 self.limits.context_chars, definitions_size, 1+cost(bounded), len(recent), current-2, len(chosen), len(groups))
         return bounded
 
-    async def respond(self, messages, tools):
-        model = self._model().bind_tools(tools, tool_choice="required") if tools else self._model()
+    async def respond(self, messages, tools, *, tool_choice="required"):
+        model = self._model().bind_tools(tools, tool_choice=tool_choice) if tools else self._model()
         bounded = self.budget(messages, tools)
         estimated = self.input_size(bounded, tools)
         request_scale = getattr(self.token_counter, "scale", None)

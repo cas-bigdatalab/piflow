@@ -11,10 +11,10 @@ from .contracts import QAError
 from .context import encode, same_identity
 from .operations import Operations
 from .execution import Execution, fingerprint
-from .planning import CallIntent, Check, FromStep, Outcome, Plan, ResultContract, SourceRequirements, Step, Workflow, outcome_status, validate_revision
+from .planning import CallIntent, Check, FromStep, Outcome, Plan, ResultContract, SourceRequirements, Step, Workflow, collection_limit, collection_quantity, outcome_status, validate_revision
 from .references import at_path
 from .results import collection_paths, combine_results
-from .search import SearchRun, TaskDirective, normalize_keyword
+from .search import SearchRun, TaskDirective, bind_quantity, normalize_keyword
 
 
 def workflow_definition(definition, loaded, visible=()):
@@ -418,19 +418,6 @@ def _result_checks(plan, tools):
                         raise QAError("invalid_parameters", "终端步骤参数与成果要求不一致，请保留请求要求修订步骤")
                     if not any(not item.optional for item in existing):
                         outcome.checks.append(check)
-        if contract and contract.target_paths:
-            for outcome in plan.outcomes:
-                if outcome.key in step.produces:
-                    soft = [check for check in outcome.checks if check.path in contract.target_paths and check.test == "at_least"]
-                    outcome.targets.extend(check for check in soft if check not in outcome.targets)
-                    outcome.checks = [check for check in outcome.checks if check not in soft]
-                    for index, check in enumerate(outcome.checks):
-                        if check.path in contract.target_paths and check.test == "equals" and type(check.value) in {int, float}:
-                            value = int(check.value) if isinstance(check.value, float) and check.value.is_integer() else check.value
-                            target = Check(path=check.path, test="at_least", value=value)
-                            if target not in outcome.targets:
-                                outcome.targets.append(target)
-                            outcome.checks[index] = Check(path=check.path, test="at_most", value=value)
     return Plan.model_validate(plan.model_dump())
 
 
@@ -574,6 +561,7 @@ async def install_plan(service, user, sid, plan, tools, execution, payload, cont
                 old.update(capability={"server": tool.server, "name": tool.name}, target=target,
                     state="pending", plan_retry=revision)
                 old.pop("unavailable_dependency", None)
+                old.pop("unavailable_reason", None)
             operation_id = old_id
         elif Execution.reusable(tool) and not step.fresh and signature in reusable:
             operation_id = reusable[signature]
@@ -588,6 +576,19 @@ async def install_plan(service, user, sid, plan, tools, execution, payload, cont
                 "output": "result", "direct": False, "planned": True, "required": bool(step.produces),
                 "state": "pending", "attempts": [], "plan_step": step.key})
         item = operations.get(operation_id)
+        if descriptor.search and isinstance(step.arguments.get(TASK), dict):
+            try:
+                directive = TaskDirective.model_validate(step.arguments[TASK],
+                    context={"search_policy": descriptor.search.policy})
+            except ValidationError as exc:
+                raise QAError("invalid_parameters", "计划中的检索说明无效，请保留原要求修正", detail={
+                    "step": step.key, "phase": "plan_validation", "dispatched": False}) from exc
+            bind_quantity(item, directive)
+            if item.get("count_requirement") and not item.get("search") and item["state"] == "succeeded":
+                ids = set(operations.result_ids(item))
+                group = [card for card in execution.cards.values() if card["result_id"] in ids]
+                if group and {card["result_id"] for card in group} == ids:
+                    item["collection_count"] = len(combine_results(group, collection_paths(group, operations), "", None)["data"])
         item["public_label"] = descriptor.label or tool.title
         item["plan_fresh"] = step.fresh
         intent = {name: value for name, value in step.model_dump(include=set(CallIntent.model_fields)).items()
@@ -662,6 +663,23 @@ def scheduled_reply(saved, execution, tools, limit):
     saved["acceptance"] = outcome_status(saved, operations, cards.values())
     calls, bindings = [], {}
 
+    def empty_input(step, key, ids):
+        refs = [*step.inputs.values(), *([step.object] if isinstance(step.object, FromStep) else [])]
+        refs = [ref for ref in refs if ref.step == key]
+        if not refs or not ids or any(rid not in cards for rid in ids):
+            return False
+        collection = profile(resolve_tool(by_key[key].tool, tools.loaded)).collection
+        if collection is None:
+            return False
+        prefix = collection+"/"
+        indexed = [ref.path[len(prefix):].split("/", 1)[0] for ref in refs if ref.path.startswith(prefix)]
+        if not any(index.isascii() and index.isdecimal() for index in indexed):
+            return False  # Passing the whole empty collection can be valid.
+        try:
+            return all(at_path(cards[rid].get("data"), collection) == [] for rid in ids)
+        except QAError:
+            return False  # Unknown shape is not evidence of an empty collection.
+
     # Dependency blockage is derived from current receipts, not an execution
     # receipt itself. A repaired/replaced upstream can reopen unexecuted work.
     # Never reset a step with its own attempt, including an uncertain write.
@@ -670,9 +688,10 @@ def scheduled_reply(saved, execution, tools, limit):
         if _dependency_blocked(operation):
             operation["state"] = "pending"
             operation.pop("unavailable_dependency")
+            operation.pop("unavailable_reason", None)
 
-    # Close descendants only when a prerequisite is terminally unavailable.
-    # Incomplete/ambiguous evidence stays open for a meaningful correction.
+    # Block descendants when completed evidence cannot satisfy a prerequisite.
+    # This is derived status, not a failed execution; a repaired plan can reopen it.
     for _ in plan.steps:
         changed = False
         for step in plan.steps:
@@ -683,11 +702,25 @@ def scheduled_reply(saved, execution, tools, limit):
                 dependency = operations.get(saved["operations"][key])
                 ids = operations.result_ids(dependency)
                 contract = ResultContract.model_validate(saved["contracts"][key])
-                unavailable = dependency["state"] in {"failed", "unknown", "unavailable"}
+                unavailable = dependency["state"] in {"failed", "unknown", "unavailable"} or dependency["id"] in execution.blocked
                 unavailable |= bool(dependency["state"] == "succeeded" and ids and all(
                     rid in cards and contract.assess(cards[rid].get("data")) == "unavailable" for rid in ids))
-                if unavailable:
+                empty = (dependency["state"] == "succeeded"
+                    and (not dependency.get("search") or dependency["search"]["done"])
+                    and empty_input(step, key, ids))
+                progress = dependency.get("search") or {}
+                count = len(progress["records"]) if "records" in progress else dependency.get("collection_count")
+                quantity_unmet = count is not None and not collection_quantity(saved, dependency, count)["quantity_met"]
+                unmet = (dependency["state"] == "succeeded"
+                    and (not dependency.get("search") or dependency["search"]["done"])
+                    and (quantity_unmet or progress.get("done") and any(
+                        saved["acceptance"][outcome]["state"] == "incomplete" for outcome in by_key[key].produces)))
+                if unavailable or empty or unmet:
                     operation.update(state="unavailable", unavailable_dependency=dependency["id"])
+                    if empty:
+                        operation["unavailable_reason"] = "no_matches"
+                    elif unmet:
+                        operation["unavailable_reason"] = "requirements_unmet"
                     changed = True
                     break
         if not changed:
@@ -699,19 +732,27 @@ def scheduled_reply(saved, execution, tools, limit):
     def source(ref):
         operation = operations.get(saved["operations"][ref.step])
         ids = operations.result_ids(operation)
-        if len(ids) > 1 and operation.get("search", {}).get("done") and all(rid in cards for rid in ids):
+        if (ids and operation["state"] == "succeeded" and
+                (not operation.get("search") or operation["search"]["done"]) and all(rid in cards for rid in ids)):
             descriptor = profile(resolve_tool(by_key[ref.step].tool, tools.loaded))
             prefix = descriptor.collection + "/" if descriptor.collection is not None else None
-            if prefix is not None and ref.path.startswith(prefix):
+            # A declared search owns record identity even for an exact lookup.
+            # Other arrays retain their original positional semantics.
+            if (descriptor.search or operation.get("search")) and prefix is not None and (
+                    ref.path == descriptor.collection or ref.path.startswith(prefix)):
+                group, lineage = [cards[rid] for rid in ids], {}
+                merged = combine_results(group, collection_paths(group, operations), "", None, lineage,
+                    limit=collection_limit(saved, operation, descriptor.collection))
+                if ref.path == descriptor.collection:
+                    return merged["data"], {"result_id": ids[0], "path": ref.path, "kind": "object"}
                 ordinal, separator, rest = ref.path[len(prefix):].partition("/")
                 if ordinal.isascii() and ordinal.isdecimal():
-                    group, lineage = [cards[rid] for rid in ids], {}
-                    combine_results(group, collection_paths(group, operations), "", None, lineage)
                     original = lineage.get(str(int(ordinal)))
                     if original is not None:
                         pointer = original["path"] + ("/" + rest if separator else "")
                         return at_path(cards[original["result_id"]].get("data"), pointer), {
                             "result_id": original["result_id"], "path": pointer, "kind": "object"}
+                    raise QAError("invalid_pointer", "依赖对象超出了本次可交付的结果范围")
         if len(ids) != 1 or ids[0] not in cards:
             raise QAError("invalid_parameters", "依赖步骤的来源不唯一，请先明确需要使用的结果")
         value = at_path(cards[ids[0]].get("data"), ref.path)
@@ -719,7 +760,7 @@ def scheduled_reply(saved, execution, tools, limit):
 
     for step in plan.steps:
         operation = operations.get(saved["operations"][step.key])
-        if operation["id"] in bindings.values():
+        if operation["id"] in bindings.values() or operation["id"] in execution.blocked:
             continue
         search = SearchRun(operation["search"]) if operation.get("search") else None
         continuing_search = (search is not None and not search.state["done"]

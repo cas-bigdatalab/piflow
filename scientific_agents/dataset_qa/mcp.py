@@ -4,9 +4,12 @@ from collections import Counter, OrderedDict
 from contextlib import AsyncExitStack, asynccontextmanager
 from copy import deepcopy
 from dataclasses import dataclass, field, replace
+from datetime import datetime, timezone
+from email.utils import parsedate_to_datetime
 from hashlib import sha256
 import json
 import logging
+import math
 from pathlib import Path
 import re
 import time
@@ -23,12 +26,50 @@ from ..agent_profiles import DATASET_QA_PROFILE
 log = logging.getLogger("flow.dataset_qa.mcp")
 
 
+UPSTREAM_ERRORS = {
+    "authentication_required": ("数据服务认证未通过，请检查服务端认证配置", 401),
+    "permission_denied": ("当前数据服务访问权限不足", 403),
+    "invalid_parameters": ("数据服务未接受请求参数，请根据工具定义修正", 422),
+    "upstream_unavailable": ("数据服务暂时不可用，本次未取得结果", 503),
+}
+
+
+def http_status_error(error, seen=frozenset()):
+    """Find a definite HTTP response, without interpreting exception prose."""
+    if id(error) in seen or len(seen) >= 8:
+        return None
+    if isinstance(error, httpx.HTTPStatusError):
+        return error
+    seen = seen | {id(error)}
+    if isinstance(error, BaseExceptionGroup):
+        leaves = [http_status_error(child, seen) for child in error.exceptions]
+        return leaves[0] if leaves and leaves[0] is not None and all(
+            leaf is not None and leaf.response is leaves[0].response for leaf in leaves) else None
+    cause = error.__cause__ or (error.__context__ if not error.__suppress_context__ else None)
+    return http_status_error(cause, seen) if cause is not None else None
+
+
+def http_failure(error):
+    status = error.response.status_code
+    code = {401: "authentication_required", 403: "permission_denied",
+        400: "invalid_parameters", 422: "invalid_parameters"}.get(status)
+    if code is None:
+        code = "upstream_unavailable" if status in {429, 500, 502, 503, 504} else "mcp_unavailable"
+    message = UPSTREAM_ERRORS.get(code, ("MCP服务未接受本次请求，请检查服务配置", status))[0]
+    detail = {"dispatched": True}
+    if delay := error.response.headers.get("Retry-After"):
+        detail["retry_after"] = delay
+    return QAError(code, message, status, detail=detail)
+
+
 def transient(error, depth=0):
     """Recognize transport faults by type/status, never by business error text."""
     if depth>5:
         return False
+    if isinstance(error, QAError):
+        return error.code == "upstream_unavailable"
     if isinstance(error, httpx.HTTPStatusError):
-        return error.response.status_code in {429, 502, 503, 504}
+        return error.response.status_code in {429, 500, 502, 503, 504}
     if isinstance(error, (TimeoutError, ConnectionError, httpx.TimeoutException,
             httpx.NetworkError, httpx.RemoteProtocolError, BrokenResourceError, ClosedResourceError, EndOfStream)):
         return True
@@ -36,6 +77,66 @@ def transient(error, depth=0):
         return bool(error.exceptions) and all(transient(child, depth+1) for child in error.exceptions)
     cause = error.__cause__ or error.__context__
     return cause is not None and transient(cause, depth+1)
+
+
+def retry_after(error, depth=0):
+    """Honor an upstream delay only when supplied as typed metadata or a header."""
+    if depth > 5:
+        return 0.0
+    value = None
+    if isinstance(error, QAError) and isinstance(error.detail, dict):
+        value = error.detail.get("retry_after")
+    elif isinstance(error, httpx.HTTPStatusError):
+        value = error.response.headers.get("Retry-After")
+    if value is not None and not isinstance(value, bool):
+        try:
+            seconds = float(value)
+        except (TypeError, ValueError):
+            try:
+                stamp = parsedate_to_datetime(value)
+                seconds = (stamp.astimezone(timezone.utc) - datetime.now(timezone.utc)).total_seconds() if stamp.tzinfo else 0
+            except (TypeError, ValueError, OverflowError):
+                seconds = 0
+        if math.isfinite(seconds) and seconds >= 0:
+            return seconds
+    if isinstance(error, BaseExceptionGroup):
+        return max((retry_after(child, depth+1) for child in error.exceptions), default=0.0)
+    cause = error.__cause__ or error.__context__
+    return retry_after(cause, depth+1) if cause is not None else 0.0
+
+
+def tool_failure(result):
+    """Read optional adapter-owned classifications, with a legacy fallback."""
+    if not getattr(result, "is_error", getattr(result, "isError", False)):
+        return None
+    detail, _ = project([b.text for b in getattr(result, "content", []) if getattr(b, "type", None)=="text"], 2000)
+    log.debug("MCP tool diagnostic: %s", detail)
+    meta = getattr(result, "meta", None)
+    outcome = meta.get("piflow") if isinstance(meta, dict) else None
+    if not isinstance(outcome, dict):
+        outcome = {}
+    code = outcome.get("error_code")
+    if code == "artifact_unavailable":
+        phase = outcome.get("phase")
+        return QAError(code, "结果文件尚未准备好", 503, detail={"dispatched": True,
+            "phase": phase if phase in {"configuration", "prepare", "read", "publish", "storage"} else "storage"})
+    if isinstance(code, str) and code in UPSTREAM_ERRORS:
+        message, status = UPSTREAM_ERRORS[code]
+        detail = {"dispatched": True}
+        if type(outcome.get("http_status")) is int and 400 <= outcome["http_status"] < 600:
+            status = outcome["http_status"]
+        if isinstance(outcome.get("retry_after"), (int, float, str)):
+            detail["retry_after"] = outcome["retry_after"]
+        validation = outcome.get("validation")
+        if code == "invalid_parameters" and isinstance(validation, dict):
+            path, reason = validation.get("path"), validation.get("message")
+            if (isinstance(path, list) and len(path) <= 16 and all(
+                    type(part) is int and part >= 0 or isinstance(part, str) and len(part) <= 100 for part in path)
+                    and isinstance(reason, str) and 0 < len(reason) <= 500):
+                detail["validation"] = {"path": path, "message": reason}
+                message = reason
+        return QAError(code, message, status, detail=detail)
+    return QAError("tool_failed", "MCP工具返回错误", 502, detail={"dispatched": True})
 
 
 def terms(text):
@@ -84,7 +185,7 @@ class Tool:
         from .capabilities import profile
         # Lookup hints govern user-input interpretation and discovery, not the
         # MCP schema or source bindings of an already accepted plan.
-        descriptor = profile(self).model_dump(exclude={"label", "name_paths", "identifier_lookup"})
+        descriptor = profile(self).model_dump(exclude={"label", "name_paths", "identifier_lookup", "selection_paths"})
         if descriptor.get("artifact") and descriptor["artifact"].get("kind") == "record_resource":
             # The original resource kind was implicit. An additive file kind
             # must not invalidate saved plans for unchanged record tools.
@@ -257,28 +358,38 @@ class ToolSession:
         self.connection_locks, self.discovery_locks = {}, {}
         self.definition_errors = {}
         self.limits = gateway.limits
+        self.deadline = None
         self.request_query = ""
         self.request_resources = ()
         self.disclosed = {}
 
     async def retry(self, error, attempt, deadline, server, phase):
+        deadline = min(deadline, self.deadline) if self.deadline is not None else deadline
+        delay = max(self.limits.retry_delay * (2 ** attempt), retry_after(error))
         if (attempt>=self.limits.transport_retries or not transient(error)
-                or asyncio.get_running_loop().time()+self.limits.retry_delay>=deadline):
+                or asyncio.get_running_loop().time()+delay>=deadline):
             return False
         log.info("MCP transport retry: server=%s phase=%s attempt=%s error=%s",
             server, phase, attempt+1, type(error).__name__)
-        await asyncio.sleep(self.limits.retry_delay)
+        await asyncio.sleep(delay)
         return True
 
-    async def disconnect(self, server):
+    async def disconnect(self, server, *, error=None):
         async with self.connection_locks.setdefault(server, asyncio.Lock()):
-            await self._disconnect(server)
+            await self._disconnect(server, error=error)
 
-    async def _disconnect(self, server):
+    async def _disconnect(self, server, *, error=None):
         self.clients.pop(server, None)
         connection = self.connections.pop(server, None)
         if connection:
-            await connection.aclose()
+            try:
+                await connection.aclose()
+            except Exception as exc:
+                # HTTP transports may re-raise the same failed request when
+                # joining their reader task. It has already been accounted for.
+                repeated = http_status_error(exc)
+                if error is None or repeated is None or repeated.response is not error.response:
+                    raise
 
     def list_servers(self, query="", offset=0, limit=8):
         from .capabilities import profile
@@ -386,7 +497,8 @@ class ToolSession:
                 except Exception as exc:
                     await connection.aclose()
                     if not await self.retry(exc, attempt, deadline, server, "connect"):
-                        error = QAError("mcp_unavailable", "无法连接所选MCP服务，当前操作未执行", 503)
+                        error = QAError("mcp_unavailable", "无法连接所选MCP服务，当前操作未执行", 503,
+                            detail={"dispatched": False, "retry_exhausted": True})
                         self.connection_errors[server] = error
                         log.warning("MCP connection failed: server=%s error=%s", server, type(exc).__name__, exc_info=True)
                         raise error from exc
@@ -447,7 +559,8 @@ class ToolSession:
             self.discovery_errors[server] = exc
             raise
         except Exception as exc:
-            error = QAError("mcp_unavailable", "无法读取所选MCP服务的工具目录", 503)
+            error = QAError("mcp_unavailable", "无法读取所选MCP服务的工具目录", 503,
+                detail={"dispatched": False, "retry_exhausted": True})
             self.discovery_errors[server] = error
             log.warning("MCP discovery failed: server=%s elapsed=%.3fs error=%s",
                 server, time.monotonic()-started, type(exc).__name__, exc_info=True)
@@ -676,8 +789,8 @@ class ToolSession:
         """Validate known plan inputs early; dispatch always validates the full schema.
 
         Deferred names are runtime bindings, never fabricated placeholder values.
-        Cross-field conditions wait until every input is available; unconditional
-        field constraints, unknown keys and other required inputs are checked now.
+        Cross-field conditions wait only when they reference deferred inputs;
+        known fields, unknown keys and other required inputs are checked now.
         """
         tool = self.loaded.get(alias)
         if tool is None:
@@ -710,18 +823,20 @@ class ToolSession:
         try:
             validator = tool._validator
             if deferred:
+                from .arguments import static_constraints
                 known = {key: tool.schema[key] for key in (
                     "type", "properties", "patternProperties", "additionalProperties", "propertyNames", "maxProperties")
                     if key in tool.schema}
                 known["required"] = [key for key in tool.schema.get("required", []) if key not in deferred]
+                known.update(static_constraints(tool.schema, set(deferred)))
                 # Evolving the compiled validator retains the ORIGINAL local
                 # reference resolver ($defs, anchors and recursive schemas).
                 validator = validator.evolve(schema=known)
             try:
                 validator.validate(arguments)
             except ValidationError:
-                from .arguments import normalize_numbers
-                normalized = normalize_numbers(arguments, validator.schema)
+                from .arguments import normalize_arguments
+                normalized = normalize_arguments(arguments, validator.schema)
                 if normalized == arguments:
                     raise
                 # Commit only after the full contract accepts the candidate.
@@ -736,6 +851,10 @@ class ToolSession:
                 if validator.TYPE_CHECKER.is_type(exc.instance, name)), "unknown")
             detail = {"path": list(exc.absolute_path), "constraint": exc.validator, "actual_type": actual_type}
             detail["expected"], _ = project(exc.validator_value, 300)
+            if exc.validator == "required" and isinstance(exc.instance, dict):
+                detail["missing"] = [name for name in exc.validator_value if name not in exc.instance]
+            detail["guidance"] = ("Repair these arguments from the user's request and saved evidence. "
+                "Ask only for information actually missing; do not ask the user to change a valid object.")
             raise QAError("invalid_parameters", "参数不符合当前工具schema", detail=detail) from exc
         return tool
 
@@ -751,6 +870,7 @@ class ToolSession:
         async with AsyncExitStack() as stack:
             isolated = ToolSession(self.gateway, self.servers, stack)
             isolated.limits = self.limits
+            isolated.deadline = self.deadline
             isolated.loaded[alias] = deepcopy(tool)
             return await isolated.call(alias, arguments, **({"metadata": metadata} if metadata else {}))
 
@@ -763,48 +883,62 @@ class ToolSession:
         self.loaded.move_to_end(alias)
         timeout = self.servers[tool.server].timeout or self.limits.timeout
         deadline = asyncio.get_running_loop().time()+timeout
+        if self.deadline is not None:
+            deadline = min(deadline, self.deadline)
         dispatched = False
+        in_flight = False
+        failure = None
         try:
             async with asyncio.timeout_at(deadline):
                 client = await self.client(tool.server)
                 for attempt in range(self.limits.transport_retries+1):
                     try:
                         dispatched = True
+                        in_flight, failure = True, None
                         result = await client.call_tool(tool.name, arguments,
                             timeout=max(0.001, deadline-asyncio.get_running_loop().time()), raise_on_error=False,
                             **({"meta": metadata} if metadata else {}))
+                        in_flight = False
+                        failure = tool_failure(result)
+                        if (failure and failure.code == "upstream_unavailable"
+                                and (replay_safe or (tool.annotations.get("readOnlyHint") is True
+                                    and tool.annotations.get("idempotentHint") is True))
+                                and await self.retry(failure, attempt, deadline, tool.server, "call")):
+                            continue
                         break
                     except asyncio.CancelledError:
                         raise
                     except Exception as exc:
+                        response_error = http_status_error(exc)
+                        if response_error is not None:
+                            in_flight, failure = False, http_failure(response_error)
+                            await self.disconnect(tool.server, error=response_error)
                         if not ((replay_safe or (tool.annotations.get("readOnlyHint") is True
                                 and tool.annotations.get("idempotentHint") is True))
-                                and await self.retry(exc, attempt, deadline, tool.server, "call")):
+                                and await self.retry(failure or exc, attempt, deadline, tool.server, "call")):
+                            if failure is not None:
+                                break
                             raise
-                        await self.disconnect(tool.server)
+                        if response_error is None:
+                            await self.disconnect(tool.server)
                         client = await self.client(tool.server)
         except asyncio.CancelledError:
             raise
         except QAError as exc:
+            if failure is not None and not in_flight:
+                raise failure
             if not dispatched:
                 raise
             raise QAError("execution_unknown", "MCP调用中断，无法确认执行结果；未继续重试", 502) from exc
         except Exception as exc:
+            if failure is not None and not in_flight:
+                raise failure
             if not dispatched:
                 raise QAError("mcp_unavailable", "无法连接所选MCP服务，当前操作未执行", 503,
                     detail={"dispatched": False}) from exc
             raise QAError("execution_unknown", "MCP调用中断，无法确认执行结果；未继续重试", 502) from exc
-        if getattr(result, "is_error", getattr(result, "isError", False)):
-            detail, _ = project([b.text for b in getattr(result, "content", []) if getattr(b, "type", None)=="text"], 2000)
-            # Explicit protocol metadata only; never infer a business outcome
-            # from error text, tool names, or provider-specific response bodies.
-            meta = getattr(result, "meta", None)
-            outcome = meta.get("piflow") if isinstance(meta, dict) else None
-            if isinstance(outcome, dict) and outcome.get("error_code") == "artifact_unavailable":
-                phase = outcome.get("phase")
-                raise QAError("artifact_unavailable", "结果文件尚未准备好", 503, detail={"dispatched": True,
-                    "phase": phase if phase in {"configuration", "prepare", "read", "publish", "storage"} else "storage"})
-            raise QAError("tool_failed", "MCP工具返回错误", 502, detail=detail)
+        if failure:
+            raise failure
         output = ToolResult.from_mcp(result, self.limits.result_bytes)
         # Interpret only explicitly declared adapter contracts. Do not infer
         # business status from envelopes, tool names or error-message wording.

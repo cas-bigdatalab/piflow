@@ -220,9 +220,13 @@ class Operations:
 
     @staticmethod
     def retryable(attempt):
-        code = attempt.get("error", {}).get("code")
+        error = attempt.get("error", {})
+        code = error.get("code")
+        if isinstance(error.get("detail"), dict) and error["detail"].get("retry_exhausted") is True:
+            return False
         return code == "mcp_unavailable" or (attempt.get("retry_safe") is True
-            and code not in {"artifact_unavailable", "execution_unknown"})
+            and code not in {"artifact_unavailable", "execution_unknown", "authentication_required",
+                "permission_denied", "upstream_unavailable"})
 
     def blocked_receipt(self, invocation):
         """Bookkeeping cannot reopen a terminal invocation in the same turn."""
@@ -231,7 +235,7 @@ class Operations:
                 continue
             for attempt in reversed(owner["attempts"]):
                 if attempt.get("invocation") == invocation and (attempt["state"] in {"running", "unknown"}
-                        or (attempt["state"] == "failed" and not self.retryable(attempt))):
+                        or attempt["state"] == "failed"):
                     return attempt
 
     def failure(self, item):
@@ -241,6 +245,8 @@ class Operations:
             seen.add(item["id"])
             if item["state"] not in {"failed", "unknown", "running", "unavailable"}:
                 return None
+            if item["state"] == "unavailable" and item.get("unavailable_reason") == "no_matches":
+                return QAError("no_matches", "依赖的检索结果中没有可供此操作使用的对象", 404)
             if item.get("unavailable_dependency"):
                 dependency = item["unavailable_dependency"]
                 item = self.get(dependency) or next((row for row in self.items
@@ -276,12 +282,15 @@ class Operations:
         if item is None:
             return
         blocked = self.blocked_receipt(invocation) if invocation else None
-        if blocked and blocked not in item["attempts"]:
+        if blocked:
             failure = blocked.get("error") or {"code": "execution_unknown", "message": "相同调用的执行结果尚未确认，未重复执行", "status": 504}
-            item.update(state="unknown" if failure["code"]=="execution_unknown" else "failed")
-            item["attempts"].append({"key": key, "state": item["state"], "invocation": invocation,
-                "tool": tool, "retry_safe": retry_safe, "dispatched": False, "error": deepcopy(failure)})
-            raise QAError(failure["code"], failure["message"], failure["status"], detail=failure.get("detail"))
+            if blocked not in item["attempts"]:
+                item.update(state="unknown" if failure["code"]=="execution_unknown" else "failed")
+                item["attempts"].append({"key": key, "state": item["state"], "invocation": invocation,
+                    "tool": tool, "retry_safe": retry_safe, "dispatched": False, "error": deepcopy(failure)})
+            detail = failure.get("detail") if isinstance(failure.get("detail"), dict) else {}
+            raise QAError(failure["code"], failure["message"], failure["status"],
+                detail={**detail, "dispatched": False, "reused": True})
         if item["state"] in {"running", "unknown"}:
             raise QAError("execution_unknown", "此操作的执行结果尚未确认，未重复执行；请先核实上游状态", 504)
         if item["state"]=="failed":
@@ -353,6 +362,12 @@ class Operations:
             return "unavailable"
         if item["state"] != "succeeded" or (item.get("search") and not item["search"]["done"]):
             return "pending"
+        search = item.get("search") or {}
+        from .planning import collection_minimum, collection_path
+        minimum = max(search.get("required_count", 0), collection_minimum(None, item, collection_path(item)))
+        count = len(search.get("records", [])) if search else item.get("collection_count", 0)
+        if count < minimum:
+            return "incomplete"
         receipts = [value for value in item["attempts"]
             if value["state"] == "succeeded" and value.get("result_id")]
         if receipts and all(value.get("acceptance", "accepted") == "accepted" for value in receipts):
@@ -379,6 +394,12 @@ class Operations:
         return list(dict.fromkeys(rid for item in self.deliverable(partial) if item["output"]==output
             for rid in self.result_ids(item)))
 
+    def delivery_sources(self, ids):
+        """Selecting a paginated result selects its logical collection, not one page."""
+        groups = {rid: item["search"]["result_ids"] for item in self.items if item.get("search")
+            for rid in item["search"].get("result_ids", [])}
+        return list(dict.fromkeys(source for rid in ids for source in groups.get(rid, [rid])))
+
     def validate_delivery(self, ids, partial=False):
         eligible = self.deliverable(partial)
         if not eligible:
@@ -386,7 +407,7 @@ class Operations:
         unfinished_searches = {item["id"]: SearchRun(item["search"]).view() for item in self.items
             if item.get("search") and not item["search"]["done"]}
         if unfinished_searches and not partial:
-            raise QAError("invalid_delivery", "检索尚未达到六条去重结果，也尚未完成四个不同关键词", detail={"searches": unfinished_searches})
+            raise QAError("invalid_delivery", "检索尚未达到本次数量目标，也尚未完成允许的关键词范围", detail={"searches": unfinished_searches})
         incomplete = [item["id"] for item in self.required if self.assessment(item) == "incomplete"]
         if incomplete and not partial:
             raise QAError("invalid_delivery", "已取得部分内容，但尚未满足全部成果要求", detail={

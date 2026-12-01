@@ -98,13 +98,13 @@ class IndexStore:
         with self.transaction() as conn:
             self._insert(conn, self.scopes, {"id": key, "user_id": user, "server": tool.server, "source": source,
                 "tool": tool.name, "arguments": dump(base), "descriptor": spec.model_dump_json(),
-                "dataset": dump({"record": dataset or base, "bind": profile(tool).bind}),
+                "dataset": dump({"record": dataset or base, "bind": profile(tool).bind, "names": profile(tool).name_paths}),
                 "generation": 1, "published": 0, "state": "queued",
                 "lease": 0, "priority": 0, "updated": now})
             scope = dict(conn.execute(select(self.scopes).where(self.scopes.c.id==key).with_for_update()).mappings().one())
             if supplied_dataset:
                 conn.execute(update(self.scopes).where(self.scopes.c.id==key).values(
-                    dataset=dump({"record": dataset, "bind": profile(tool).bind})))
+                    dataset=dump({"record": dataset, "bind": profile(tool).bind, "names": profile(tool).name_paths})))
             self._root(conn, scope)
             parent = arguments.get(spec.parent)
             parent_key = ROOT if parent is None else digest(parent)
@@ -275,7 +275,7 @@ class IndexStore:
 
     def scopes_for(self, user, sources, record=None, dataset=None):
         from ..capabilities import same_identity
-        from ..references import at_path, matching_objects
+        from ..references import at_path
 
         with self.transaction() as conn:
             rows = conn.execute(select(self.scopes).where(self.scopes.c.user_id==user)).mappings()
@@ -284,8 +284,21 @@ class IndexStore:
                 if sources.get(row["server"])!=row["source"]:
                     continue
                 stored = json.loads(row["dataset"])
-                if dataset is not None and not matching_objects({"result_id": row["id"], "data": stored["record"]}, dataset):
-                    continue
+                if dataset is not None:
+                    # This argument explicitly accepts a dataset name as well
+                    # as its declared identity. Do not search descriptive text.
+                    paths = {*stored.get("names", []), "/name", "/title",
+                        *(path for paths in stored["bind"].values() for path in paths)}
+                    spec = DirectorySpec.model_validate_json(row["descriptor"])
+                    arguments = json.loads(row["arguments"])
+                    labels = [arguments[key] for key in spec.identity if key in arguments]
+                    for path in paths:
+                        try:
+                            labels.append(at_path(stored["record"], path))
+                        except QAError:
+                            pass
+                    if not any(same_identity(value, dataset) for value in labels if isinstance(value, (str, int))):
+                        continue
                 if record is not None:
                     arguments = json.loads(row["arguments"])
                     spec = DirectorySpec.model_validate_json(row["descriptor"])

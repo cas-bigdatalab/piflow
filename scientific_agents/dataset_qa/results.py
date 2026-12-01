@@ -5,6 +5,7 @@ content/artifact separation: https://github.com/langchain-ai/langchain
 No dependency on the newer, incompatible langchain.mcp integration.
 """
 from dataclasses import dataclass, field
+from copy import deepcopy
 import json
 
 from langchain_core.messages.content import (
@@ -244,11 +245,15 @@ def collection_paths(cards, operations):
         descriptors = []
         for item, attempt in receipts:
             tool = attempt.get("tool") or {}
-            if not attempt.get("retry_safe") or not tool.get("server") or not tool.get("name"):
+            descriptor = attempt.get("presentation")
+            search_collection = (isinstance(descriptor, dict) and descriptor.get("kind") == "collection"
+                and "identity" in descriptor)
+            # Declared search identity proves how to project saved records;
+            # transport retry permission does not govern this local read.
+            if (not attempt.get("retry_safe") and not search_collection) or not tool.get("server") or not tool.get("name"):
                 raise QAError("invalid_delivery", "该工具未声明只读且幂等，请明确选择需要交付的产物")
             origins.add((tool["server"], tool["name"]))
             targets.add(encode(item.get("target")))
-            descriptor = attempt.get("presentation")
             if descriptor is None:
                 declared = False
             else:
@@ -291,14 +296,20 @@ def collection_paths(cards, operations):
     return paths
 
 
-def combine_results(cards, path, result_id, title, lineage=None):
+def combine_results(cards, path, result_id, title, lineage=None, *, limit=None):
     """Project saved arrays/declared objects without inventing rows or totals."""
-    rows, content, seen, media = [], [], set(), set()
+    rows, content, seen, media, identities = [], [], set(), set(), []
     for card in cards:
         pointer = path[card["result_id"]] if isinstance(path, dict) else path
         identity = pointer.get("identity", []) if isinstance(pointer, dict) else []
+        declared = card.get("object_identity") or {}
         identity_mode = pointer.get("identity_mode", "fallback") if isinstance(pointer, dict) else "fallback"
         source_path = pointer.get("path", "") if isinstance(pointer, dict) else pointer
+        if not identity and declared.get("collection") and declared.get("path") == source_path and "mode" in declared:
+            identity, identity_mode = declared.get("fields", []), declared["mode"]
+        identities.append({"fields": identity or declared.get("fields", []),
+            **({"mode": declared["mode"]} if "mode" in declared else {"mode": identity_mode} if identity else {}),
+            **({"selection": declared["selection"]} if "selection" in declared else {})})
         if isinstance(pointer, dict) and pointer.get("kind") in {"object", "collection"} and isinstance(pointer.get("path"), str):
             value = at_path(card.get("data"), pointer["path"])
             if pointer["kind"]=="object":
@@ -313,6 +324,8 @@ def combine_results(cards, path, result_id, title, lineage=None):
             key = record_key(row, identity, identity_mode=identity_mode) if identity else fingerprint(row)
             if key not in seen:
                 seen.add(key)
+                if limit is not None and len(rows) >= limit:
+                    continue
                 rows.append(row)
                 if lineage is not None:
                     lineage[str(len(rows)-1)] = {"result_id": card["result_id"], "path": source_path+(
@@ -325,5 +338,97 @@ def combine_results(cards, path, result_id, title, lineage=None):
     view = cards[0].get("view_type", "tool_result") if cards else "tool_result"
     if not isinstance(view, str) or not view or any(card.get("view_type", "tool_result") != view for card in cards):
         view = "tool_result"
-    return {"result_id": result_id, "view_type": view, "title": title or "汇总结果",
+    result = {"result_id": result_id, "view_type": view, "title": title or "汇总结果",
         **ToolResult(rows, content).payload()}
+    if identities and identities[0]["fields"] and all(value == identities[0] for value in identities):
+        result["object_identity"] = {"path": "", "collection": True, **identities[0]}
+    return result
+
+
+def prepare_delivery(cards, operations, *, prefix, plan=None, title=None, merge_path=None, references=None):
+    """One pure projection for completion, clarification and interruption.
+
+    Receipts and raw artifacts remain immutable. This function owns grouping,
+    display bounds and source lineage, never task completion or persistence.
+    """
+    from .planning import collection_limit, collection_path
+
+    patch, created, lineage = deepcopy(references or {}), [], {}
+    cards = list(cards)
+    search_ids = {rid for item in operations.items if item.get("search")
+        for rid in operations.result_ids(item)} if operations else set()
+    collection_ids = search_ids | {rid for item in operations.items for attempt in item["attempts"]
+        if attempt.get("state") == "succeeded"
+        and "identity" in (attempt.get("presentation") or {})
+        if (rid := attempt.get("result_id"))} if operations else set()
+
+    def merge(group, pointers, result_id, maximum=None):
+        sources = {}
+        card = combine_results(group, pointers, result_id, title, sources, limit=maximum)
+        if len(group) == 1 and group[0]["result_id"] not in search_ids:
+            pointer = pointers[group[0]["result_id"]] if isinstance(pointers, dict) else pointers
+            if (not isinstance(pointer, dict) or pointer.get("kind") == "collection") and at_path(
+                    group[0].get("data"), pointer["path"] if isinstance(pointer, dict) else pointer) == card["data"]:
+                return group[0]  # Preserve an unchanged single receipt and its references.
+        created.append(card)
+        lineage[result_id] = sources
+        if (candidate := patch.get("candidates")) and candidate["result_id"] in {value["result_id"] for value in group}:
+            pointer = pointers[candidate["result_id"]] if isinstance(pointers, dict) else pointers
+            if candidate.get("path", "") == (pointer.get("path") if isinstance(pointer, dict) else pointer):
+                patch["candidates"] = {**candidate, "result_id": result_id, "path": ""}
+        return card
+
+    # Apply each outcome's upper bound before optional cross-result grouping.
+    # Explicit merge paths and partial delivery cannot bypass these bounds.
+    bounded, consumed = {}, set()
+    if operations:
+        for operation in operations.items:
+            path = collection_path(operation)
+            if path is None or (maximum := collection_limit(plan, operation, path)) is None:
+                continue
+            ids = set(operations.result_ids(operation)) - consumed
+            group = [card for card in cards if card["result_id"] in ids]
+            if not group:
+                continue
+            pointers = collection_paths(group, operations)
+            bounded[group[0]["result_id"]] = merge(group, pointers, prefix+":delivery:"+str(len(created)), maximum)
+            consumed.update(card["result_id"] for card in group)
+        cards = [bounded.get(card["result_id"], card) for card in cards
+            if card["result_id"] not in consumed or card["result_id"] in bounded]
+
+    managed = operations and any(collection_path(item) is not None
+        and set(operations.result_ids(item)).intersection(card["result_id"] for card in cards)
+        for item in operations.items)
+    paths = None if bounded or managed else merge_path
+    if not bounded and paths is None and (len(cards) > 1 or collection_ids.intersection(card["result_id"] for card in cards)):
+        if operations is None:
+            raise QAError("invalid_delivery", "自动汇总需要本轮操作及执行来源")
+        try:
+            paths = collection_paths(cards, operations)
+        except QAError as exc:
+            if exc.code != "invalid_delivery":
+                raise
+    if paths is not None:
+        if not cards:
+            raise QAError("invalid_delivery", "合并结果时必须选择已保存的结果")
+        if operations is not None and len({card.get("view_type") for card in cards}) > 1:
+            raise QAError("invalid_delivery", "不同展示类型不能合并为一个结果；请保留必要产物并准确说明尚未完成的交付")
+        cards = [merge(cards, paths, prefix+":delivery")]
+    elif operations and collection_ids.intersection(card["result_id"] for card in cards):
+        replacements, consumed = {}, set()
+        for operation in operations.items:
+            ids = set(operations.result_ids(operation)) & collection_ids
+            group = [card for card in cards if card["result_id"] in ids - consumed]
+            if group:
+                replacements[group[0]["result_id"]] = merge(group, collection_paths(group, operations),
+                    prefix+":delivery:"+str(len(created)))
+                consumed.update(card["result_id"] for card in group)
+        cards = [replacements.get(card["result_id"], card) for card in cards
+            if card["result_id"] not in consumed or card["result_id"] in replacements]
+    if cards and "candidates" not in patch:
+        candidates = [candidate for card in cards if (candidate := display_list(card))]
+        if candidates:
+            patch["candidates"] = candidates[0] if len(candidates) == 1 else None
+    if patch.get("candidates") and patch["candidates"]["result_id"] not in {card["result_id"] for card in cards}:
+        raise QAError("invalid_parameters", "候选列表必须来自本次实际交付的结果")
+    return cards, created, lineage, patch

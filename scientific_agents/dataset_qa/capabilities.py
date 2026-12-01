@@ -12,7 +12,7 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from .contracts import QAError
 from .context import pointer_tokens, same_identity
-from .references import at_path, declared_identifier, identifier_in_request
+from .references import at_path, declared_identifier, display_list, identifier_in_request
 from .search import DEFAULT_SEARCH_POLICY, SearchProfile, task_schema
 from .resource_index.model import DirectorySpec
 from .planning import Check, ResultContract
@@ -65,6 +65,8 @@ class Profile(BaseModel):
         description="Optional checks on the complete selected record, including accepted record types or identifier namespaces. Not inferred from routing or service names.")
     identity_paths: list[str] = Field(default_factory=list, max_length=8,
         description="Additional record fields distinguishing identity, such as a database namespace. All must agree before distinct references can share an outcome.")
+    selection_paths: list[str] | None = Field(default=None, max_length=8,
+        description="Own record identifiers usable for scalar selection; excludes namespace and foreign keys. Row handles remain available when no scalar identifier is declared.")
     collection: str | None = None
     object: str | None = None
     name_paths: list[str] = Field(default_factory=list, max_length=8,
@@ -116,7 +118,7 @@ def profile(tool):
                 raise QAError("invalid_schema", "结果校验的参数不在工具定义中", 502)
             for path in [*result.result.target_paths, *result.result.argument_paths.values()]:
                 pointer_tokens(path)
-        for path in [result.collection, result.object, *result.name_paths, *result.identity_paths,
+        for path in [result.collection, result.object, *result.name_paths, *result.identity_paths, *(result.selection_paths or []),
                 *(check.path for check in result.input_checks),
                 *(path for paths in result.bind.values() for path in paths)]:
             if path is not None:
@@ -132,6 +134,67 @@ def profile(tool):
     except QAError as exc:
         raise QAError("invalid_schema", "服务的对象来源路径须为有效JSON Pointer", 502) from exc
     return result
+
+
+def object_identity(descriptor):
+    """Persist selection semantics separately from composite deduplication keys."""
+    search = descriptor.search
+    paths = (search.identity if search else
+        [path for values in descriptor.bind.values() for path in values
+            if path not in descriptor.identity_paths] if descriptor.object is not None and not descriptor.artifact else [])
+    if descriptor.collection is None and descriptor.object is None:
+        return None
+    if not paths and descriptor.selection_paths is None:
+        return None
+    return {"path": descriptor.collection if descriptor.collection is not None else descriptor.object,
+        "collection": descriptor.collection is not None, "fields": list(dict.fromkeys(paths)),
+        "mode": search.identity_mode if search else "fallback",
+        **({"selection": descriptor.selection_paths} if descriptor.selection_paths is not None else {})}
+
+
+def presentation(tool, descriptor=None):
+    """One receipt surface for direct, planned, parallel and paged execution."""
+    descriptor = descriptor or profile(tool)
+    if descriptor.collection is None and descriptor.object is None:
+        return None
+    return {"family": tool.server+"/"+tool.name,
+        "kind": "collection" if descriptor.collection is not None else "object",
+        "path": descriptor.collection if descriptor.collection is not None else descriptor.object,
+        **({"identity": descriptor.search.identity, "identity_mode": descriptor.search.identity_mode}
+            if descriptor.search else {}),
+        **({"name_paths": descriptor.name_paths} if descriptor.name_paths else {})}
+
+
+def restore_object_identity(card, payload):
+    """Recover an old card's identity from receipts, including merged-card lineage."""
+    lineage = payload.get("delivery_lineage", {}).get(card["result_id"])
+    sources = {ref["result_id"] for ref in lineage.values()} if lineage else {card["result_id"]}
+    identities = {}
+    for operation in payload.get("operations", []):
+        for attempt in operation.get("attempts", []):
+            rid = attempt.get("result_id")
+            if rid not in sources or attempt.get("state") != "succeeded":
+                continue
+            surface, origin = attempt.get("presentation") or {}, attempt.get("tool") or {}
+            declared = PROFILES.get((origin.get("server"), origin.get("name")))
+            recovered = object_identity(Profile.model_validate(declared)) if declared else None
+            if surface.get("identity"):
+                recovered = {"path": surface["path"], "collection": surface["kind"] == "collection",
+                    "fields": surface["identity"], "mode": surface.get("identity_mode", "fallback")}
+            if recovered:
+                if lineage:
+                    combined = display_list(card)
+                    if combined is None:
+                        return card
+                    recovered = {**recovered, "path": combined["path"], "collection": True}
+                if rid in identities and identities[rid] != recovered:
+                    return card
+                identities[rid] = recovered
+    if sources == identities.keys():
+        values = list(identities.values())
+        if values and all(value == values[0] for value in values):
+            return {**card, "object_identity": values[0]}
+    return card
 
 
 def resolve_tool(name, loaded):
@@ -246,7 +309,7 @@ def directive_schema(descriptor, policy=None):
     if descriptor.search:
         task["required"].extend(["keywords", "original_keywords"])
     else:
-        for key in ("keywords", "original_keywords"):
+        for key in ("keywords", "original_keywords", "target_count", "count_mode"):
             task["properties"].pop(key, None)
     # Generated display titles repeat the field names in every tool. Keep all
     # semantic descriptions and validation rules without that context overhead.

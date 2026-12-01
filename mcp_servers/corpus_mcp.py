@@ -11,8 +11,8 @@ import anyio
 from fastmcp import FastMCP, Context
 from fastmcp.exceptions import ToolError
 from fastmcp.server.dependencies import get_http_request
-from fastmcp.tools.tool import ToolResult
-from mcp.types import CallToolResult, TextContent
+from mcp_servers.errors import UPSTREAM_ERRORS, tool_error, typed_errors, upstream_error
+from mcp_servers.contracts import contract_tool
 from pydantic import BaseModel, ConfigDict, Field
 from starlette.requests import Request
 from starlette.responses import FileResponse as StarletteFileResponse, JSONResponse
@@ -31,6 +31,8 @@ from services.corpus_connector_service import (
     CompoundProperty,
     CompoundFilterField,
     CompoundSearchType,
+    CompoundQueryError,
+    prepare_compound_query,
 )
 
 
@@ -201,6 +203,7 @@ def _dataset_filters(
         }
     },
 )
+@typed_errors
 async def search_corpus_datasets(
     query: Annotated[str | None, Field(description="通用检索词，映射为上游 keywords 参数。自然语言表达的主题或领域相关检索优先使用此参数；具体匹配范围以上游服务为准")] = None,
     title: Annotated[str | None, Field(description="兼容旧参数；当前上游标题筛选不可用，传入非空标题会返回错误，请使用 query 或其他元数据条件")] = None,
@@ -263,6 +266,7 @@ async def search_corpus_datasets(
         }
     },
 )
+@typed_errors
 async def get_corpus_dataset_detail(
     cstr: Annotated[str, Field(description="用户明确提供或检索结果中的数据集 CSTR 原值；不是标题、文件名或目录 fileId")],
 ) -> dict[str, Any]:
@@ -279,6 +283,7 @@ async def get_corpus_dataset_detail(
     annotations={"title": "数据集随机采样", "readOnlyHint": True, "destructiveHint": False, "idempotentHint": False, "openWorldHint": False},
     meta={"piflow": {"displayName": "数据集随机采样", "category": "数据集采样", "icon": "database-sample", "view_type": "url", "riskLevel": "low", "version": "1.0.0", "tags": ["corpus", "dataset", "sample"], "usageExample": _SAMPLE_USAGE_EXAMPLE}},
 )
+@typed_errors
 async def sample_corpus_dataset(
     cstr: Annotated[str, Field(description="待随机采样的数据集 CSTR 原值，来自用户或已确认的记录")],
     size: Annotated[int, Field(description="随机采样条数，默认为 5 条", ge=1)] = 5,
@@ -313,6 +318,7 @@ async def sample_corpus_dataset(
         }
     },
 )
+@typed_errors
 async def get_corpus_file_schema(
     download_url: Annotated[str, Field(description="已定位文件的真实 downloadUrl 或用户明确提供的绝对 HTTP(S) URL，仅支持 .json/.jsonl；不能传文件名、fileId、相对路径，也不能拼接或猜测 URL")],
 ) -> dict[str, Any]:
@@ -348,6 +354,7 @@ async def get_corpus_file_schema(
         }
     },
 )
+@typed_errors
 async def read_corpus_file_records(
     download_url: Annotated[str, Field(description="已定位文件的真实 downloadUrl 或用户明确提供的绝对 HTTP(S) URL，仅支持 .json/.jsonl；不能传文件名、fileId、相对路径，也不能拼接或猜测 URL")],
     size: Annotated[int, Field(description="该文件的样例记录条数，默认 5，实际最多 20；仅为返回预算，不是分页偏移，也不保证严格按原始顺序取前 N 条", ge=1)] = 5,
@@ -368,8 +375,9 @@ async def read_corpus_file_records(
 
 @mcp.tool(
     annotations={"title": "查看数据内容", "readOnlyHint": True, "destructiveHint": False, "idempotentHint": True, "openWorldHint": False},
-    meta={"piflow": {"displayName": "查看数据内容", "category": "数据内容查看", "icon": "database-directory", "view_type": "table", "riskLevel": "low", "version": "1.0.0", "tags": ["corpus", "dataset", "content"], "usageExample": _DIRECTORY_USAGE_EXAMPLE}},
+    meta={"piflow": {"displayName": "查看数据内容", "category": "数据内容查看", "icon": "database-directory", "view_type": "directory", "riskLevel": "low", "version": "1.0.0", "tags": ["corpus", "dataset", "content"], "usageExample": _DIRECTORY_USAGE_EXAMPLE}},
 )
+@typed_errors
 async def get_corpus_dataset_directory(
     cstr: Annotated[str, Field(description="目录所属数据集的真实 CSTR，来自用户或检索/详情结果；不能用文件名或标题代替")],
     file_id: Annotated[str | None, Field(description="省略或传 null 获取根层；展开子目录须使用该数据集目录结果中 isFile=false 节点的 fileId 原值，不要自行填 root、路径或目录名")] = None,
@@ -423,28 +431,33 @@ def _artifact_download_context():
     return download_base_context(request_download_base(str(base), request=request))
 
 
-class _ToolFailure(ToolResult):
-    """Preserve typed error metadata through FastMCP's result conversion."""
-    def to_mcp_result(self):
-        return CallToolResult(isError=True, content=self.content, _meta=self.meta)
-
-
 def _artifact_error(error):
     phase = getattr(error, "phase", "storage")
     logging.getLogger("flow.corpus.artifacts").warning("Artifact storage unavailable: phase=%s", phase, exc_info=True)
-    return _ToolFailure(
-        content=[TextContent(type="text", text="本次结果文件尚未准备好，当前还不能提供下载。")],
-        meta={"piflow": {"error_code": "artifact_unavailable", "phase": phase}})
+    return tool_error("artifact_unavailable", "本次结果文件尚未准备好，当前还不能提供下载。", phase=phase)
 
 
 class CompoundPropertyRange(BaseModel):
-    model_config = ConfigDict(extra="forbid", strict=True, allow_inf_nan=False)
+    model_config = ConfigDict(extra="forbid", strict=True, allow_inf_nan=False,
+        json_schema_extra={"anyOf": [
+            {"required": ["minimum"], "properties": {"minimum": {"type": "number"}}},
+            {"required": ["maximum"], "properties": {"maximum": {"type": "number"}}},
+        ]})
     field: CompoundFilterField
     minimum: int | float | None = None
     maximum: int | float | None = None
 
 
-@mcp.tool(annotations={"title": "PubChem 化合物检索与筛选", "readOnlyHint": False,
+@contract_tool(mcp, conditions=[
+    {"if": {"properties": {"search_type": {"const": "property"}}, "required": ["search_type"]},
+     "then": {"required": ["filters"], "properties": {"filters": {"type": "array", "minItems": 1}}}},
+    {"if": {"properties": {"search_type": {"enum": ["similarity", "superstructure"]}}},
+     "then": {"required": ["smiles"], "properties": {"smiles": {"type": "string", "minLength": 1}}}},
+    {"if": {"properties": {"search_type": {"const": "substructure"}}, "required": ["search_type"]},
+     "then": {"anyOf": [
+         {"required": ["smiles"], "properties": {"smiles": {"type": "string", "minLength": 1}}},
+         {"required": ["smarts"], "properties": {"smarts": {"type": "string", "minLength": 1}}}]}}
+], annotations={"title": "PubChem 化合物检索与筛选", "readOnlyHint": False,
     "destructiveHint": False, "idempotentHint": True, "openWorldHint": True},
     meta=_file_capability("record_resource", "pubchem", "PubChem",
         ["similarity_search", "substructure_search", "superstructure_search", "property_filter"],
@@ -470,16 +483,22 @@ async def query_pubchem_compounds(
     """
     try:
         rules = [value.model_dump(exclude_unset=True) for value in filters] if filters is not None else None
+        prepare_compound_query(search_type, smiles, smarts, similarity_threshold, rules, properties, limit)
         with _artifact_download_context():
             return await anyio.to_thread.run_sync(partial(query_pubchem_records, smiles,
                 similarity_threshold, rules, limit, search_type=search_type, smarts=smarts,
                 properties=properties, execution=_execution_context(ctx)))
+    except CompoundQueryError as exc:
+        return tool_error("invalid_parameters", str(exc),
+            validation={"path": exc.path, "message": str(exc)})
+    except UPSTREAM_ERRORS as exc:
+        return upstream_error(exc)
     except (ArtifactStorageError, OSError) as exc:
         return _artifact_error(exc)
-    except ValueError as exc:
-        raise ToolError(str(exc)) from exc
+    except ValueError:
+        return tool_error("invalid_parameters", "请核对当前检索方式所需的结构或属性条件")
     except Exception as exc:
-        raise ToolError("本次结果文件暂未准备完成，已有查询条件已保留") from exc
+        return upstream_error(exc, "本次结果文件暂未准备完成，已有查询条件已保留")
 
 
 @mcp.tool(annotations={"title": "导出数据文件", "readOnlyHint": False,
@@ -501,12 +520,14 @@ async def export_dataset(
         with _artifact_download_context():
             return await anyio.to_thread.run_sync(partial(export_record_file, source_ref, format,
                 execution=_execution_context(ctx)))
+    except UPSTREAM_ERRORS as exc:
+        return upstream_error(exc)
     except (ArtifactStorageError, OSError) as exc:
         return _artifact_error(exc)
-    except ValueError as exc:
-        raise ToolError(str(exc)) from exc
+    except ValueError:
+        return tool_error("invalid_parameters", "请核对文件来源和导出格式")
     except Exception as exc:
-        raise ToolError("本次导出文件暂未准备完成，已取得的数据仍可继续使用") from exc
+        return upstream_error(exc, "本次导出文件暂未准备完成，已取得的数据仍可继续使用")
 
 
 @mcp.custom_route("/artifacts/{token}/{name}", methods=["GET"], include_in_schema=False)

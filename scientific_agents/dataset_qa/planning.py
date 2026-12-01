@@ -5,6 +5,7 @@ existing operations ledger; neither a planner nor a review can invent success.
 """
 from copy import deepcopy
 import json
+import math
 from typing import Annotated, Any, Literal
 
 from jsonschema import Draft202012Validator
@@ -124,11 +125,22 @@ class ResultContract(Contract):
         description="Adapter-declared quantities whose shortfall is reported without blocking usable results.")
     argument_paths: dict[str, str] = Field(default_factory=dict, max_length=8,
         description="Result fields that must equal actual tool input values, e.g. an output format.")
+    coverage: str | None = Field(default=None, max_length=1000,
+        description="Optional pointer to adapter-verified coverage with state complete, partial or unknown.")
 
     def assess(self, data):
         if self.unavailable_when and all(check.matches(data) for check in self.unavailable_when):
             return "unavailable"
-        return "accepted" if all(check.matches(data) for check in self.requires) else "incomplete"
+        if not all(check.matches(data) for check in self.requires):
+            return "incomplete"
+        if self.coverage is not None:
+            try:
+                value = at_path(data, self.coverage)
+                if (value.get("state") if isinstance(value, dict) else value) != "complete":
+                    return "incomplete"
+            except QAError:
+                return "incomplete"
+        return "accepted"
 
     def validate_arguments(self, data, arguments):
         """One output contract for direct, planned and dependency-bound calls."""
@@ -342,11 +354,91 @@ def plan_input(value):
     return Plan.model_validate(value) if "outcomes" in value else Workflow.model_validate(value)
 
 
+def collection_path(operation):
+    search = operation.get("search") or {}
+    if "collection" in search:
+        return search["collection"]
+    paths = {attempt["presentation"]["path"] for attempt in operation["attempts"]
+        if attempt.get("state") == "succeeded" and (attempt.get("presentation") or {}).get("kind") == "collection"}
+    return next(iter(paths)) if len(paths) == 1 else None
+
+
+def collection_checks(saved, operation, path, *, soft=False):
+    """Read the accepted request, without changing its hard/soft distinction."""
+    requirement = operation.get("count_requirement")
+    checks = [Check(path=path, **requirement)] if requirement and not soft else []
+    if not saved:
+        return checks
+    keys = {key for step in saved["spec"]["steps"]
+        if saved["operations"].get(step["key"]) == operation["id"] for key in step["produces"]}
+    return checks + [Check.model_validate(check) for outcome in saved["spec"]["outcomes"] if outcome["key"] in keys
+        for check in outcome.get("targets" if soft else "checks", [])
+        if check["path"] == path and check["test"] in {"at_least", "at_most", "equals"}
+        and type(check.get("value")) in {int, float}]
+
+
+def collection_limit(saved, operation, path):
+    limits = [math.floor(check.value) for check in collection_checks(saved, operation, path)
+        if check.test in {"at_most", "equals"}]
+    return max(0, min(limits)) if limits else None
+
+
+def collection_minimum(saved, operation, path, *, soft=False):
+    return max((math.ceil(check.value) for check in collection_checks(saved, operation, path, soft=soft)
+        if check.test in {"at_least", "equals"}), default=0)
+
+
+def search_target(saved, operation, path, requested=None):
+    """Compile a stop threshold; exhaustion still does not waive hard checks."""
+    target = max(collection_minimum(saved, operation, path),
+        collection_minimum(saved, operation, path, soft=True), requested or 0) or None
+    maximum = collection_limit(saved, operation, path)
+    if target is None:
+        target = maximum
+    return max(1, target) if target is not None else None
+
+
+def collection_quantity(saved, operation, count):
+    """Public quantity facts; a fetch threshold never creates a shortfall."""
+    path = collection_path(operation)
+    minimum = max(collection_minimum(saved, operation, path),
+        (operation.get("search") or {}).get("required_count", 0))
+    maximum = collection_limit(saved, operation, path)
+    delivered = min(count, maximum) if maximum is not None else count
+    return {"unique_count": count, "delivery_count": delivered,
+        "required_minimum": minimum, "maximum": maximum, "quantity_met": delivered >= minimum,
+        "shortfall": max(0, minimum-delivered)}
+
+
 def outcome_status(saved, operations, cards):
     """Use complete persisted data, never a truncated model preview."""
     plan = Plan.model_validate(saved["spec"])
     by_id = {card["result_id"]: card for card in cards}
     outcomes = {outcome.key: outcome for outcome in plan.outcomes}
+    counts = {}
+
+    def matches(check, operation, ids):
+        search = (operation or {}).get("search") or {}
+        if (operation and check.path == collection_path(operation)
+                and check.test in {"at_least", "at_most", "equals"} and type(check.value) in {int, float}):
+            if operation["id"] not in counts:
+                if search and set(ids) == set(search.get("result_ids", [])):
+                    counts[operation["id"]] = len(search["records"])
+                else:
+                    from .results import collection_paths, combine_results
+                    try:
+                        group = [by_id[rid] for rid in ids]
+                        counts[operation["id"]] = len(combine_results(group,
+                            collection_paths(group, operations), "", None)["data"])
+                    except QAError:
+                        return all(check.matches(by_id[rid].get("data")) for rid in ids)
+            count = counts[operation["id"]]
+            maximum = collection_limit(saved, operation, check.path)
+            if maximum is not None:
+                count = min(count, maximum)
+            return Check(path="", test=check.test, value=check.value).matches(count)
+        return all(check.matches(by_id[rid].get("data")) for rid in ids)
+
     status = {}
     for step in plan.steps:
         operation = operations.get(saved["operations"][step.key])
@@ -360,16 +452,17 @@ def outcome_status(saved, operations, cards):
                 if all(item == "unavailable" for item in assessments):
                     state = "unavailable"
                 elif all(item == "accepted" for item in assessments):
-                    state = "accepted" if all(all(check.matches(by_id[rid].get("data"))
-                        for check in outcomes[key].checks) for rid in ids) else "incomplete"
+                    state = "accepted" if all(matches(check, operation, ids)
+                        for check in [*outcomes[key].checks,
+                            *collection_checks(None, operation, collection_path(operation))]) else "incomplete"
                 else:
                     state = "incomplete"
             elif operation and operation["state"] in {"failed", "unknown", "unavailable"}:
                 state = "unavailable"
             status[key] = {"state": state, "result_ids": ids}
             if outcomes[key].targets:
-                status[key]["targets_met"] = bool(ids) and all(rid in by_id and all(
-                    check.matches(by_id[rid].get("data")) for check in outcomes[key].targets) for rid in ids)
+                status[key]["targets_met"] = bool(ids) and all(rid in by_id for rid in ids) and all(
+                    matches(check, operation, ids) for check in outcomes[key].targets)
     return status
 
 

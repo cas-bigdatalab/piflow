@@ -14,23 +14,23 @@ from pydantic import ValidationError
 
 from .context import encode, project, public_result, slice_result
 from .context_budget import recovery_evidence
-from .capabilities import GOAL, OBJECT, SUPPORTING, TASK, adapted, directive_schema, export_operation, inputs, profile, request_identifiers, resolve_tool, same_identity, same_object_identity, validate_export, validate_intent
+from .capabilities import GOAL, OBJECT, SUPPORTING, TASK, adapted, directive_schema, export_operation, inputs, object_identity, presentation as result_presentation, profile, request_identifiers, resolve_tool, same_identity, same_object_identity, validate_export, validate_intent
 from .contracts import QAError
 from .dialogue import INPUTS, Dialogue, OutcomeConfirmation, builtin_definitions
 from .execution import Execution, fingerprint
 from .operations import Operations
 from .mcp import MCPGateway
 from .persistence import Store
-from .results import collection_paths, combine_results, evidence, evidence_group, final_evidence_view
+from .results import evidence, evidence_group, final_evidence_view, prepare_delivery
 from .references import all_references, apply_update, at_path, display_list, handle_order, pending_objects, preview, scoped_preview
 from .runtime import Waiting
 from .parallel import run_read_batch
-from .responses import bounded_delivery_summary, compact_delivery_status, delivery_links, delivery_status, delivery_summary, empty_delivery_summary, public_completion, response_labels, response_operations, recovery_search_summary
-from .search import SearchPolicy, SearchRun, TaskDirective, normalize_keyword, ordered_keywords
+from .responses import bounded_delivery_summary, compact_delivery_status, coverage_summary, delivery_links, delivery_status, delivery_summary, empty_delivery_summary, empty_lookup_ids, grounded_options, public_completion, response_labels, response_operations, recovery_search_summary
+from .search import SearchPolicy, SearchRun, TaskDirective, bind_quantity, normalize_keyword, ordered_keywords, record_key
 from .resource_index.manager import ResourceIndex
 from .resource_index.resolver import bind_parent, bind_target, directory_receipt, resolve as resolve_resource
 from .resource_index.model import source_identity
-from .planning import SourceRequirements, plan_decision, plan_view, outcome_status, require_delivery
+from .planning import SourceRequirements, collection_quantity, plan_decision, plan_view, outcome_status, require_delivery, search_target
 from .plan_runtime import install_plan, confirm_plan, scheduled_reply, workflow_definition
 from .artifacts import Artifacts, execution_metadata, validate_source_requirements
 from ..agent_profiles import DATASET_QA_PROFILE
@@ -76,9 +76,10 @@ class DatasetQA:
                     await asyncio.wait_for(self.stopping.wait(), 10)
                 except TimeoutError:
                     try:
-                        running = await asyncio.to_thread(self.store.heartbeat, self.owner, list(self.jobs))
-                        for tid, job in list(self.jobs.items()):
-                            if tid not in running:
+                        snapshot = dict(self.jobs)
+                        running = await asyncio.to_thread(self.store.heartbeat, self.owner, list(snapshot))
+                        for tid, job in snapshot.items():
+                            if tid not in running and self.jobs.get(tid) is job:
                                 job.cancel()
                     except Exception:
                         log.exception("Agent heartbeat failed")
@@ -264,10 +265,19 @@ class DatasetQA:
         except Exception:
             log.warning("Conversation summary deferred: session=%s", sid, exc_info=True)
 
-    async def _context(self, user, sid, tid, options):
+    async def _context(self, user, sid, tid, options, parent_task_id=None):
         session = await asyncio.to_thread(self.store.session, user, sid)
         saved = json.loads(session["context"])
-        context = {key: saved[key] for key in ("memory", "summary", "summary_after", "references", "pending", "tools") if key in saved}
+        context = {key: saved[key] for key in ("memory", "summary", "summary_after", "references", "tools") if key in saved}
+        pending_tasks = []
+        if parent_task_id:
+            pending = await asyncio.to_thread(self.store.pending_question, user, sid, parent_task_id)
+            if pending:
+                context["pending"] = pending
+        else:
+            pending_tasks = await asyncio.to_thread(self.store.pending_questions, user, sid)
+            if len(pending_tasks) == 1:
+                context["pending"] = pending_tasks[0]
         memory = context.setdefault("memory", {})
         history = await asyncio.to_thread(self.store.memory, user, sid, 0, None, 12, True, tid)
         # The summary cursor covers a prefix, not everything outside the recent
@@ -304,7 +314,7 @@ class DatasetQA:
                 if matches:
                     issue = "Explicit selection conflicts with request_source; clarify the intended source before operating."
             if not matches and options.selected_dataset_id:
-                raise QAError("reference_not_found", "选择不属于当前会话的结果", 404)
+                issue = "The explicit identifier does not identify a record in this scope. Ask for a visible candidate or its source; do not reuse an old focus."
             if len(matches)==1 and not issue:
                 state["current"] = matches[0]
             elif len(matches)>1 and options.selected_dataset_id:
@@ -317,6 +327,8 @@ class DatasetQA:
             "pending": context.get("pending"), "summary": context.get("summary", ""),
             "references": await self._reference_view(user, sid, state), "evidence": source_evidence,
             "history": history, "unsummarized_history": unsummarized, "history_coverage": history_coverage}
+        if len(pending_tasks) > 1:
+            model_context["pending_tasks"] = pending_tasks
         available_artifacts = await asyncio.to_thread(self.artifacts.recent, user)
         if available_artifacts:
             model_context["artifact_catalog"] = {"tool": "find_artifacts",
@@ -355,7 +367,8 @@ class DatasetQA:
             parent_payload = json.loads(waiting["payload"])
             operations = parent_payload.get("operations", [])
             if parent_payload.get("diagnostics_exposed"):
-                model_context["response_guard"] = {"labels": parent_payload.get("response_labels", {})}
+                model_context["response_guard"] = {"labels": parent_payload.get("response_labels", {}),
+                    "private_diagnostics": parent_payload.get("private_diagnostics", True)}
             elif any(attempt.get("error") for item in operations for attempt in item.get("attempts", [])):
                 model_context["response_guard"] = {"labels": {item["id"]: item["description"] for item in operations}}
             if operations:
@@ -455,7 +468,7 @@ class DatasetQA:
     def _evidence(self, card):
         return evidence(card, self.gateway.limits.result_chars)
 
-    async def _reply(self, user, sid, tid, messages, definitions, answer=None, phase=None, waiting=None):
+    async def _reply(self, user, sid, tid, messages, definitions, answer=None, phase=None, waiting=None, *, tool_choice="required"):
         original_text = answer["text"] if answer is not None else None
         deadline = asyncio.get_running_loop().time()+self.gateway.limits.model_timeout
         current = messages
@@ -463,7 +476,7 @@ class DatasetQA:
             current = await self._rebuild_context(user, sid, tid, messages, definitions,
                 ceiling=self.context_windows[tid])
         try:
-            return await self._reply_once(user, sid, tid, current, definitions, answer, phase, waiting, deadline)
+            return await self._reply_once(user, sid, tid, current, definitions, answer, phase, waiting, deadline, tool_choice=tool_choice)
         except QAError as exc:
             if exc.code!="context_too_large" or (answer is not None and answer["text"]!=original_text):
                 raise
@@ -475,7 +488,7 @@ class DatasetQA:
             if bounded==current:
                 raise exc  # Never send an unchanged rejected input.
             self.context_windows[tid] = ceiling
-            return await self._reply_once(user, sid, tid, bounded, definitions, answer, phase, waiting, deadline)
+            return await self._reply_once(user, sid, tid, bounded, definitions, answer, phase, waiting, deadline, tool_choice=tool_choice)
 
     async def _rebuild_context(self, user, sid, tid, messages, definitions, *, rejected_size=None, ceiling=None):
         ids = []
@@ -499,13 +512,13 @@ class DatasetQA:
             tid, len(cards), self.dialogue.input_size(bounded, definitions), rejected_size is not None)
         return bounded
 
-    async def _reply_once(self, user, sid, tid, messages, definitions, answer=None, phase=None, waiting=None, deadline=None):
+    async def _reply_once(self, user, sid, tid, messages, definitions, answer=None, phase=None, waiting=None, deadline=None, *, tool_choice="required"):
         started, first_chunk = time.monotonic(), None
         full, buffer, flushed, sent = None, "", time.monotonic(), False
         output_limit = False
         deadline = deadline if deadline is not None else asyncio.get_running_loop().time()+self.gateway.limits.model_timeout
         try:
-            async with (waiting.during("仍在整理本轮需要的信息，请稍候。") if waiting else nullcontext()), aclosing(self.dialogue.respond(messages, definitions)) as response:
+            async with (waiting.during("仍在整理本轮需要的信息，请稍候。") if waiting else nullcontext()), aclosing(self.dialogue.respond(messages, definitions, tool_choice=tool_choice)) as response:
                 while True:
                     try:
                         async with asyncio.timeout_at(deadline):
@@ -575,6 +588,9 @@ class DatasetQA:
             facts = delivery_status(operations, payload["delivery_sources"], labels=payload.get("response_labels"),
                 request=payload.get("message", ""), plan=payload.get("plan"), cards=cards)
             summary = delivery_summary(facts)
+            coverage = coverage_summary([card for card in cards if card["result_id"] in payload["delivery_sources"]])
+            if coverage:
+                summary = (summary + "\n\n" + coverage).strip()
             if summary:
                 await self._notice(user, sid, tid, answer, summary)
                 return
@@ -585,12 +601,17 @@ class DatasetQA:
         required = operations.required
         subject = required[0].get("public_label") if len(required)==1 else None
         text = self._response_notice(reason, bool(payload.get("delivery")), subject)
+        cards = []
         if payload.get("delivery") and payload.get("delivery_sources"):
-            cards = await asyncio.to_thread(self.store.selected_results, user, sid, payload["delivery_sources"])
-            facts = recovery_search_summary(operations, cards, resource_noun=self.agent_profile.resource_noun)
+            ids = list(dict.fromkeys(rid for item in operations.items for rid in operations.result_ids(item)))
+            cards = await asyncio.to_thread(self.store.selected_results, user, sid, ids)
+            facts = recovery_search_summary(operations, cards, resource_noun=self.agent_profile.resource_noun,
+                plan=payload.get("plan"))
             if facts:
                 text = facts
-        summary = operations.notice(payload.get("delivery_sources", []))
+        summary = (delivery_summary(delivery_status(operations, payload.get("delivery_sources", []),
+            request=payload.get("message", ""), plan=payload["plan"], cards=cards))
+            if payload.get("plan") else operations.notice(payload.get("delivery_sources", [])))
         if subject and reason.code=="tool_failed" and not payload.get("delivery"):
             summary = ""  # The named outcome is already explained in the notice.
         if not summary and not operations.required:
@@ -890,6 +911,8 @@ class DatasetQA:
         if execution is not None and not partial:
             require_delivery(payload.get("plan"), execution.operations, execution.cards.values())
         values = INPUTS["deliver_results"][0].model_validate(arguments)
+        if confirm and not values.result_ids and not values.confirmations:
+            self._require_lookup_target(payload, execution)
         result_ids = list(dict.fromkeys(values.result_ids))
         operations = Operations(execution.operations.items) if execution is not None else None
         if values.confirmations and operations is None:
@@ -902,6 +925,7 @@ class DatasetQA:
                 self._infer_delivery_goal(operations)
             if "result_ids" not in values.model_fields_set:
                 result_ids = operations.delivery_ids()
+            result_ids = operations.delivery_sources(result_ids)
             try:
                 operations.validate_delivery(result_ids, partial)
             except QAError as exc:
@@ -921,63 +945,8 @@ class DatasetQA:
         if any("resource" in card for card in cards):
             raise QAError("invalid_delivery", "文件定位来源不能作为内容查询结果交付，请先执行所需工具")
         patch = values.references.model_dump(exclude_unset=True) if values.references else {}
-        paths = values.merge_path
-        combined, lineage = [], {}
-        search_ids = {rid for item in operations.items if item.get("search") for rid in operations.result_ids(item)} if operations else set()
-
-        def merge(group, pointers, result_id):
-            sources = {}
-            card = combine_results(group, pointers, result_id, values.title, sources)
-            combined.append(card)
-            lineage[result_id] = sources
-            if (candidate := patch.get("candidates")) and candidate["result_id"] in {value["result_id"] for value in group}:
-                pointer = pointers[candidate["result_id"]] if isinstance(pointers, dict) else pointers
-                if candidate.get("path", "")== (pointer.get("path") if isinstance(pointer, dict) else pointer):
-                    patch["candidates"] = {**candidate, "result_id": result_id, "path": ""}
-            return card
-
-        if paths is None and (len(cards)>1 or search_ids.intersection(result_ids)):
-            if execution is None:
-                raise QAError("invalid_delivery", "自动汇总需要本轮操作及执行来源")
-            try:
-                paths = collection_paths(cards, operations)
-            except QAError as exc:
-                if exc.code!="invalid_delivery":
-                    raise
-                # Presentation compatibility is not execution validity. Independent
-                # outcomes (including random samples) retain their own artifacts.
-                paths = None
-        if paths is not None:
-            if not cards:
-                raise QAError("invalid_delivery", "合并结果时必须选择已保存的结果")
-            if execution is not None and len({card.get("view_type") for card in cards})>1:
-                raise QAError("invalid_delivery", "不同展示类型不能合并为一个结果；请保留必要产物并准确说明尚未完成的交付")
-            cards = [merge(cards, paths, tid+":delivery")]
-        elif search_ids.intersection(result_ids):
-            # Independent outcomes can have incompatible presentation types.
-            # Still consolidate each discovery's own pages, keeping unrelated
-            # artifacts and their order intact. Ordinals then address one list.
-            replacements, consumed = {}, set()
-            for item in operations.items:
-                ids = set((item.get("search") or {}).get("result_ids", []))
-                group = [card for card in cards if card["result_id"] in ids-consumed]
-                if not group:
-                    continue
-                pointers = collection_paths(group, operations)
-                replacements[group[0]["result_id"]] = merge(group, pointers, tid+":delivery:"+str(len(combined)))
-                consumed.update(card["result_id"] for card in group)
-            cards = [replacements.get(card["result_id"], card) for card in cards
-                if card["result_id"] not in consumed or card["result_id"] in replacements]
-        if cards and "candidates" not in patch:
-            candidates = [candidate for card in cards if (candidate := display_list(card))]
-            if len(candidates)==1:
-                patch["candidates"] = candidates[0]
-            elif len(candidates)>1:
-                # There is no single ordinal list when several lists are shown.
-                # A later request must use its source card or resolve the scope.
-                patch["candidates"] = None
-        if patch.get("candidates") and patch["candidates"]["result_id"] not in {card["result_id"] for card in cards}:
-            raise QAError("invalid_parameters", "候选列表必须来自本次实际交付的结果")
+        cards, combined, lineage, patch = prepare_delivery(cards, operations, prefix=tid,
+            plan=payload.get("plan"), title=values.title, merge_path=values.merge_path, references=patch)
         if patch:
             saved = await asyncio.to_thread(self.store.session, user, sid)
             await self._validate_references(user, sid, json.loads(saved["context"]).get("references", {}), patch, cards)
@@ -998,9 +967,27 @@ class DatasetQA:
             execution.operations = operations
         return {"result_ids": payload["delivery"]}
 
+    @staticmethod
+    def _require_lookup_target(payload, execution):
+        """An explicit finish decision may explain an empty lookup without a repair loop.
+
+        Never infer completion or close independent/bound work from an auxiliary
+        search. Its receipts remain supporting evidence, not user artifacts.
+        """
+        if execution is None or payload.get("plan") or execution.unfinished_searches:
+            return
+        goals = execution.operations.required
+        if (len(goals) > 1 or any(item["state"] != "pending" or item.get("target") for item in goals)
+                or execution.operations.delivery_ids()):
+            return
+        if ids := empty_lookup_ids(execution.operations, execution.cards.values()):
+            raise QAError("no_matches", "本次检索没有找到可继续处理的对象", 404, detail={"result_ids": ids})
+
     async def _fallback_delivery(self, user, sid, tid, payload, execution, required=False):
         if "delivery" in payload:
             return
+        if required:
+            self._require_lookup_target(payload, execution)
         cards = execution.operations.delivery_ids(partial=not required)
         if cards:
             try:
@@ -1038,7 +1025,8 @@ class DatasetQA:
 
     async def _save_tool_result(self, user, sid, tid, tool, output, operation_id, key, result_id, execution, payload, arguments=None, *, source_id=None):
         descriptor = profile(tool)
-        intent = (execution.operations.get(operation_id) or {}).get("intent", {})
+        operation = execution.operations.get(operation_id) or {}
+        intent = operation.get("intent", {})
         export = export_operation(descriptor, intent)
         if (arguments is not None and descriptor.artifact and descriptor.artifact.consume
                 and export):
@@ -1053,6 +1041,19 @@ class DatasetQA:
             view = metadata.get("view_type", "tool_result") if isinstance(metadata, dict) else "tool_result"
             card = {"result_id": result_id, "view_type": view,
                 "title": f"{tool.server} · {tool.title}", **output.payload()}
+            if descriptor.result and descriptor.result.coverage:
+                try:
+                    coverage = at_path(output.data, descriptor.result.coverage)
+                    if isinstance(coverage, dict):
+                        card["coverage"] = {key: coverage[key] for key in ("state", "requested_count", "matched_count") if key in coverage}
+                        for field in ("missing", "unverified"):
+                            if isinstance(coverage.get(field), list):
+                                card["coverage"][field] = [value for value in coverage[field][:5]
+                                    if isinstance(value, str) and len(value) <= 160]
+                except QAError:
+                    pass  # Unproved coverage preserves the usable file as partial.
+            if identity := object_identity(descriptor):
+                card["object_identity"] = identity
             if descriptor.directory and arguments is not None:
                 try:
                     source_id = source_id or source_identity(self.gateway.configured_servers()[tool.server])
@@ -1068,6 +1069,9 @@ class DatasetQA:
                     card["file_artifact"] = aid
         execution.operations.finish(operation_id, key, result_id=card["result_id"],
             acceptance=descriptor.result.assess(output.data) if descriptor.result else None)
+        if descriptor.search and not operation.get("search"):
+            operation["collection_count"] = len({record_key(row, descriptor.search.identity,
+                identity_mode=descriptor.search.identity_mode) for row in SearchRun.rows(output.data, descriptor.collection)})
         if descriptor.artifact and card.get("file_artifact"):
             resource = at_path(card["data"], descriptor.artifact.path)
             execution.produced_sources.add((tool.server, resource["source_ref"]))
@@ -1078,7 +1082,6 @@ class DatasetQA:
         await self._write(user, sid, tid, card=card if created else None, payload=payload)
         execution.cards[marker] = card
         execution.failures.pop(operation_id or key, None)
-        operation = execution.operations.get(operation_id) or {}
         if created and arguments is not None and descriptor.directory:
             try:
                 dataset = await self._target_record(user, sid, operation.get("target"))
@@ -1137,11 +1140,7 @@ class DatasetQA:
             if invocation in identities or execution.completed(key) or proposed.receipt(invocation, operation_id):
                 return {}
             descriptor = profile(tool)
-            presentation = ({"family": tool.server+"/"+tool.name, "kind": "collection", "path": descriptor.collection}
-                if descriptor.collection is not None else {"family": tool.server+"/"+tool.name, "kind": "object", "path": descriptor.object}
-                if descriptor.object is not None else None)
-            if presentation is not None and descriptor.name_paths:
-                presentation["name_paths"] = descriptor.name_paths
+            presentation = result_presentation(tool, descriptor)
             try:
                 proposed.start(operation_id, key, {"server": tool.server, "name": tool.name}, True, invocation, presentation)
             except QAError:
@@ -1251,10 +1250,7 @@ class DatasetQA:
                     if receipt and card["result_id"]==receipt.get("result_id")), None)
                 if last is None:
                     execution.operations.start(operation_id, key, {"server": tool.server, "name": tool.name},
-                        execution.reusable(tool), invocation, presentation={"family": tool.server+"/"+tool.name,
-                            "kind": "collection", "path": descriptor.collection, "identity": search.descriptor.identity,
-                            **({"identity_mode": "composite"} if search.descriptor.identity_mode == "composite" else {}),
-                            **({"name_paths": descriptor.name_paths} if descriptor.name_paths else {})})
+                        execution.reusable(tool), invocation, presentation=result_presentation(tool, descriptor))
                     payload["operations"] = execution.operations.items
                     await phase("execute", "正在检索数据集", payload=payload)
                     async with waiting.during("正在获取候选数据集，收到结果后会继续整理。"), self._foreground_mcp():
@@ -1508,6 +1504,23 @@ class DatasetQA:
         continuation = [value.continuation for value in memory if value.continuation is not None]
         if len(set(continuation))>1:
             raise QAError("invalid_parameters", "同一轮只能选择继续待补充任务或发起新请求")
+        selected_tasks = {value.continuation_task_id for value in memory if value.continuation_task_id is not None}
+        candidates = {item["task_id"] for item in (model_context or {}).get("pending_tasks", [])}
+        if selected_tasks:
+            selected = next(iter(selected_tasks))
+            if (len(selected_tasks) != 1 or continuation != ["continue"]
+                    or (payload.get("parent_task_id") and payload["parent_task_id"] != selected)
+                    or (selected != payload.get("parent_task_id") and selected not in candidates)):
+                raise QAError("invalid_parameters", "请从已提供的待补充任务中选择，不能替换显式指定的任务")
+            pending = await asyncio.to_thread(self.store.pending_question, user, sid, selected)
+            if pending is None:
+                raise QAError("invalid_parameters", "所选任务已结束，请作为新请求处理")
+            payload["parent_task_id"] = selected
+            context["pending"] = pending
+        elif continuation == ["continue"] and candidates and not payload.get("parent_task_id"):
+            raise QAError("invalid_parameters", "有多个待补充任务，请明确本次继续哪一个", detail={
+                "tasks": (model_context or {})["pending_tasks"],
+                "guidance": "Select the user's intended supplied continuation_task_id, or ask which task to continue. Do not choose by recency."})
         resume, inherited = payload.get("resume"), None
         if not legacy and payload.get("parent_task_id") and resume is None and (native or plans or any(value.goals for value in memory) or continuation or asking):
             parent = await asyncio.to_thread(self.store.task, user, sid, payload["parent_task_id"])
@@ -1623,7 +1636,8 @@ class DatasetQA:
         if not legacy:
             goals = [goal for value in memory for goal in value.goals or []]
             operations = Operations(inherited.get("operations", []) if inherited else execution.operations.items)
-            if goals and not any(item.get("planned") for item in operations.items):
+            if goals and not any(item.get("scope_declared") or (item.get("planned") and not item.get("direct"))
+                    for item in operations.items):
                 for item in operations.items:
                     if "capability" in item:
                         item["required"] = False
@@ -1659,6 +1673,7 @@ class DatasetQA:
                     goal_id = current["id"]
                 else:
                     goal_id = operations.register(goal.description, {"server": tool.server, "name": tool.name}, target, goal.output, planned=True)
+                operations.get(goal_id)["scope_declared"] = True
                 intent = {key: value for key, value in goal.model_dump(include={"operation", "output_format", "source_requirements"}).items() if value is not None}
                 current_intent = operations.get(goal_id).setdefault("intent", {})
                 if any(key in current_intent and not (
@@ -1934,6 +1949,8 @@ class DatasetQA:
                     operation["public_label"] = descriptor.label
                 if directive and directive.complete_request and operation and not supporting and (descriptor.atomic or descriptor.search):
                     operation["direct"] = True
+                if descriptor.search and operation:
+                    bind_quantity(operation, directive)
                 if discovery and operation:
                     previous_keywords = set((operation.get("search") or {}).get("keywords", []))
                     originals = directive.original_keywords if directive else None
@@ -1945,8 +1962,10 @@ class DatasetQA:
                         [row["text"] for row in keyword_history or [] if row.get("role")=="user"],
                         operation.get("search"), policy=descriptor.search.policy)
                     prepared[descriptor.search.query] = keywords[0]
+                    requested_count = directive.target_count if directive else None
+                    target_count = search_target(payload.get("plan"), operation, descriptor.collection, requested_count)
                     search = (SearchRun(deepcopy(operation["search"])).extend(prepared, keywords) if operation.get("search") else
-                        SearchRun.create(descriptor.search, prepared, keywords))
+                        SearchRun.create(descriptor.search, prepared, keywords, target_count))
                     search.state["original_keywords"] = originals
                     for keyword in search.state["keywords"]:
                         candidate = {**search.state["base"], descriptor.search.query: keyword}
@@ -2160,13 +2179,24 @@ class DatasetQA:
         pending = {"task_id": tid, "question": values.question}
         if values.options:
             pending["options"] = values.options
-        if (payload or {}).get("diagnostics_exposed"):
+        if (payload or {}).get("diagnostics_exposed") and (payload or {}).get("private_diagnostics", True):
             pending = {"task_id": tid, "question": "请确认本次要操作的数据集，并补充希望获取的内容或处理要求。我会根据您的说明继续。"}
+            if values.options:
+                try:
+                    handles = await self._object_index(user, sid, context, payload)
+                    cards = await asyncio.to_thread(self.store.selected_results, user, sid,
+                        list(dict.fromkeys(ref["result_id"] for ref in handles.values()))) if handles else []
+                    objects = scoped_preview(handles, {card["result_id"]: card for card in cards}, 8000)["items"]
+                    options = grounded_options(values.options, objects)
+                    if options:
+                        pending.update(question=f"请选择本次要处理的{self.agent_profile.resource_noun}。", options=options)
+                except QAError:
+                    pass  # An expired reference must not prevent asking for clarification.
         context["pending"] = pending
         await self._write(user, sid, tid, context=context, payload=payload)
         return {"waiting": True}
 
-    async def _final_reply(self, user, sid, tid, messages, answer, phase, reason=None, waiting=None):
+    async def _final_reply(self, user, sid, tid, messages, answer, phase, reason=None, waiting=None, *, review_definitions=None):
         await phase("answer", "正在生成答复")
         saved = await asyncio.to_thread(self.store.task, user, sid, tid)
         payload = json.loads(saved["payload"])
@@ -2257,19 +2287,20 @@ class DatasetQA:
             instructions += (" outcome_status is the authoritative acceptance of requested content. "
                 "Only accepted outcomes are complete. For unavailable or incomplete outcomes describe only what the evidence supports, "
                 "in user terms, without exposing plan states or internal identifiers. A successful tool receipt alone does not prove fulfillment. "
-                "If targets_met is false, report the actual quantity and shortfall; an accepted artifact does not mean its desired quantity was met.")
-        searches = [SearchRun(item["search"]).view() for item in operations.required if item.get("search")]
+                "If targets_met is false, explain which preference was not met using the actual evidence; never reinterpret a maximum as a minimum.")
+        searches = [(item, SearchRun(item["search"]).view()) for item in operations.required if item.get("search")]
         if searches:
-            context["search_outcomes"] = [{key: value[key] for key in
-                ("unique_count", "minimum", "done", "stop")} | {"completed_keyword_count": len(value["completed_keywords"])}
-                for value in searches]
+            context["search_outcomes"] = [collection_quantity(payload.get("plan"), item, value["unique_count"])
+                | {"done": value["done"], "stop": value["stop"], "completed_keyword_count": len(value["completed_keywords"])}
+                for item, value in searches]
             instructions += (" search_outcomes contains authoritative counts of actually retrieved, deduplicated candidates. "
-                "minimum is only an early-stop threshold, not a minimum valid delivery size. "
-                "If done with any positive unique_count, present the candidates as a normal completed search, "
-                "including when the keyword budget is exhausted below minimum. Do not describe this search as failed, "
-                "incomplete or insufficient solely because of its result count, or expose the internal threshold. "
+                "delivery_count is the bounded number provided to the user; unique_count is the number retrieved before display bounds. "
+                "Only required_minimum defines a hard minimum; maximum is an upper bound, never a request for at least that many. "
+                "When quantity_met is true, do not invent a quantity shortfall or expose internal stopping thresholds. "
                 "Report the count within the searched scope; do not claim it is the entire catalogue's count. "
                 "Search completion does not imply completion of other requested operations. "
+                "When quantity_met is false, report delivery_count and shortfall accurately while preserving useful partial results. "
+                "Keep the valid results without changing the conditions or repeating an exhausted search. "
                 "If exhausted with zero candidates, say no matching results were found in the searched scope. "
                 "If not done, the search is incomplete, not evidence of no matches. Do not speculate why a source returned zero, "
                 "or offer to query named external platforms unless their configured capability has been verified. "
@@ -2308,8 +2339,31 @@ class DatasetQA:
         # the execution trace; Dialogue.budget bounds all these evidence groups.
         final_messages = [messages[0].model_copy(update={"content": instructions}), HumanMessage(encode(context)),
             *history, *focused, HumanMessage(encode(delivery))]
+        if review_definitions is not None:
+            # Reuse the ordinary answer round to review scope. No second judge
+            # or semantic keyword parser; receipts remain the source of truth.
+            context.update({key: value for key, value in json.loads(messages[1].content).items()
+                if key in {"references", "request_objects", "pending_objects", "mcp_servers"}})
+            context["operations"] = operations.view()
+            final_messages[1] = HumanMessage(encode(context))
+            final_messages[0] = final_messages[0].model_copy(update={"content": instructions + (
+                " Before answering, compare the ENTIRE original request with the saved receipts. "
+                "complete_request was an earlier scope proposal, not proof that every requested outcome is covered. "
+                "If work is missing, declare the missing goals and continue with the available actions; reuse successful receipts. "
+                "If indispensable user information is absent, ask a specific request_input question. "
+                "Otherwise write the final answer directly, with no extra deliver_results call. "
+                "Do not add unrequested work. Tool-call text is internal and will not be shown.")})
         try:
-            reply = await self._reply(user, sid, tid, final_messages, [], answer, phase, waiting)
+            reply = await self._reply(user, sid, tid, final_messages, review_definitions or [],
+                None if review_definitions is not None else answer, phase, waiting,
+                tool_choice="auto" if review_definitions is not None else "required")
+            if review_definitions is not None:
+                if reply.tool_calls or reply.invalid_tool_calls:
+                    return reply
+                if reply.text:
+                    await self._notice(user, sid, tid, answer, str(reply.text)[:16000])
+                if len(str(reply.text)) > 16000 or reply.response_metadata.get("finish_reason") in {"length", "max_tokens", "max_output_tokens", "content_filter"}:
+                    answer["incomplete"] = True
             if reply.tool_calls or reply.invalid_tool_calls:
                 raise QAError("invalid_tool_call", "正式答复阶段返回了工具调用", 502)
             if not answer["text"].strip():
@@ -2363,8 +2417,9 @@ class DatasetQA:
                     await self.slots.acquire()
                     acquired = True
                 log.info("Task queue: task=%s elapsed=%.3fs", tid, time.monotonic()-started)
-                context, model_context, parent = await self._context(user, sid, tid, options)
+                context, model_context, parent = await self._context(user, sid, tid, options, payload.get("parent_task_id"))
                 guard = model_context.pop("response_guard", None)
+                payload["private_diagnostics"] = guard.get("private_diagnostics", True) if guard else False
                 if guard is not None:
                     payload.update(diagnostics_exposed=True, response_labels=guard["labels"])
                 if parent:
@@ -2372,6 +2427,7 @@ class DatasetQA:
                     await self._write(user, sid, tid, payload=payload)
                 reason, ready, delivery_failure = None, False, None
                 async with self.gateway.session() as tools:
+                    tools.deadline = deadline.when()
                     def action_feedback(error):
                         current, _ = self._action_definitions(tools, execution, payload, model_context, model_rounds)
                         available = {definition["function"]["name"] for definition in current}
@@ -2380,12 +2436,26 @@ class DatasetQA:
                             tid, error.code, str(error)[:240], encode(value.get("detail", {})))
                         return value
 
-                    def correct_action(error):
-                        if reply is None or error.code == "tool_failed":
-                            # A fresh upstream response is not a repeated local
-                            # validation decision; unparsed replies also have no
-                            # comparable proposal. Retain their existing budget.
-                            return execution.correct(error, limits.max_corrections)
+                    def correct_action(error, call=None, operation_id=None):
+                        detail = error.detail if isinstance(error.detail, dict) else {}
+                        if call is None and reply is not None:
+                            candidates = reply.tool_calls or reply.invalid_tool_calls
+                            matches = [item for item in candidates if isinstance(item, dict)
+                                and item.get("name") == detail.get("tool")]
+                            call = matches[0] if len(matches) == 1 else candidates[0] if len(candidates) == 1 else None
+                        name = call.get("name") if isinstance(call, dict) else None
+                        name = name if isinstance(name, str) else None
+                        tool = tools.loaded.get(name)
+                        if tool is None and isinstance(detail.get("tool"), str):
+                            tool = tools.loaded.get(detail["tool"])
+                        if operation_id is None and isinstance(call, dict):
+                            operation_id = bindings.get(call.get("id"))
+                            if operation_id is None and isinstance(call.get("args"), dict):
+                                operation_id = call["args"].get(GOAL)
+                        scope = execution.correction_scope(name if name in INPUTS else None,
+                            tool=tool, operation_id=operation_id)
+                        if reply is None:
+                            return execution.correct(error, limits.max_corrections, scope=scope)
                         # Compare semantic state, not new call IDs or rejected
                         # receipt timestamps. Changed arguments still get the
                         # existing bounded correction opportunity.
@@ -2399,7 +2469,7 @@ class DatasetQA:
                                 state["search"] = [SearchRun(item["search"]).progress, item["search"]["keywords"]]
                             operations.append(state)
                         plan = payload.get("plan", {})
-                        return execution.correct(error, limits.max_corrections, decision={
+                        return execution.correct(error, limits.max_corrections, scope=scope, decision={
                             "calls": [{"name": call.get("name"), "args": call.get("args")}
                                 for call in (reply.tool_calls or reply.invalid_tool_calls) if isinstance(call, dict)] if reply else [],
                             "operations": operations, "references": context.get("references"),
@@ -2415,6 +2485,7 @@ class DatasetQA:
                         messages[0] = messages[0].model_copy(update={"content": system_prompt(self.agent_profile)})
                     evidence_ids = ()
                     model_rounds = 0
+                    pending_reply = None
                     # Deterministic plan waves consume call/time budgets, not
                     # model-decision rounds. Both dimensions remain bounded.
                     for _ in range(limits.max_rounds+limits.max_calls):
@@ -2507,11 +2578,14 @@ class DatasetQA:
                                     payload["operations"] = execution.operations.items
                                     await self._write(user, sid, tid, payload=payload)
                                     break
-                                if model_rounds >= limits.max_rounds:
+                                if model_rounds >= limits.max_rounds and pending_reply is None:
                                     reason = QAError("step_limit", "处理达到本轮预算，请依据已有内容完成答复")
                                     break
-                                model_rounds += 1
-                                reply = await self._reply(user, sid, tid, messages, definitions, waiting=waiting)
+                                if pending_reply is not None:
+                                    reply, pending_reply = pending_reply, None
+                                else:
+                                    model_rounds += 1
+                                    reply = await self._reply(user, sid, tid, messages, definitions, waiting=waiting)
                             else:
                                 advertised.update(call["name"] for call in reply.tool_calls)
                                 log.info("Plan dispatch: task=%s revision=%s steps=%s", tid, saved_plan["revision"], len(reply.tool_calls))
@@ -2571,6 +2645,9 @@ class DatasetQA:
                                 execution.require_result()
                                 await self._fallback_delivery(user, sid, tid, payload, execution, required=True)
                             except QAError as exc:
+                                if exc.code == "no_matches":
+                                    reason = exc
+                                    break
                                 if exc.code not in {"mcp_required", "invalid_delivery"}:
                                     raise
                                 rejection = exc
@@ -2608,6 +2685,7 @@ class DatasetQA:
                         messages.append(reply)
                         round_progress = False
                         scope_progress = {}
+                        correction_errors = []
                         ordered_calls = sorted(reply.tool_calls, key=lambda call: call["name"] in {
                             "deliver_results", "request_input", "respond_from_context"})
                         parallel_results = {}
@@ -2670,6 +2748,8 @@ class DatasetQA:
                                         exc = execution.validation_error(exc, "交付参数不符合定义")
                                     delivery_failure = exc
                                     value = {"error": exc.code, "message": str(exc)}
+                                    if exc.code == "no_matches":
+                                        reason = exc
                                     if exc.code in {"mcp_required", "invalid_parameters", "invalid_delivery", "invalid_pointer", "result_not_found"}:
                                         rejection = exc
                                         value = action_feedback(rejection)
@@ -2729,11 +2809,7 @@ class DatasetQA:
                                         if previous and (previous.code=="execution_unknown" or (previous.code!="mcp_unavailable" and not execution.reusable(tool))):
                                             raise previous
                                         descriptor = profile(tool)
-                                        presentation = ({"family": tool.server+"/"+tool.name, "kind": "collection", "path": descriptor.collection}
-                                            if descriptor.collection is not None else {"family": tool.server+"/"+tool.name, "kind": "object", "path": descriptor.object}
-                                            if descriptor.object is not None else None)
-                                        if presentation is not None and descriptor.name_paths:
-                                            presentation["name_paths"] = descriptor.name_paths
+                                        presentation = result_presentation(tool, descriptor)
                                         execution.operations.start(operation_id, key, {"server": tool.server, "name": tool.name}, execution.reusable(tool), invocation,
                                             presentation=presentation)
                                         payload["operations"] = execution.operations.items
@@ -2768,6 +2844,7 @@ class DatasetQA:
                                     if exc.code in {"invalid_parameters", "invalid_pointer", "result_not_found", "memory_too_large", "server_not_found"}:
                                         rejection = exc
                                         value = action_feedback(rejection)
+                                        value["executed"] = diagnostic.get("dispatched") is True
                                         rejected = True
                                     elif tool:
                                         execution.failures[operation_id or key] = exc
@@ -2805,10 +2882,15 @@ class DatasetQA:
                                     messages[1] = HumanMessage(encode(updated))
                                 await self._write(user, sid, tid, context=context)
                             if interaction:
+                                await self._fallback_delivery(user, sid, tid, payload, execution)
                                 answer["text"] = (answer["text"]+"\n"+interaction["question"]).strip()
                                 await asyncio.to_thread(self.store.finish, user, sid, tid, "WAITING_INPUT",
                                     message=answer["text"], interaction=interaction)
                                 return
+                            if rejected:
+                                correction_errors.append((rejection, call, operation_id))
+                            elif "error" not in value and (tool is None or value.get("result_id")):
+                                execution.corrected(name if name in INPUTS else None, tool=tool, operation_id=operation_id)
                             if not rejected:
                                 progress = execution.observe(key, value, name, arguments, context,
                                     scope=operation_id, tool=tool, runtime=payload)
@@ -2826,12 +2908,26 @@ class DatasetQA:
                                         "guidance": "This call provided no new evidence. Use the saved result, change the request if needed, or answer the user."}
                             messages.append(ToolMessage(content=encode(value), tool_call_id=call["id"], name=name))
                         newly_blocked = execution.progress(scope_progress, limits.max_stalled_calls)
+                        automatic_review = False
                         if not ready and not reason and not rejection and any(call["id"] in bindings for call in reply.tool_calls):
                             fast_context = {**context, "reference_issue": json.loads(messages[1].content).get("reference_issue")}
                             ready = await self._fast_delivery(user, sid, tid, payload, execution, fast_context)
+                            automatic_review = ready and not payload.get("plan") and any(
+                                item.get("direct") and not item.get("scope_declared") for item in execution.operations.required)
                         if ready:
                             reason = self._delivery_error(payload, execution)
-                            await self._final_reply(user, sid, tid, messages, answer, phase, reason, waiting)
+                            review_definitions = None
+                            if automatic_review and not reason and model_rounds < limits.max_rounds:
+                                review_definitions, _ = self._action_definitions(tools, execution, payload, model_context, model_rounds)
+                                model_rounds += 1
+                            pending_reply = await self._final_reply(user, sid, tid, messages, answer, phase, reason, waiting,
+                                review_definitions=review_definitions)
+                            if pending_reply is not None:
+                                for field in ("delivery", "delivery_sources"):
+                                    payload.pop(field, None)
+                                ready = False
+                                await self._write(user, sid, tid, payload=payload)
+                                continue
                             await self._finish_task(user, sid, tid, payload, execution, answer, reason)
                             return
                         if not reason and not tools.loaded and tools.discovery_errors and all(server in tools.discovery_errors for server in tools.servers):
@@ -2858,13 +2954,16 @@ class DatasetQA:
                                 log.info("Discovery recovery: task=%s remaining_rounds=%s", tid, limits.max_rounds-model_rounds)
                             else:
                                 reason = QAError("no_progress", "连续调用未获得新信息，本轮已保留可用内容")
-                        if not rejection and not execution.unfinished_searches and execution.operations.required and all(
-                                execution.operations.assessment(item) in {"accepted", "unavailable", "incomplete"}
-                                for item in execution.operations.required) and any(
-                                item["state"] in {"failed", "unknown"} for item in execution.operations.required):
-                            reason = execution.operations.error()
+                        if not reason and not rejection and not payload.get("plan"):
+                            # Plan dependency states are refreshed by the next
+                            # scheduler pass, before its failure decision. A
+                            # revised prerequisite can reopen its descendants.
+                            reason = execution.failure_decision()
                         if rejection and not reason:
-                            reason = correct_action(rejection)
+                            for error, call, operation_id in correction_errors:
+                                reason = correct_action(error, call, operation_id)
+                                if reason:
+                                    break
                             log.info("Action correction: task=%s error=%s corrections=%s stopped=%s",
                                 tid, rejection.code, execution.corrections, reason is not None)
                         if reason:

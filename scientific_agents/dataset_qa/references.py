@@ -81,30 +81,68 @@ def display_list(card):
         return {"result_id": card["result_id"], "path": path, "kind": "object"}
 
 
+RECORD_ID_FIELDS = {"id", "identifier", "reference", "key", "uuid"}
+
+
+def selection_paths(identity):
+    """Scalar selection identifies a record, not one component of its namespace.
+
+    Composite keys remain available for deduplication. A custom composite key
+    without a declared record identifier can still be selected by its row handle.
+    """
+    if "selection" in identity:
+        return identity["selection"]
+    paths = identity.get("fields", [])
+    if identity.get("mode", "composite" if len(paths) > 1 else "fallback") == "composite":
+        return [path for path in paths if path.rsplit("/", 1)[-1].casefold() in RECORD_ID_FIELDS]
+    return paths
+
+
 def matching_objects(card, identifier, reference=None):
-    """Find exact scalar matches in one source scope, preserving original list positions."""
+    """Match own record IDs in the selected source; never infer foreign keys."""
     surface = display_list(card)
     scope = {**(surface or {}), **(reference or {})}
     path = scope.get("path", "")
     kind = reference.get("kind", "object") if reference else "object"
     matches = []
+    identity = card.get("object_identity") or {}
+    identity_paths = selection_paths(identity)
 
-    def is_identifier(key, value):
-        if isinstance(value, str):
-            return value==identifier
-        # A numeric transport code or pagination count is not an object ID.
-        key = str(key)
-        return isinstance(value, int) and not isinstance(value, bool) and str(value)==identifier and (
-            key.lower() in {"id", "identifier", "reference", "key"} or key.endswith(("_id", "Id", "ID")))
+    def scalar_matches(value):
+        return isinstance(value, (str, int)) and not isinstance(value, bool) and str(value) == identifier
+
+    if identity:
+        root = identity.get("path", "")
+        values = at_path(card.get("data"), root)
+        rows = enumerate(values) if identity.get("collection") and isinstance(values, list) else [(None, values)]
+        for index, row in rows:
+            pointer = root + ("/"+str(index) if index is not None else "")
+            if path and pointer != path and not pointer.startswith(path+"/"):
+                continue
+            for field in identity_paths:
+                try:
+                    value = at_path(row, field)
+                except QAError:
+                    continue
+                if scalar_matches(value):
+                    matches.append({"result_id": card["result_id"], "path": pointer, "kind": kind})
+                    break
+            if len(matches)>1:
+                break
+        return matches
 
     def visit(value, pointer, depth=0):
         if depth>12 or len(matches)>1:
             return
         if isinstance(value, dict):
-            if any(is_identifier(key, child)
-                   for key, child in value.items() if str(key).lower() not in SECRET_KEYS):
+            primary = [child for key, child in value.items()
+                if str(key).lower() in RECORD_ID_FIELDS
+                and isinstance(child, (str, int)) and not isinstance(child, bool)]
+            if any(scalar_matches(child) for child in primary):
                 matches.append({"result_id": card["result_id"], "path": pointer, "kind": kind})
                 return  # A nested raw mirror is not another object.
+            if primary:
+                return  # Other records' foreign keys cannot override this record's own ID.
             entries = value.items()
         elif isinstance(value, list):
             # Arrays establish record boundaries even inside an unfamiliar

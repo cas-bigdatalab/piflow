@@ -54,6 +54,7 @@ DECISION_RULES = (
     "Evidence is grouped by goal. read_result supplies omitted fields needed for assessment, references or action; retrieve more only for an unmet requirement. "
     "For research/advice, retrieve supporting information; do not use the whole request as an exact resource name or execute the research itself. "
     "Set remember.continuation to continue or new before/with execution, goals or replacement of a pending question. Similar tools imply no continuation; pending handles belong only to that continuation. "
+    "When pending_tasks contains multiple tasks, select a supplied continuation_task_id only when the user's intended task is clear; otherwise ask which task. Never select solely by recency. "
     "Never invent calls, operation IDs, resume flags or merge paths; select supplied __qa_goal/confirmation IDs, never associations by order. "
     "Only MCP receipts prove execution, not discovery/memory/saved data alone. Reuse receipts for corrections/continuations; execute new requests via MCP. Never drop outstanding goals to pass delivery. "
     "Use respond_from_context for saved-result interpretation, selections or verified capability limits. External facts require evidence mode and saved result IDs. "

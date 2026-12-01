@@ -14,6 +14,7 @@ from services.bdbe_service import (BdbeUpstreamError, download_genbank_file,
     get_metadata_detail, metadata_detail, metadata_page, query_metadata)
 from scientific_agents.dataset_qa.artifact_storage import ArtifactStorageError
 from mcp_servers.corpus_mcp import mcp, _artifact_download_context, _artifact_error, _execution_context
+from mcp_servers.errors import http_error
 
 
 log = logging.getLogger("flow.bdbe_mcp")
@@ -27,16 +28,8 @@ def _metadata(title, operation, view, **contract):
 
 
 def _upstream_tool_error(exc):
-    if exc.status_code == 401:
-        return ToolError("BDBE 认证失败，请检查服务端 AccessKey 配置")
-    if exc.status_code == 403:
-        return ToolError("BDBE 接口权限不足")
-    if exc.status_code == 422:
-        return ToolError("BDBE 请求参数校验失败")
-    # Preserve the sanitized upstream status/detail from the service layer.
-    # Without this, HTTP 500 diagnostics are reduced to an unhelpful generic
-    # message and the actual BDBE failure cannot be fixed from the client.
-    return ToolError(str(exc))
+    log.warning("BDBE request failed: status=%s detail=%s", exc.status_code, exc)
+    return http_error(exc.status_code, str(exc))
 
 
 _SOURCE = [{"path": "/source", "test": "equals", "value": "BDBE"}]
@@ -87,7 +80,7 @@ async def search_bdbe_metadata(
     try:
         return await anyio.to_thread.run_sync(run)
     except BdbeUpstreamError as exc:
-        raise _upstream_tool_error(exc) from exc
+        return _upstream_tool_error(exc)
     except ValueError as exc:
         raise ToolError(str(exc)) from exc
 
@@ -119,7 +112,7 @@ async def get_bdbe_metadata_detail(
     try:
         return await anyio.to_thread.run_sync(run)
     except BdbeUpstreamError as exc:
-        raise _upstream_tool_error(exc) from exc
+        return _upstream_tool_error(exc)
     except ValueError as exc:
         raise ToolError(str(exc)) from exc
 
@@ -130,7 +123,7 @@ async def get_bdbe_metadata_detail(
     meta=_metadata("BDBE GenBank 下载", "download", "url", atomic=True, object="/resource", name_paths=["/name"],
         bind={"dataids": ["/accessions"]}, input_checks=_SOURCE,
         artifact={"path": "/resource", "kind": "file", "execution_context": True, "replay_safe": True},
-        result={"kind": "file_artifact", "requires": [{"path": "/resource/source_ref"},
+        result={"kind": "file_artifact", "coverage": "/coverage", "requires": [{"path": "/resource/source_ref"},
             {"path": "/downloadUrl"}, {"path": "/resource/format", "test": "equals", "value": "gbff"},
             {"path": "/resource/size_bytes", "test": "at_least", "value": 1}]}),
 )
@@ -153,7 +146,7 @@ async def download_bdbe_genbank(
             return await anyio.to_thread.run_sync(partial(download_genbank_file, dataids, sessionid,
                 execution=_execution_context(ctx)))
     except BdbeUpstreamError as exc:
-        raise _upstream_tool_error(exc) from exc
+        return _upstream_tool_error(exc)
     except (ArtifactStorageError, OSError) as exc:
         return _artifact_error(exc)
     except ValueError as exc:

@@ -1,7 +1,35 @@
-"""Lossless numeric input repair; the caller still validates the full schema."""
+"""Unambiguous input repair; the caller still validates the full schema."""
 from decimal import Decimal, InvalidOperation
 import math
 import re
+
+
+def static_constraints(schema, deferred):
+    """Keep cross-field rules only when all referenced inputs are already known.
+
+    Unresolved rules are checked with the original schema after dependency
+    binding. Local schema references are conservatively deferred here.
+    """
+    def known(value):
+        if isinstance(value, list):
+            return all(known(item) for item in value)
+        if not isinstance(value, dict):
+            return True
+        if "$ref" in value or "$dynamicRef" in value:
+            return False
+        if set(value.get("properties", {})) & deferred or set(value.get("required", [])) & deferred:
+            return False
+        return all(known(child) for child in value.values())
+
+    result = {}
+    if "allOf" in schema:
+        rules = [rule for rule in schema["allOf"] if known(rule)]
+        if rules:
+            result["allOf"] = rules
+    condition = {key: schema[key] for key in ("if", "then", "else") if key in schema}
+    if condition and known(condition):
+        result.update(condition)
+    return result
 
 
 def _types(schema):
@@ -18,8 +46,8 @@ def _types(schema):
     return set()
 
 
-def normalize_numbers(value, schema):
-    """Repair explicit numeric fields without guessing strings, IDs or defaults.
+def normalize_arguments(value, schema):
+    """Repair numeric spelling and omitted optional defaults without guessing intent.
 
     Leave reference-only and ambiguous union schemas to their validator. Keep
     unknown fields and every constraint; no mutation occurs until validation.
@@ -28,10 +56,18 @@ def normalize_numbers(value, schema):
         return value
     if isinstance(value, dict):
         properties = schema.get("properties", {})
-        return {key: normalize_numbers(child, properties.get(key)) for key, child in value.items()}
+        result = {}
+        for key, child in value.items():
+            field = properties.get(key, {})
+            kinds = _types(field)
+            if (child is None and isinstance(field, dict) and key not in schema.get("required", []) and field.get("default") is not None
+                    and kinds and "null" not in kinds):
+                continue  # The declared optional default applies; explicit nullable values stay intact.
+            result[key] = normalize_arguments(child, field)
+        return result
     if isinstance(value, list):
         prefix = schema.get("prefixItems", [])
-        return [normalize_numbers(child, prefix[index] if index < len(prefix) else schema.get("items"))
+        return [normalize_arguments(child, prefix[index] if index < len(prefix) else schema.get("items"))
             for index, child in enumerate(value)]
     kinds = _types(schema)
     if not isinstance(value, str) or not kinds or not kinds <= {"integer", "number", "null"}:

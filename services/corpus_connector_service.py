@@ -2635,14 +2635,22 @@ def _compound_request(session, url, data, params, root, deadline, *, interval=0.
     raise RuntimeError("本次数据源暂未提供完整响应")
 
 
-def _compound_query(search_type, smiles, smarts, similarity_threshold, filters, properties, limit):
+class CompoundQueryError(ValueError):
+    """Public input guidance, separate from upstream and storage diagnostics."""
+    def __init__(self, message, path):
+        super().__init__(message)
+        self.path = list(path)
+
+
+def prepare_compound_query(search_type, smiles, smarts, similarity_threshold, filters, properties, limit):
+    """Shared, side-effect-free validation and preparation for every caller."""
     if (search_type not in {"similarity", "substructure", "superstructure", "property"}
             or type(similarity_threshold) is not int or not 1 <= similarity_threshold <= 100
             or limit is not None and (type(limit) is not int or not 1 <= limit <= _CANDIDATE_LIMIT)):
-        raise ValueError("请提供有效的检索模式、相似度阈值和目标数量")
-    for structure in (smiles, smarts):
+        raise CompoundQueryError("请提供有效的检索模式、相似度阈值和目标数量", [])
+    for name, structure in (("smiles", smiles), ("smarts", smarts)):
         if structure is not None and (not isinstance(structure, str) or not structure.strip() or len(structure) > 4000):
-            raise ValueError("结构须为非空的 SMILES 或 SMARTS，长度不超过 4000")
+            raise CompoundQueryError("结构须为非空的 SMILES 或 SMARTS，长度不超过 4000", [name])
     if search_type == "property":
         valid_structure = smiles is None and smarts is None
     elif search_type == "substructure":
@@ -2650,42 +2658,42 @@ def _compound_query(search_type, smiles, smarts, similarity_threshold, filters, 
     else:
         valid_structure = smiles is not None and smarts is None
     if not valid_structure or (search_type != "similarity" and similarity_threshold != 80):
-        raise ValueError("相似/超结构使用 SMILES；子结构使用 SMILES 或 SMARTS 二选一；纯属性不传结构。相似度仅适用于相似检索")
+        raise CompoundQueryError("相似/超结构使用 SMILES；子结构使用 SMILES 或 SMARTS 二选一；纯属性不传结构。相似度仅适用于相似检索", ["search_type"])
     rules = [] if filters is None else filters
     if not isinstance(rules, list) or len(rules) > 8:
-        raise ValueError("属性筛选条件超出支持范围")
-    for rule in rules:
+        raise CompoundQueryError("属性筛选条件超出支持范围", ["filters"])
+    for index, rule in enumerate(rules):
         if (not isinstance(rule, dict) or set(rule)-{"field", "minimum", "maximum"}
                 or not isinstance(rule.get("field"), str)
                 or rule.get("field") not in _FILTER_FIELDS
                 or not any(rule.get(k) is not None for k in ("minimum", "maximum"))):
-            raise ValueError("筛选须使用支持的数值属性及范围")
+            raise CompoundQueryError("筛选须使用支持的数值属性，并至少提供 minimum 或 maximum 中的一项", ["filters", index])
         for key in ("minimum", "maximum"):
             value = rule.get(key)
             if value is not None and (type(value) not in {int, float} or not math.isfinite(value)):
-                raise ValueError("属性范围须为有限数值")
+                raise CompoundQueryError("属性范围须为有限数值", ["filters", index, key])
             if value is not None and PUBCHEM_PROPERTIES[rule["field"]][1] is int and int(value) != value:
-                raise ValueError("整数属性的上下限须为整数")
+                raise CompoundQueryError("整数属性的上下限须为整数", ["filters", index, key])
         if rule.get("minimum") is not None and rule.get("maximum") is not None and rule["minimum"] > rule["maximum"]:
-            raise ValueError("属性下限不能大于上限")
+            raise CompoundQueryError("属性下限 minimum 不能大于上限 maximum", ["filters", index])
     if search_type == "property" and not rules:
-        raise ValueError("纯属性检索至少需要一个数值范围条件")
+        raise CompoundQueryError("纯属性检索至少需要一个数值范围条件", ["filters"])
     # Intersect repeated predicates before sending them to the index. Never
     # silently replace or drop a contradictory user condition.
     ranges = {}
-    for rule in rules:
+    for index, rule in enumerate(rules):
         low, high = ranges.get(rule["field"], (None, None))
         if rule.get("minimum") is not None:
             low = max(low, rule["minimum"]) if low is not None else rule["minimum"]
         if rule.get("maximum") is not None:
             high = min(high, rule["maximum"]) if high is not None else rule["maximum"]
         if low is not None and high is not None and low > high:
-            raise ValueError("同一属性的多个范围没有交集，请明确所需范围")
+            raise CompoundQueryError("同一属性的多个范围没有交集，请明确所需范围", ["filters", index])
         ranges[rule["field"]] = low, high
     chosen = list(_COMPOUND_FIELDS[2:]) if properties is None else properties
     if not isinstance(chosen, list) or len(chosen) > len(PUBCHEM_PROPERTIES) or any(
             not isinstance(field, str) or field not in PUBCHEM_PROPERTIES for field in chosen):
-        raise ValueError("请选择工具定义中支持的导出属性")
+        raise CompoundQueryError("请选择工具定义中支持的导出属性", ["properties"])
     fields = tuple(dict.fromkeys(("CID", "SMILES", *chosen)))
     fetched = tuple(dict.fromkeys((*fields[1:], *(rule["field"] for rule in rules))))
     # Entrez documents closed numeric ranges, not wildcard bounds. Push down
@@ -2782,7 +2790,7 @@ def query_pubchem_records(smiles=None, similarity_threshold=80, filters=None, li
             and isinstance(execution, dict) and execution.get("arguments") == _digest(legacy)):
         arguments = legacy
     files = _ResultFiles(execution, arguments)
-    rules, fields, fetched, term = _compound_query(search_type, smiles, smarts, similarity_threshold, filters, properties, limit)
+    rules, fields, fetched, term = prepare_compound_query(search_type, smiles, smarts, similarity_threshold, filters, properties, limit)
     key = _digest(["pubchem-v1", files.context["request_id"], arguments])
     with _file_execution_lock(files.root / (key+".lock"), files.context["deadline"]):
         if previous := files.previous(key):

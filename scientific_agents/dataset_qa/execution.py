@@ -19,7 +19,8 @@ class Execution:
         self.seen, self.cards = set(), {}
         self.failures = {}
         self.corrections = 0
-        self.previous_correction = None
+        self.correction_counts, self.previous_corrections = {}, {}
+        self.correction_failures = {}
         self.recovering = False
         self.operations = Operations()
         self.prepared = {}
@@ -86,8 +87,7 @@ class Execution:
         names = {"read_result", "remember", "request_input", "resolve_resource", "find_artifacts"}
         if not self.operations.items and not self.cards and not self.failures:
             names.add("respond_from_context")
-        if not (self.finalizing and all(item.get("direct") and item["output"]=="result" for item in self.operations.required)):
-            names.update(("list_mcp_servers", "load_mcp_tools", *loaded))
+        names.update(("list_mcp_servers", "load_mcp_tools", *loaded))
         if self.can_deliver and not self.unfinished_searches:
             names.add("deliver_results")
         blocked = set()
@@ -153,17 +153,23 @@ class Execution:
 
     def failure_decision(self, *, planned=False, consume=False):
         """Allow one scope decision for unplanned blocked work, not a replanning loop."""
+        if self.correction_failures and not any(item["id"] not in self.blocked and (
+                self.operations.assessment(item) == "pending" or (item["state"] == "failed"
+                    and item["attempts"] and self.operations.retryable(item["attempts"][-1])))
+                for item in self.operations.required):
+            return next(iter(self.correction_failures.values()))
         blocked = self.operations.blocking()
-        if not blocked:
-            return None
         goals = self.operations.required
-        if goals and all(self.operations.assessment(item) == "unavailable" for item in self.unfinished_searches) and all(
+        if goals and (blocked or any(item["state"] == "unavailable" for item in goals)) and all(
+                self.operations.assessment(item) == "unavailable" for item in self.unfinished_searches) and all(
                 self.operations.assessment(item) in {"accepted", "unavailable", "incomplete"} for item in goals):
             # A different, safely correctable prerequisite still deserves its
             # existing correction budget, even if another branch is blocked.
             if not any(item["state"] == "failed" and item["attempts"]
                     and self.operations.retryable(item["attempts"][-1]) for item in self.operations.items):
                 return self.operations.error()
+        if not blocked:
+            return None
         known_scope = {key for item in blocked for key in item["attempts"][-1].get("scope", [])}
         if planned or any(self.operations.assessment(item) == "pending" and item["id"] in known_scope for item in goals):
             return None
@@ -184,7 +190,35 @@ class Execution:
                 newly_blocked.add(scope)
         return newly_blocked
 
-    def correct(self, error, limit, *, decision=None):
+    def correction_scope(self, name=None, *, tool=None, operation_id=None):
+        operation = self.operations.get(operation_id)
+        if operation is None and tool is not None:
+            pending = [item for item in self.operations.items if item["state"] in {"pending", "failed"}
+                and item.get("capability") == {"server": tool.server, "name": tool.name}]
+            operation = pending[0] if len(pending) == 1 else None
+        if operation is not None:
+            scope = ("operation", operation["id"])
+            before = ("tool", tool.server, tool.name) if tool is not None else None
+            if before in self.correction_counts:
+                # Validation may precede operation registration. Binding that
+                # proposal later does not grant the same work a fresh budget.
+                self.correction_counts[scope] = self.correction_counts.get(scope, 0)+self.correction_counts.pop(before)
+                self.previous_corrections[scope] = self.previous_corrections.pop(before, None)
+            return scope
+        if tool is not None:
+            return ("tool", tool.server, tool.name)
+        return ("action", name) if name else ("protocol",)
+
+    def corrected(self, name=None, *, tool=None, operation_id=None):
+        """Only success of this operation/tool resets its local repair budget."""
+        scopes = {("tool", tool.server, tool.name)} if tool is not None else {("action", name)}
+        if self.operations.get(operation_id) is not None:
+            scopes.add(("operation", operation_id))
+        for scope in scopes:
+            self.correction_counts.pop(scope, None)
+            self.previous_corrections.pop(scope, None)
+
+    def correct(self, error, limit, *, decision=None, scope=None):
         """Bound corrections; an unchanged rejected decision gets one repair chance.
 
         Callers supply the semantic proposal and current decision surface,
@@ -192,16 +226,23 @@ class Execution:
         arguments or newly available evidence retain the ordinary budget.
         """
         self.recovering = True
+        scope = scope or ("protocol",)
         marker = None
         if decision is not None:
             try:
                 marker = fingerprint([error.code, str(error), error.detail, decision])
             except (TypeError, ValueError):
                 pass  # Malformed model values must not break error handling.
-        repeated = marker is not None and marker == self.previous_correction
-        self.previous_correction = marker
-        if repeated or self.corrections>=limit:
+        repeated = marker is not None and marker == self.previous_corrections.get(scope)
+        self.previous_corrections[scope] = marker
+        count = self.correction_counts.get(scope, 0)
+        if repeated or count>=limit:
+            if scope[0] == "operation":
+                self.blocked.add(scope[1])
+                self.correction_failures[scope[1]] = error
+                return self.failure_decision()
             return error
+        self.correction_counts[scope] = count+1
         self.corrections += 1
 
     @staticmethod

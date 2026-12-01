@@ -362,8 +362,29 @@ def download_genbank_file(dataids, sessionid=None, *, execution=None):
     arguments = {"dataids": dataids, "sessionid": sessionid}
     def produce(path, checkpoint, max_bytes):
         size, records, in_record, pending = 0, 0, False, b""
+        requested = {value.casefold(): value for value in normalized.split(",")}
+        versioned_bases = {key.rsplit(".", 1)[0] for key in requested
+            if "." in key and key.rsplit(".", 1)[1].isdigit()}
+        matched, record_ids, uncertain = set(), set(), False
+        header, identified, version, needs_version, accession_line = False, False, False, False, False
+
+        def identities(values, *, versioned=False):
+            nonlocal identified, version, needs_version
+            identified = identified or bool(values)
+            version = version or (versioned and bool(values))
+            for value in values:
+                key = value.decode("ascii", errors="replace").casefold()
+                needs_version |= key in versioned_bases
+                base, sep, suffix = key.rpartition(".")
+                if key in requested and (versioned or not (sep and suffix.isdigit())):
+                    record_ids.add(key)
+                # An unversioned accession accepts a proven version of itself;
+                # a requested version requires its exact VERSION header.
+                if versioned and sep and suffix.isdigit() and base in requested:
+                    record_ids.add(base)
+
         def consume(line):
-            nonlocal in_record, records
+            nonlocal in_record, records, uncertain, header, identified, version, needs_version, accession_line
             if not line.strip():
                 return
             locus = line.startswith((b"LOCUS ", b"LOCUS\t"))
@@ -371,18 +392,35 @@ def download_genbank_file(dataids, sessionid=None, *, execution=None):
                 if not locus:
                     raise BdbeUpstreamError("BDBE returned non-GBFF content outside a record")
                 in_record = True
+                header, identified, version = True, False, False
+                needs_version, accession_line = False, False
+                record_ids.clear()
             elif locus:
                 raise BdbeUpstreamError("BDBE returned an unterminated GBFF record")
             elif line.strip() == b"//":
                 records += 1
+                matched.update(record_ids)
+                uncertain |= not identified or (needs_version and not version)
                 in_record = False
+            elif header:
+                field = line[:12].strip()
+                if field == b"ACCESSION" or (not field and accession_line):
+                    identities(line[12:].split())
+                    accession_line = True
+                elif field == b"VERSION":
+                    identities(line[12:].split()[:1], versioned=True)
+                    accession_line = False
+                elif field in {b"FEATURES", b"ORIGIN", b"CONTIG"}:
+                    header = False
+                else:
+                    accession_line = False
         with stream_genbank(dataids=normalized, sessionid=sessionid) as (response, chunks):
             media = response.headers.get("content-type", "application/octet-stream").split(";", 1)[0].strip().lower()
             if media in {"application/json", "text/html"}:
                 raise BdbeUpstreamError("BDBE did not return a GBFF file")
-            header = Message()
-            header["Content-Disposition"] = response.headers.get("content-disposition", "")
-            name = PurePosixPath((header.get_filename() or "genbank.gbff").replace("\\", "/")).name
+            disposition = Message()
+            disposition["Content-Disposition"] = response.headers.get("content-disposition", "")
+            name = PurePosixPath((disposition.get_filename() or "genbank.gbff").replace("\\", "/")).name
             with path.open("wb") as output:
                 for chunk in chunks:
                     checkpoint()
@@ -399,6 +437,11 @@ def download_genbank_file(dataids, sessionid=None, *, execution=None):
                 consume(pending)
         if not records or in_record:
             raise BdbeUpstreamError("BDBE did not return a complete GBFF file")
+        unmatched = [value for key, value in requested.items() if key not in matched]
+        coverage = {"state": "complete" if not unmatched else "unknown" if uncertain else "partial",
+            "requested_count": len(requested), "matched_count": len(matched)}
+        if unmatched:
+            coverage["unverified" if uncertain else "missing"] = unmatched
         return {"name": name, "format": "gbff", "media_type": media,
-            "record_count": records, "query": {"dataids": normalized.split(",")}}
+            "record_count": records, "query": {"dataids": normalized.split(",")}, "coverage": coverage}
     return publish_file(execution, arguments, "bdbe.genbank", produce)

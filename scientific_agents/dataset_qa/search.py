@@ -52,6 +52,10 @@ class SearchProfile(BaseModel):
 class TaskDirective(CallIntent):
     model_config = ConfigDict(extra="forbid")
     complete_request: bool = Field(description="True commits the ENTIRE user turn to this tool, never one of several outcomes. For independent outcomes use false and co-emit remember.goals; declared goals govern completion.")
+    target_count: int | None = Field(default=None, ge=1,
+        description="Explicit requested number of unique search candidates, interpreted by count_mode. Omit when no quantity was requested; this does not increase execution budgets.")
+    count_mode: Literal["at_least", "at_most", "equals"] = Field(default="at_least",
+        description="Meaning of target_count: at_least for a minimum, at_most for an upper display bound, equals for an exact delivered count. Preserve the user's quantifier; a maximum is not a minimum.")
     keywords: list[str] | None = Field(default=None, min_length=1,
         description="Complete discovery plan under this capability's policy; original phrases precede rewrites. Null for an exact lookup or explicitly requested single query/page.")
     original_keywords: list[str] | None = Field(default=None, min_length=1,
@@ -74,6 +78,16 @@ class TaskDirective(CallIntent):
         return self
 
 
+def bind_quantity(operation, directive):
+    """Execution mode changes cannot erase an already declared quantity."""
+    if directive is None or directive.target_count is None:
+        return
+    requirement = {"test": directive.count_mode, "value": directive.target_count}
+    if operation.get("count_requirement", requirement) != requirement:
+        raise QAError("invalid_parameters", "继续检索须保留本次已明确的数量条件")
+    operation["count_requirement"] = requirement
+
+
 def search_guidance(policy=None):
     policy = search_policy(policy)
     return (
@@ -83,7 +97,8 @@ def search_guidance(policy=None):
         "Once started, preserve the original phrases and append rewrites to the same search. "
         "Do not use generic request verbs or guessed classification codes as subjects. "
         f"At most {policy.keyword_limit} distinct phrases TOTAL. Runtime stops after {policy.candidate_stop} actually returned unique candidates "
-        f"or {policy.keyword_limit} completed keywords; paging and safe transport retries do not consume another keyword. "
+        f"or {policy.keyword_limit} completed keywords; an explicit target_count replaces the default candidate threshold. Paging and safe transport retries do not consume another keyword. "
+        "Preserve the requested quantity using target_count and count_mode (at_least, at_most, equals); exactly N means equals, at most N means at_most. "
         "Upstream totals do not satisfy this threshold. Do not read saved results merely to count rows or add unrequested detail/sampling calls. "
         "For a named object preserve its full supplied name in an exact lookup first; finding it does not implicitly request details, directory or samples. "
         "Set keywords and original_keywords to null for exact lookups and explicitly requested single queries/pages. "
@@ -189,12 +204,15 @@ class SearchRun:
         self.state = state
 
     @classmethod
-    def create(cls, descriptor, arguments, keywords):
+    def create(cls, descriptor, arguments, keywords, target_count=None):
         base = {key: deepcopy(value) for key, value in arguments.items()
             if key not in {descriptor.query, descriptor.page}}
-        return cls({"profile": descriptor.model_dump(), "base": base, "keywords": [],
+        run = cls({"profile": descriptor.model_dump(), "base": base, "keywords": [],
             "completed": [], "queried": [], "index": 0, "page": 1, "page_records": [], "records": [],
             "result_ids": [], "done": False, "stop": None}).extend(arguments, keywords)
+        if target_count is not None:
+            run.state["target_count"] = target_count
+        return run
 
     @property
     def descriptor(self):
@@ -202,7 +220,7 @@ class SearchRun:
 
     @property
     def minimum(self):
-        return self.descriptor.policy.candidate_stop
+        return self.state.get("target_count") or self.descriptor.policy.candidate_stop
 
     @property
     def maximum_keywords(self):
@@ -263,10 +281,12 @@ class SearchRun:
     def record(self, data, collection, result_id):
         state, descriptor = self.state, self.descriptor
         rows = self.rows(data, collection)
+        state["collection"] = collection
         keyword = state["keywords"][state["index"]]
         state["queried"] = list(dict.fromkeys([*state.get("queried", []), keyword]))
         keys = list(dict.fromkeys(record_key(row, descriptor.identity, identity_mode=descriptor.identity_mode) for row in rows))
         fresh = bool(set(keys)-set(state["page_records"]))
+        state["stalled_pages"] = 0 if fresh else state.get("stalled_pages", 0) + 1
         state["page_records"] = list(dict.fromkeys([*state["page_records"], *keys]))
         state["records"] = list(dict.fromkeys([*state["records"], *keys]))
         state["result_ids"] = list(dict.fromkeys([*state["result_ids"], result_id]))
@@ -285,7 +305,9 @@ class SearchRun:
         size = state["base"].get(descriptor.page_size) if descriptor.page_size else None
         more = (type(size) is int and size>0 and
             (total>state["page"]*size if total is not None else len(rows)>=size))
-        if descriptor.page and fresh and more:
+        # Look past one overlapping page, but two consecutive pages without
+        # progress release the remaining budget to the next queued keyword.
+        if descriptor.page and more and (fresh or total is not None and state["stalled_pages"] < 2):
             state["page"] += 1
             return
         self.close_keyword()
@@ -293,17 +315,20 @@ class SearchRun:
     def close_keyword(self):
         state = self.state
         state["completed"].append(state["keywords"][state["index"]])
-        state.update(index=state["index"]+1, page=1, page_records=[])
+        state.update(index=state["index"]+1, page=1, page_records=[], stalled_pages=0)
         if len(state["completed"])==self.maximum_keywords:
             state.update(done=True, stop="exhausted")
 
     def view(self):
         state = self.state
-        return {"unique_count": len(state["records"]), "minimum": self.minimum,
+        return {**({"target_count": state["target_count"], "target_met": len(state["records"]) >= self.minimum}
+                if state.get("target_count") is not None else {}),
+            "unique_count": len(state["records"]), "minimum": self.minimum,
             "original_keywords": state.get("original_keywords", []),
             "queried_keywords": state.get("queried", []),
             "keywords": state["keywords"], "completed_keywords": state["completed"],
             "remaining_keywords": self.maximum_keywords-len(state["keywords"]),
             "done": state["done"], "stop": state["stop"],
-            "guidance": ("The discovery policy is complete; do not expand this search." if state["done"] else
+            "guidance": "minimum/target_count are stopping thresholds, not acceptance requirements. " +
+                ("The discovery policy is complete; do not expand this search." if state["done"] else
                 "Continue this same search outcome with the remaining distinct keywords. Paging and retries do not count as new keywords. Do not register another goal or declare no matches before the policy completes.")}
