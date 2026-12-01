@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import time
 from collections.abc import Iterable
 
 from database.postgres import get_connection
@@ -9,7 +10,10 @@ from .node_repository import (
     finish_running_job,
     finish_process_running_jobs,
     recover_stale_running_jobs,
+    create_waiting_jobs,
     start_running_jobs,
+    try_reserve_software_instances,
+    release_software_instance,
 )
 
 
@@ -18,6 +22,32 @@ class ChemicalResourceTracker:
 
     def reserve(self, *, bindings: Iterable[tuple[str, str]]) -> None:
         self._change(bindings=bindings, delta=1)
+
+    def reserve_until_available(
+        self,
+        *,
+        bindings: Iterable[tuple[str, str]],
+        poll_interval_seconds: float = 1.0,
+    ) -> tuple[tuple[str, str, int], ...]:
+        """Wait until all requested software resources can be reserved."""
+        normalized = tuple(bindings)
+        while True:
+            with get_connection() as connection:
+                rows = try_reserve_software_instances(
+                    connection,
+                    bindings=normalized,
+                )
+            if rows is not None:
+                return tuple(
+                    (str(row["node_name"]), str(row["software_key"]), int(row["id"]))
+                    for row in rows
+                )
+            time.sleep(max(float(poll_interval_seconds), 0.05))
+
+    def release_instances(self, *, instance_ids: Iterable[int]) -> None:
+        with get_connection() as connection:
+            for instance_id in instance_ids:
+                release_software_instance(connection, instance_id=int(instance_id))
 
     def release(self, *, bindings: Iterable[tuple[str, str]]) -> None:
         self._change(bindings=bindings, delta=-1)
@@ -30,10 +60,28 @@ class ChemicalResourceTracker:
         stop_name: str,
         flow_name: str,
         user_id: str,
+        bindings: Iterable[tuple[str, str, int]],
+    ) -> bool:
+        with get_connection() as connection:
+            return start_running_jobs(
+                connection,
+                process_id=process_id,
+                job_id=job_id,
+                bindings=bindings,
+            )
+
+    def create_waiting_job(
+        self,
+        *,
+        process_id: str,
+        job_id: str,
+        stop_name: str,
+        flow_name: str,
+        user_id: str,
         bindings: Iterable[tuple[str, str]],
     ) -> None:
         with get_connection() as connection:
-            start_running_jobs(
+            create_waiting_jobs(
                 connection,
                 process_id=process_id,
                 job_id=job_id,

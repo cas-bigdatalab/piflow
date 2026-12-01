@@ -17,19 +17,25 @@ from .config import ChemicalConfig, ChemicalNode, load_chemical_config
 from .node_repository import (
     change_running_count,
     add_node_software,
+    add_software_instance,
     delete_node_software,
+    delete_software_instance,
     ensure_software_instances,
     ensure_schema,
     fetch_node_record,
     fetch_node_records,
     has_software as db_has_software,
     list_running_jobs,
+    list_software_instances,
     recover_stale_running_jobs as recover_stale_running_jobs_rows,
     set_running_count,
     sync_config_nodes,
     update_node_description,
     update_node_software,
     update_node_resource,
+    update_software_instance,
+    try_reserve_software_instance,
+    release_software_instance,
 )
 
 
@@ -265,6 +271,81 @@ class ChemicalService:
                 software_key=software_key,
             )
 
+    def list_software_instances(
+        self,
+        *,
+        node_name: str | None = None,
+        software_key: str | None = None,
+    ) -> list[dict[str, Any]]:
+        self.ensure_schema()
+        with get_connection() as conn:
+            return list_software_instances(
+                conn, node_name=node_name, software_key=software_key
+            )
+
+    def add_software_instance(
+        self,
+        node_name: str,
+        software_key: str,
+        *,
+        instance_name: str,
+        concurrency_limit: int,
+        enabled: bool = True,
+    ) -> dict[str, Any]:
+        self.ensure_schema()
+        with get_connection() as conn:
+            return add_software_instance(
+                conn,
+                node_name=node_name,
+                software_key=software_key,
+                instance_name=instance_name,
+                concurrency_limit=concurrency_limit,
+                enabled=enabled,
+            )
+
+    def update_software_instance(
+        self,
+        instance_id: int,
+        *,
+        node_name: str | None = None,
+        instance_name: str | None = None,
+        concurrency_limit: int | None = None,
+        enabled: bool | None = None,
+    ) -> dict[str, Any]:
+        self.ensure_schema()
+        with get_connection() as conn:
+            return update_software_instance(
+                conn,
+                instance_id=instance_id,
+                node_name=node_name,
+                instance_name=instance_name,
+                concurrency_limit=concurrency_limit,
+                enabled=enabled,
+            )
+
+    def delete_software_instance(
+        self, instance_id: int, *, node_name: str | None = None
+    ) -> None:
+        self.ensure_schema()
+        with get_connection() as conn:
+            delete_software_instance(
+                conn, instance_id=instance_id, node_name=node_name
+            )
+
+    def try_reserve_software_instance(
+        self, node_name: str, software_key: str
+    ) -> dict[str, Any] | None:
+        self.ensure_schema()
+        with get_connection() as conn:
+            return try_reserve_software_instance(
+                conn, node_name=node_name, software_key=software_key
+            )
+
+    def release_software_instance(self, instance_id: int) -> None:
+        self.ensure_schema()
+        with get_connection() as conn:
+            release_software_instance(conn, instance_id=instance_id)
+
     def list_running_jobs(self, node_name: str | None = None) -> list[dict[str, Any]]:
         self.ensure_schema()
         with get_connection() as conn:
@@ -396,12 +477,7 @@ class ChemicalService:
         software = tuple(str(item) for item in record.get("software") or [])
         software_instances = dict(record.get("software_instances") or {})
         software_details = tuple(
-            {
-                "software_key": str(item.get("software_key", "")),
-                "display_name": str(item.get("display_name", "")),
-                "enabled": bool(item.get("enabled", True)),
-                "running_count": int(item.get("running_count", 0)),
-            }
+            dict(item)
             for item in (record.get("software_details") or [])
         )
         return ChemicalNodeDetail(

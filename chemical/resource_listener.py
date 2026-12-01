@@ -58,16 +58,27 @@ class ChemicalResourceTrackingListener(RunnerListener):
         if not metadata:
             return
 
+        raw_requirements = metadata.get("resource_requirements")
+        if raw_requirements is not None:
+            bindings = tuple(
+                (str(item.get("node_name", "")), str(item.get("software_key", "")))
+                for item in raw_requirements
+                if isinstance(item, dict)
+            )
+        else:
+            bindings = tuple(
+                (str(binding[0]), str(binding[1]))
+                for binding in (metadata.get("resource_bindings") or ())
+                if isinstance(binding, (list, tuple)) and len(binding) == 2
+            )
         bindings = tuple(
-            (str(binding[0]), str(binding[1]))
-            for binding in (metadata.get("resource_bindings") or ())
-            if isinstance(binding, (list, tuple)) and len(binding) == 2
+            binding for binding in bindings if binding[0].strip() and binding[1].strip()
         )
         if not bindings:
             return
 
         process_id, job_id = self._job_key(ctx)
-        self._tracker.start_job(
+        self._tracker.create_waiting_job(
             process_id=process_id,
             job_id=job_id,
             stop_name=str(ctx.get_stop_job().get_stop_name()),
@@ -75,11 +86,28 @@ class ChemicalResourceTrackingListener(RunnerListener):
             user_id=str(metadata.get("user_id") or ""),
             bindings=bindings,
         )
+        reservations = self._tracker.reserve_until_available(bindings=bindings)
+        try:
+            started = self._tracker.start_job(
+                process_id=process_id,
+                job_id=job_id,
+                stop_name=str(ctx.get_stop_job().get_stop_name()),
+                flow_name=str(metadata.get("flow_name") or ""),
+                user_id=str(metadata.get("user_id") or ""),
+                bindings=reservations,
+            )
+            if not started:
+                raise RuntimeError("chemical running job was cancelled while waiting")
+        except Exception:
+            self._tracker.release_instances(
+                instance_ids=(item[2] for item in reservations)
+            )
+            raise
         with self._lock:
-            self._active[(process_id, job_id)] = {"bindings": bindings}
+            self._active[(process_id, job_id)] = {"bindings": reservations}
         ctx.put(
             CHEMICAL_RESOURCE_RESERVATION_KEY,
-            {"bindings": bindings},
+            {"bindings": reservations},
         )
 
     def on_job_completed(self, ctx: JobContext) -> None:

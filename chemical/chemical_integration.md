@@ -88,11 +88,12 @@ from database.postgres import get_connection
 当前表：
 
 - `chemical_nodes`
+- `chemical_node_software`
 - `chemical_node_software_instances`
 
 `chemical_nodes` 保存节点身份、连接信息、配置软件列表、资源指标、状态、错误信息和刷新时间。
 
-`chemical_node_software_instances` 保存每个 `(node_name, software)` 对应的软件运行实例数，即 `running_count`。
+`chemical_node_software` 保存节点的软件目录；`chemical_node_software_instances` 保存每个软件的逻辑实例、并发上限、启用状态和 `running_count`。
 
 维护注意：
 
@@ -155,7 +156,7 @@ RemoteExecutionClient(f"{node.ip}:{node.port}").get_server_resource()
 因此当前配置同步采用只插入、不覆盖的策略：
 
 - `sync_config_nodes(...): ON CONFLICT (name) DO NOTHING`
-- `ensure_software_instances(...): ON CONFLICT (node_name, software) DO NOTHING`
+- `ensure_software_instances(...): ON CONFLICT (node_name, instance_name) DO NOTHING`
 
 刷新只更新 `chemical_nodes` 中的资源和状态字段：
 
@@ -197,7 +198,7 @@ RemoteExecutionClient(f"{node.ip}:{node.port}").get_server_resource()
 统计口径如下：
 
 - `node_count`：节点记录总数。
-- `software_instance_total`：所有节点 `software` 配置项数量之和。
+- `software_instance_total`：所有节点软件实例记录数量之和。
 - `running_instance_count`：所有节点 `software_instances` 字典值之和。
 - `abnormal_node_count`：`status != "healthy"` 的节点数量。
 
@@ -221,7 +222,20 @@ RemoteExecutionClient(f"{node.ip}:{node.port}").get_server_resource()
   "name": "chemical-node-1",
   "ip": "10.0.87.111",
   "port": 50061,
-  "software": ["openbabel", "gaussian", "multiwfn"],
+  "software": [
+    {
+      "id": 1,
+      "software_key": "openbabel",
+      "display_name": "OpenBabel",
+      "instance_name": "openbabel-01",
+      "concurrency_limit": 2,
+      "running_count": 1,
+      "remaining_count": 1,
+      "enabled": true,
+      "capacity_status": "available",
+      "scheduling_status": "participating"
+    }
+  ],
   "cpu_cores": 16.0,
   "memory_gb": 64.0,
   "free_disk_gb": 1024.0,
@@ -250,22 +264,39 @@ RemoteExecutionClient(f"{node.ip}:{node.port}").get_server_resource()
 
 文件：`chemical/node_repository.py`
 
-`change_running_count` 使用 PostgreSQL 原子更新，并带非负约束：
+实例申请使用 PostgreSQL 行锁实现原子选择和计数增加：
 
 ```sql
-UPDATE chemical_node_software_instances
-SET running_count = running_count + %s
+SELECT id
+FROM chemical_node_software_instances
 WHERE node_name = %s
-  AND software = %s
-  AND running_count + %s >= 0
-RETURNING running_count
+  AND software_key = %s
+  AND enabled = TRUE
+  AND running_count < concurrency_limit
+FOR UPDATE SKIP LOCKED
+LIMIT 1
 ```
 
 维护注意：
 
-- 软件任务开始时调用 `change_software_instance_count(..., +1)`。
-- 软件任务完成或失败时调用 `change_software_instance_count(..., -1)`。
+- 软件任务开始时调用 `try_reserve_software_instance`，成功后返回实例 ID。
+- 软件任务完成、失败或中止时调用 `release_software_instance(instance_id)`。
 - 资源刷新不能修改 `running_count`。
+
+实例管理接口：
+
+- `GET /chemical/nodes/{node_name}/software-instances`
+- `POST /chemical/nodes/{node_name}/software/{software_key}/instances`
+- `PATCH /chemical/nodes/{node_name}/software-instances/{instance_id}`
+- `DELETE /chemical/nodes/{node_name}/software-instances/{instance_id}`
+
+运行明细由 `chemical_node_running_jobs` 保存。任务等待实例容量时写入
+`status = "WAITING"`，申请成功后更新为 `RUNNING`，完成、失败或中止时更新终态并释放对应
+`instance_id`。`GET /chemical/nodes/{node_name}/running-jobs` 返回实例名称、实例 ID、并发上限、
+运行数、剩余容量和容量状态，前端可以直接展示等待或运行状态。
+
+服务启动时会执行 `recover_stale_running_jobs()`：将上次服务退出后遗留的 `WAITING/RUNNING`
+记录标记为 `ABORTED`，并按运行明细中的 `instance_id` 释放已占用的实例计数。
 
 ## 配置文件
 
@@ -309,8 +340,8 @@ nodes:
 
 维护注意：
 
-- 因为刷新不会覆盖已有行，所以修改配置中的 `ip`、`port` 或 `software` 不会自动修改数据库中已有节点。
-- 如果以后希望配置文件重新成为权威数据源，需要小心调整 `sync_config_nodes` 和 `ensure_software_instances`，并确保不覆盖 `running_count`。
+- 服务初始化时配置文件同步节点的名称、IP、端口，并对配置删除的节点执行软禁用。
+- 仅新节点或新软件首次出现时，配置中的 `software` 才会初始化数据库软件和默认实例；已有软件及实例完全由数据库控制。
 
 ## 当前文件职责
 

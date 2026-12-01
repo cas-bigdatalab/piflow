@@ -58,7 +58,9 @@ async def list_nodes(include_running: bool = Query(False)):
         ]
         statistics = {
             "node_count": len(details),
-            "software_instance_total": sum(len(item.software) for item in details),
+            "software_instance_total": sum(
+                len(item.software_details) for item in details
+            ),
             "running_instance_count": sum(
                 sum(int(count) for count in item.software_instances.values())
                 for item in details
@@ -180,6 +182,87 @@ async def update_software(
 async def delete_software(node_name: str, software_key: str):
     try:
         get_chemical_service().delete_software(node_name, software_key)
+        return {"code": 200, "message": "success", "result": None}
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=str(exc)) from exc
+
+
+@router.get("/nodes/{node_name}/software-instances")
+async def list_software_instances(node_name: str):
+    try:
+        result = get_chemical_service().list_software_instances(node_name=node_name)
+        return {"code": 200, "message": "success", "result": result}
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=str(exc)) from exc
+
+
+@router.post("/nodes/{node_name}/software/{software_key}/instances")
+async def add_software_instance(
+    node_name: str,
+    software_key: str,
+    payload: dict = Body(...),
+):
+    try:
+        instance_name = payload.get("instance_name")
+        concurrency_limit = payload.get("concurrency_limit")
+        if not isinstance(instance_name, str) or not instance_name.strip():
+            raise ValueError("instance_name must be a non-empty string")
+        if isinstance(concurrency_limit, bool) or not isinstance(concurrency_limit, int):
+            raise ValueError("concurrency_limit must be an integer")
+        result = get_chemical_service().add_software_instance(
+            node_name,
+            software_key,
+            instance_name=instance_name,
+            concurrency_limit=concurrency_limit,
+            enabled=payload.get("enabled", True),
+        )
+        return {"code": 200, "message": "success", "result": result}
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=str(exc)) from exc
+
+
+@router.patch("/nodes/{node_name}/software-instances/{instance_id}")
+async def update_software_instance(
+    node_name: str,
+    instance_id: int,
+    payload: dict = Body(...),
+):
+    try:
+        concurrency_limit = payload.get("concurrency_limit")
+        if isinstance(concurrency_limit, bool):
+            raise ValueError("concurrency_limit must be an integer")
+        if concurrency_limit is not None and not isinstance(concurrency_limit, int):
+            raise ValueError("concurrency_limit must be an integer")
+        result = get_chemical_service().update_software_instance(
+            instance_id,
+            node_name=node_name,
+            instance_name=payload.get("instance_name"),
+            concurrency_limit=concurrency_limit,
+            enabled=payload.get("enabled"),
+        )
+        return {"code": 200, "message": "success", "result": result}
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=str(exc)) from exc
+
+
+@router.delete("/nodes/{node_name}/software-instances/{instance_id}")
+async def delete_software_instance(node_name: str, instance_id: int):
+    try:
+        get_chemical_service().delete_software_instance(
+            instance_id, node_name=node_name
+        )
         return {"code": 200, "message": "success", "result": None}
     except KeyError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc

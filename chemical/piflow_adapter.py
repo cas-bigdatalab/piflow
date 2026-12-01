@@ -64,6 +64,13 @@ def submit_chemical_dag(
             "resource_node_name": decision.resource_node_name,
             "required_software": decision.required_software,
             "resource_bindings": decision.resource_bindings,
+            "resource_requirements": tuple(
+                {
+                    "node_name": node_name,
+                    "software_key": software_key,
+                }
+                for node_name, software_key in decision.resource_bindings
+            ),
             "execution_node_name": decision.execution_node_name,
             "transformed": decision.transformed,
             "flow_name": flow_name,
