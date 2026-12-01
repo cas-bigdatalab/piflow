@@ -67,5 +67,7 @@
     "{similarity_threshold}",
     "--keep",
     "{keep}"
-  ]
+  ],
+  "tag": "数据清洗",
+  "display_name_en": "ZhEnDeduplicator"
 }

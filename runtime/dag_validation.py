@@ -149,6 +149,42 @@ def load_system_node_names() -> frozenset[str]:
     return _load_system_node_names_cached(_system_node_signature()) | _SYSTEM_PLACEHOLDER_ALLOWLIST
 
 
+def _skill_json_signature() -> tuple[tuple[str, float], ...]:
+    signature: list[tuple[str, float]] = []
+    for base_dir in (*SKILL_DIRS, SYSTEM_NODE_DIR):
+        if not base_dir.exists():
+            continue
+        for skill_json in base_dir.glob("*/skill.json"):
+            try:
+                signature.append((str(skill_json), skill_json.stat().st_mtime))
+            except OSError:
+                continue
+    return tuple(sorted(signature))
+
+
+@lru_cache(maxsize=1)
+def _load_display_names_cached(signature: tuple[tuple[str, float], ...]) -> dict[str, str]:
+    mapping: dict[str, str] = {}
+    for base_dir in (*SKILL_DIRS, SYSTEM_NODE_DIR):
+        if not base_dir.exists():
+            continue
+        for skill_json in base_dir.glob("*/skill.json"):
+            try:
+                data = json.loads(skill_json.read_text(encoding="utf-8"))
+            except Exception:
+                continue
+            display = str(data.get("display_name_en") or "").strip()
+            name = str(data.get("name") or skill_json.parent.name).strip()
+            if display and name and display != name:
+                mapping[display] = name
+    return mapping
+
+
+def load_display_name_map() -> dict[str, str]:
+    """展示用英文名 -> 规范 skill_name 的反查表（按 skill.json mtime 缓存）。"""
+    return _load_display_names_cached(_skill_json_signature())
+
+
 def _looks_like_pipeline(payload: Any) -> bool:
     return isinstance(payload, dict) and isinstance(payload.get("nodes"), list)
 
@@ -309,6 +345,7 @@ def validate_pipeline_payload(payload: dict) -> list[str]:
     """校验 DAG 的算子名与参数名，返回问题列表（空列表表示通过）。"""
     params_map = load_pipeline_param_specs()
     excluded = _excluded_skill_names()
+    display_name_map = load_display_name_map()
     if not params_map and not excluded:
         return []
 
@@ -320,6 +357,17 @@ def validate_pipeline_payload(payload: dict) -> list[str]:
         if not skill_name:
             continue
         node_label = str(node.get("node_name") or skill_name or f"node_{index + 1}")
+
+        canonical_name = display_name_map.get(skill_name)
+        if canonical_name:
+            log.warning(
+                "DAG node %s uses display name %s, normalized to %s",
+                node_label,
+                skill_name,
+                canonical_name,
+            )
+            skill_name = canonical_name
+            node["skill_name"] = canonical_name
 
         if skill_name in excluded:
             issues.append(

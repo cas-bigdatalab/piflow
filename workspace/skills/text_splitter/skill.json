@@ -169,5 +169,6 @@
     "{keep_title}",
     "--min_section_length",
     "{min_section_length}"
-  ]
+  ],
+  "display_name_en": "TextSplitter"
 }

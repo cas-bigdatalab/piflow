@@ -86,5 +86,7 @@
     "{num_proc}",
     "--text_key",
     "{text_key}"
-  ]
+  ],
+  "tag": "数据筛选",
+  "display_name_en": "TokenCountFilter"
 }

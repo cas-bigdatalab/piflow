@@ -7,7 +7,7 @@ description: |
   
   当用户提到加载HuggingFace数据集、远程数据集加载、HuggingFace Hub等需求时使用此skill。
 
-name_zh: 远程格式化器算子
+name_zh: 远程数据加载
 input_params:
   - name: dataset_path
     name_zh: HuggingFace数据集路径

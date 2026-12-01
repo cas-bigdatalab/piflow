@@ -4,7 +4,7 @@ description: |
   将批处理的样本拆分为独立样本。当用户提到样本拆分、拆分批次、批处理展开、反向分组等需求时使用此skill。
   即使用户没有明确说出"拆分"，只要任务涉及将批处理数据（字段值为数组）展开为独立样本，就应该使用此skill。
 
-name_zh: 将批处理的样本拆分为独立样本算子
+name_zh: 样本批次拆分
 input_params:
   - name: input_path
     name_zh: 输入JSON文件路径

@@ -9,7 +9,7 @@ description: '结构化数据分层采样工具。读取 JSONL、JSON、CSV、TS
   不负责随机采样、领域均衡采样、批量切分、时间窗口抽样或格式转换。
 
   '
-name_zh: 分层采样算子
+name_zh: 分层采样
 input_params:
 - name: input
   name_zh: 输入结构化数据文件路径

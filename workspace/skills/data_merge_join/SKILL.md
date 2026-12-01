@@ -6,7 +6,7 @@ description: |
   即使用户没有明确说出"关联"，只要任务涉及按某个字段将多个表的数据关联在一起，就应该使用此skill。
   不负责数据纵向拼接（concat）、数据去重、或字段值聚合（GROUP BY）。
 
-name_zh: 数据横向关联算子
+name_zh: 数据横向关联
 input_params:
   - name: input_files
     name_zh: 输入文件路径列表

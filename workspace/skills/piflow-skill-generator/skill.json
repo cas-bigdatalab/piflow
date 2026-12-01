@@ -80,5 +80,6 @@
       "description": "生成完成后的改写 follow-up 建议信息"
     }
   ],
-  "tag": "智能处理"
+  "tag": "智能处理",
+  "display_name_en": "SkillOperatorGenerator"
 }

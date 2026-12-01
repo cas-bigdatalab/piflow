@@ -66,5 +66,6 @@
     "{direction}",
     "--custom_dict",
     "{custom_dict}"
-  ]
+  ],
+  "display_name_en": "SpellingVariantNormalizer"
 }

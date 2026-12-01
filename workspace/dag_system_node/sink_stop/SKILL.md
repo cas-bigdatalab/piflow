@@ -1,7 +1,7 @@
 ---
 name: sink_stop
 description: DAG 输出终止算子。用于接收上游算子的输出，并将结果保存到指定路径。该算子没有下游输出，必须作为 DAG 的终止节点使用。
-name_zh: 输出终止算子
+name_zh: 本地文件输出
 input_params:
   - name: input
     name_zh: 上游输出引用

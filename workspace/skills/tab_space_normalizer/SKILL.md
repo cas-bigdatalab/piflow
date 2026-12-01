@@ -9,7 +9,7 @@ description: 'Tab/空格规范化工具。读取结构化数据文件，执行�
   不负责文本内容改写、拼写纠错、重复标点合并或其他非空白字符清理。
 
   '
-name_zh: tab_space_normalizer_空白规范化算子
+name_zh: 空格字符规范化
 tag: 数据标准化
 input_params:
 - name: input_path

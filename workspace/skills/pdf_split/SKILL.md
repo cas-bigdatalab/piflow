@@ -3,7 +3,7 @@ name: pdf_split
 description: 将PDF按指定页码范围拆分为独立的PDF文件。当用户需要拆分PDF文档时使用此skill。
 license: Proprietary. LICENSE.txt has complete terms
 
-name_zh: 将PDF按指定页码范围拆分为独立的PDF文件算子
+name_zh: PDF拆分
 input_params:
   - name: input_path
     name_zh: 输入PDF文件路径

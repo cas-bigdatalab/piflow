@@ -9,7 +9,7 @@ description: 'ZIP 压缩包内容预览工具。递归扫描目录内 .zip 文�
   不负责 7z、rar、tar 等其他压缩格式的预览（各有独立 skill），也不负责解压或归档打包。
 
   '
-name_zh: ZIP 压缩包预览
+name_zh: ZIP目录提取
 input_params:
 - name: input_dir
   name_zh: 待扫描目录

@@ -117,5 +117,6 @@
     "{preserve_measurements}",
     "--measurement_units",
     "{measurement_units}"
-  ]
+  ],
+  "display_name_en": "NumberNoiseCleaner"
 }

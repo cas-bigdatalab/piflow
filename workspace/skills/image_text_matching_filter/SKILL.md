@@ -7,7 +7,7 @@ description: |
   
   当用户提到图像文本匹配过滤、图片文字匹配度、文图匹配检测、图像文本相关性过滤等需求时使用此skill。
 
-name_zh: 图像文本匹配过滤器算子
+name_zh: 按图文匹配评分过滤
 input_params:
   - name: input_path
     name_zh: 输入数据文件路径

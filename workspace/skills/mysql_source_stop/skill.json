@@ -47,5 +47,7 @@
     "{table_name}",
     "--output",
     "{output}"
-  ]
+  ],
+  "tag": "输入",
+  "display_name_en": "MySQLSource"
 }

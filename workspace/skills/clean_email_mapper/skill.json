@@ -56,5 +56,7 @@
     "{pattern}",
     "--repl",
     "{repl}"
-  ]
+  ],
+  "tag": "数据清洗",
+  "display_name_en": "EmailCleaner"
 }

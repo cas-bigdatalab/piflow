@@ -6,7 +6,7 @@ description: |
   即使用户没有明确说出"字符重复"，只要任务涉及根据文本中字符重复的程度来筛选数据，
   就应该使用此skill。
 
-name_zh: 字符重复比例过滤器算子
+name_zh: 按字符重复比例过滤
 input_params:
   - name: input
     name_zh: 输入JSON文件路径

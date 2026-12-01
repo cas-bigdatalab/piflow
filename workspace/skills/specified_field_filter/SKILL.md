@@ -7,7 +7,7 @@ description: |
   
   当用户提到字段过滤、字段值筛选、元数据过滤、指定字段过滤、按字段值过滤等需求时使用此skill。
 
-name_zh: 指定字段过滤器算子
+name_zh: 按字段值过滤
 input_params:
   - name: input_path
     name_zh: 输入数据文件路径 (JSON/JSONL格式)

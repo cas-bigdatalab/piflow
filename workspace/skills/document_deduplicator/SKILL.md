@@ -7,7 +7,7 @@ description: |
   即使用户没有明确说出"去重"，只要任务涉及从多个文档中识别和删除重复内容，
   就应该使用此skill。
 
-name_zh: 文档去重算子
+name_zh: 文档去重
 input_params:
   - name: input
     name_zh: 输入文件路径

@@ -5,7 +5,7 @@ description: |
   当用户提到表格采集、读取科研数据表、汇总 CSV/TSV/Excel 表格、把本地表格文件转成结构化记录等需求时使用此 skill。
   即使用户没有明确说出"表格采集"，只要任务涉及把本地结构化表格文件内容收集成统一记录，就应该使用此 skill。
   不负责表格清洗、空行删除、字段去空格、格式校验、字段过滤或格式转换。
-name_zh: 表格类数据采集接入算子
+name_zh: 表格数据合并
 input_params:
   - name: input
     name_zh: 输入表格文件或目录路径
@@ -58,7 +58,7 @@ output_params:
     role: output_data
     type: jsonl_file
     description: 采集后的结构化表格记录文件
-tag: 数据筛选
+tag: 数据重组
 publisher: COMMUNITY
 ---
 

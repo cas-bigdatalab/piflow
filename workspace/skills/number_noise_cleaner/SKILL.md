@@ -9,7 +9,7 @@ description: '无用数字字符清理工具。读取结构化文本数据，对
   不负责数值规整、字段校验或通用正则替换。
 
   '
-name_zh: 无用数字字符清理算子
+name_zh: 数字噪声清理
 tag: 数据清洗
 input_params:
 - name: input_path

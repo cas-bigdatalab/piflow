@@ -5,7 +5,7 @@ description: |
   当用户提到表情符号清理、emoji 移除、装饰图标剔除、网络科研文本净化等需求时使用此 skill。
   即使用户未明确提及“表情标识移除”，只要任务涉及从文本中删除无业务价值的可见表情或装饰图标，就应使用此 skill。
   适用于网络来源、转载整合和科普类科研文本的批量净化场景。
-name_zh: 文本表情标识移除算子
+name_zh: 表情符号清洗
 tag: 数据清洗
 publisher: COMMUNITY
 input_params:

@@ -7,7 +7,7 @@ description: |
   
   当用户提到困惑度过滤、文本困惑度检测、语言模型分数过滤、文本质量过滤等需求时使用此skill。
 
-name_zh: 困惑度过滤器算子
+name_zh: 按困惑度过滤
 input_params:
   - name: input_path
     name_zh: 输入数据文件路径

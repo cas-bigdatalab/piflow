@@ -36,5 +36,7 @@
     "{dataset_path}",
     "--output",
     "{output}"
-  ]
+  ],
+  "tag": "输入",
+  "display_name_en": "DatasetSource"
 }

@@ -7,7 +7,7 @@ description: |
   
   当用户提到Parquet格式化、Parquet数据加载、读取Parquet文件、Parquet转JSONL等需求时使用此skill。
 
-name_zh: Parquet格式化器算子
+name_zh: Parquet转jsonl
 input_params:
   - name: input_path
     name_zh: 输入Parquet文件路径或目录

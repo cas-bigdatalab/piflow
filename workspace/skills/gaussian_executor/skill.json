@@ -95,5 +95,6 @@
     "{other_param}"
   ],
   "tag": "科学计算",
-  "required_software": "gaussian"
+  "required_software": "gaussian",
+  "display_name_en": "GaussianExecutor"
 }

@@ -88,5 +88,6 @@
     "{compressedOutputPath}"
   ],
   "tag": "格式转换",
-  "required_software": "openbabel"
+  "required_software": "openbabel",
+  "display_name_en": "OpenBabel"
 }

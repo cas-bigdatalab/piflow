@@ -5,7 +5,7 @@ description: |
   当用户提到接入内容解析、采集后预处理、提取标题和段落、识别 plain/markdown/html 内容结构等需求时使用此 skill。
   即使用户没有明确说出"内容解析"，只要任务涉及把已采集文本内容解析成统一结构，就应该使用此 skill。
   不负责文件采集、表格抽取、内容清洗、质量校验、过滤筛选或格式转换。
-name_zh: 接入内容解析预处理算子
+name_zh: 文本内容解析
 input_params:
   - name: input
     name_zh: 输入文件路径
@@ -58,7 +58,7 @@ output_params:
     role: output_data
     type: jsonl_file
     description: 解析后的结构化内容记录文件
-tag: 数据筛选
+tag: 数据抽取
 publisher: COMMUNITY
 ---
 

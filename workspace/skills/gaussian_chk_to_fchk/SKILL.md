@@ -1,9 +1,9 @@
 ---
 name: gaussian_chk_to_fchk
 description: "使用 Gaussian 的 formchk 工具将 chk 检查点文件转换为 fchk 波函数文本文件。"
-name_zh: Gaussian检查点转换算子
+name_zh: CHK转FCHK
 version: "1.0.0"
-tag: "科学计算"
+tag: 数据转换
 input_params:
   - name: input_path
     name_zh: 输入 chk 文件路径

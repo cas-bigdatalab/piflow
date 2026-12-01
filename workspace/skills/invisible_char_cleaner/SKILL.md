@@ -3,7 +3,7 @@ name: invisible_char_cleaner
 description: |
   不可见字符清洗工具。移除零宽空格、BOM、软连字符、双向文本控制符、C0控制字符等 63 个码点
   的不可见/干扰字符。当用户提到不可见字符、零宽空格、BOM 清除、控制字符清洗等需求时使用此skill。
-name_zh: 不可见字符清洗算子
+name_zh: 不可见字符清洗
 input_params:
   - name: input_path
     name_zh: 输入文件路径

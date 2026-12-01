@@ -4,7 +4,7 @@ description: 淤地坝候选叠加筛选算子。用户提到淤地坝识别、�
 allowed-tools:
   - emit_operator
 
-name_zh: 淤地坝候选叠加筛选算子
+name_zh: 淤地坝候选识别
 input_params: 
   - name: operator_definition
     name_zh: 淤地坝候选叠加筛选算子的标准JSON片段

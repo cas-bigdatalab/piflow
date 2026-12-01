@@ -5,7 +5,7 @@ description: |
   当用户提到尖峰检验、连续剧烈变化检测、峰值检测、时间序列突变检查等需求时使用此skill。
   即使用户没有说出"尖峰检验"，只要任务涉及检查时间序列数据的剧烈变化，就应该使用此skill。
 
-name_zh: 质控_尖峰检验（连续剧烈变化检测）算子
+name_zh: 数值剧烈变化校验
 input_params:
   - name: input_path
     name_zh: 输入文件路径

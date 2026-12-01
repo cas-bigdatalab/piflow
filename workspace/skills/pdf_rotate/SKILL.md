@@ -3,7 +3,7 @@ name: pdf_rotate
 description: 旋转PDF页面方向。支持顺时针90度、180度、270度旋转。当用户需要旋转PDF页面方向时使用此skill。
 license: Proprietary. LICENSE.txt has complete terms
 
-name_zh: 旋转PDF页面方向算子
+name_zh: PDF旋转
 input_params:
   - name: input_path
     name_zh: 输入PDF文件路径

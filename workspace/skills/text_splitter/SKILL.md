@@ -9,7 +9,7 @@ description: '长文本规则切分工具。将超长文本按照段落、句子
   不负责采样、清洗、格式转换或PDF解析。
 
   '
-name_zh: 长文本规则切分算子
+name_zh: 长文本切分
 input_params:
 - name: input
   name_zh: 输入文件路径

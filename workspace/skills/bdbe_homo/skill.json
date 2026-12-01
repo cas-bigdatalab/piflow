@@ -111,5 +111,7 @@
     "{page_num}",
     "--page_size",
     "{page_size}"
-  ]
+  ],
+  "tag": "科学计算",
+  "display_name_en": "SingleCellDatasetSearcherForBDBE"
 }

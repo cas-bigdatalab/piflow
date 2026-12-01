@@ -6,7 +6,7 @@ description: |
   即使用户没有明确说出"视频去重"，只要任务涉及从包含视频的数据中删除重复视频，
   就应该使用此skill。
 
-name_zh: 视频去重算子
+name_zh: 视频去重
 input_params:
   - name: input
     name_zh: 输入JSON文件路径

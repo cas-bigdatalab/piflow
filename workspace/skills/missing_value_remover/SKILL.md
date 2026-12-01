@@ -5,7 +5,7 @@ description: |
   当用户提到删除缺失值、删除空值行、删除空值列等需求时使用此skill。
   适用于科研表格和结构化数据的缺失清理，不负责插值、补值、均值填充或其他修复操作。
 
-name_zh: 缺失值删除算子
+name_zh: 缺失项清除
 tag: 数据清洗
 input_params:
   - name: input

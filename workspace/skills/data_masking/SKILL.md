@@ -7,7 +7,7 @@ description: '数据脱敏工具。对结构化数据中的敏感字段进行字
   与 privacy_token_remover 区分开：本 skill 负责字段级遮蔽，不负责删除文本中的隐私标识，也不负责生成假数据。
 
   '
-name_zh: 数据脱敏算子
+name_zh: 数据脱敏
 input_params:
 - name: input
   name_zh: 输入文件路径

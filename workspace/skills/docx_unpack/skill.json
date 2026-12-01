@@ -47,5 +47,7 @@
     "{output_dir}",
     "--merge_runs",
     "{merge_runs}"
-  ]
+  ],
+  "tag": "格式转换",
+  "display_name_en": "DocxToXml"
 }

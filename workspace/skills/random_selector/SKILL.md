@@ -4,7 +4,7 @@ description: 从CSV数据集中随机抽取样本。支持按比例（0-1）或�
 allowed-tools:
   - process
 
-name_zh: 从CSV数据集中随机抽取样本算子
+name_zh: CSV随机抽取
 input_params:
   - name: input_file
     name_zh: 输入CSV文件路径

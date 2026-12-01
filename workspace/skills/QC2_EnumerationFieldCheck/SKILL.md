@@ -6,7 +6,7 @@ description: |
   当用户提到枚举校验、枚举值检查、属性项校验、词表校验等需求时使用此skill。
   即使用户没有明确说出"枚举校验"，只要任务涉及将被检验数据与标准词典进行比对，就应该使用此skill。
 
-name_zh: 质控_公共基础项枚举校验算子
+name_zh: 枚举值校验
 input_params:
   - name: origin_file_path
     name_zh: 被检验数据文件路径

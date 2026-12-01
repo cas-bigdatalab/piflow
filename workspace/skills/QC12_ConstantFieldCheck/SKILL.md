@@ -6,7 +6,7 @@ description: |
   当用户提到恒定字段检查、字段一致性检查、分组内差异检查等需求时使用此skill。
   即使用户没有说出"恒定字段"，只要任务涉及检查分组内字段是否存在不一致，就应该使用此skill。
 
-name_zh: 质控_特定字段一致性检查算子
+name_zh: 同值分组一致性校验
 input_params:
   - name: input_path
     name_zh: 输入文件路径

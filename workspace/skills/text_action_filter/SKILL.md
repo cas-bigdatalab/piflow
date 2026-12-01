@@ -7,7 +7,7 @@ description: |
   
   当用户提到动作词过滤、动词检测、文本动作过滤、文本操作词过滤等需求时使用此skill。
 
-name_zh: 文本动作词过滤器算子
+name_zh: 按动作词过滤
 input_params:
   - name: input_path
     name_zh: 输入数据文件路径 (JSON/JSONL格式)

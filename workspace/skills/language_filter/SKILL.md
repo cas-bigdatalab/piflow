@@ -3,7 +3,7 @@ name: language_filter
 description: |
   语种过滤工具。对指定或全部文本列进行语言检测，可选择保留或剔除目标语种，
   输出过滤后的数据并附带 detected_lang 列。
-name_zh: 语种过滤算子
+name_zh: 语种过滤
 input_params:
   - name: input_path
     name_zh: 输入文件路径
@@ -41,7 +41,7 @@ output_params:
     role: output_data
     type: csv_file
     description: 语种过滤后的结构化数据文件（含 detected_lang）
-tag: 数据清洗
+tag: 数据筛选
 publisher: COMMUNITY
 ---
 

@@ -76,5 +76,7 @@
     "{add_suffix}",
     "--num_proc",
     "{num_proc}"
-  ]
+  ],
+  "tag": "数据标准化",
+  "display_name_en": "LocalFormatter"
 }

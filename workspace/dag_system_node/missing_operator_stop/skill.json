@@ -43,5 +43,7 @@
       "description": "供下游节点引用的输出占位参数"
     }
   ],
-  "command_template": []
+  "command_template": [],
+  "tag": "流程控制",
+  "display_name_en": "MissingOperatorStop"
 }

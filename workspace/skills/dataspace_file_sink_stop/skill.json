@@ -65,5 +65,7 @@
     "{overwrite}",
     "--output",
     "{output}"
-  ]
+  ],
+  "tag": "输出",
+  "display_name_en": "DataSpaceFileWriter"
 }

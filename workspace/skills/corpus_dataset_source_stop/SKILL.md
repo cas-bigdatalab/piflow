@@ -5,7 +5,7 @@ description: |
   将选定的数据集文件下载到当前 PiFlow workspace，并以固定输出 key output 的 FileArtifact 形式输出给下游算子。
   当任务需要通过数据集唯一标识 ID 拉取一个或多个 tar 文件，并让下游节点直接消费本地文件路径时使用此 skill。
   该算子没有上游输入，必须作为 DAG 的起始节点使用。
-name_zh: Corpus 数据集输入源算子
+name_zh: Corpus数据源
 input_params:
   - name: dataset_id
     name_zh: 数据集唯一标识 ID

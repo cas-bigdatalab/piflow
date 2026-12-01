@@ -4,7 +4,7 @@ description: |
   拼写变体标准化工具。统一英美拼写差异（colour→color、analyse→analyze 等），内置 153 词条
   （含屈折形式 covered/covering 等），支持自定义词典扩展。当用户提到英美拼写统一、拼写变体、
   British/American spelling 等需求时使用此skill。
-name_zh: spelling_variant_normalizer拼写变体标准化算子
+name_zh: 拼写变体规范化
 input_params:
   - name: input_path
     name_zh: 输入文件路径

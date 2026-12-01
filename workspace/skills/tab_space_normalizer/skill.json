@@ -78,5 +78,6 @@
     "{strip_trailing}",
     "--dedent",
     "{dedent}"
-  ]
+  ],
+  "display_name_en": "TabSpaceNormalizer"
 }

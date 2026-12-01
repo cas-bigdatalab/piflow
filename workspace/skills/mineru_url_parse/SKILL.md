@@ -5,7 +5,7 @@ description: |
   
   本SKILL依赖requests库，请确保已安装。
 
-name_zh: MinerU URL解析算子
+name_zh: MinerU URL解析
 input_params:
   - name: url
     name_zh: 在线文档URL

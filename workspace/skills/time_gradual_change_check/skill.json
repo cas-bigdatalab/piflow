@@ -111,5 +111,6 @@
     "{window_size}",
     "--oscillation_limit",
     "{oscillation_limit}"
-  ]
+  ],
+  "display_name_en": "TimeSmoothnessChecker"
 }

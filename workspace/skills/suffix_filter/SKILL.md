@@ -7,7 +7,7 @@ description: |
   
   当用户提到后缀过滤、文件类型过滤、按文件后缀筛选等需求时使用此skill。
 
-name_zh: 后缀过滤器算子
+name_zh: 按样本后缀过滤
 input_params:
   - name: input_path
     name_zh: 输入数据文件路径 (JSON/JSONL格式)

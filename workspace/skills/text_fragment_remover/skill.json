@@ -56,5 +56,6 @@
     "{text_field}",
     "--remove_texts",
     "{remove_texts}"
-  ]
+  ],
+  "display_name_en": "TextFragmentRemover"
 }

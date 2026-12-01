@@ -5,7 +5,7 @@ description: |
   当用户提到括号统一、全角括号转半角、中文括号转换、括号规范化等需求时使用此skill。
   即使用户没有明确说出"bracket_normalizer"，只要任务涉及括号类符号统一，就应该使用此skill。
   不负责全角字母数字转换、Unicode正规化或其他通用全半角处理。
-name_zh: bracket_normalizer_括号类型统一算子
+name_zh: 括号规范化
 input_params:
   - name: input_path
     name_zh: 输入文件路径

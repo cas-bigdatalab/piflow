@@ -115,5 +115,7 @@
     "{multiplicity}",
     "--title",
     "{title}"
-  ]
+  ],
+  "tag": "科学计算",
+  "display_name_en": "GaussianInputEditor"
 }

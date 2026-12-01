@@ -90,5 +90,7 @@
     "{time_format}",
     "--mark_field_name",
     "{mark_field_name}"
-  ]
+  ],
+  "tag": "数据校验",
+  "display_name_en": "TimeCompletenessChecker"
 }

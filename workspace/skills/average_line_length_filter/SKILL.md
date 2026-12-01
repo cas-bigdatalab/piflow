@@ -6,7 +6,7 @@ description: |
   即使用户没有明确说出"平均行长度"，只要任务涉及根据文本中每行的平均长度来筛选数据，
   就应该使用此skill。
 
-name_zh: 平均行长度过滤器算子
+name_zh: 按平均行长度过滤
 input_params:
   - name: input
     name_zh: 输入JSON文件路径

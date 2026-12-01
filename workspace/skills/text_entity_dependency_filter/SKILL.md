@@ -7,7 +7,7 @@ description: |
   
   当用户提到实体依赖过滤、文本实体检测、依存关系过滤、实体独立性过滤等需求时使用此skill。
 
-name_zh: 文本实体依赖过滤器算子
+name_zh: 按文本实体依赖过滤
 input_params:
   - name: input_path
     name_zh: 输入数据文件路径 (JSON/JSONL格式)

@@ -48,5 +48,7 @@
     "{page}",
     "--page_size",
     "{page_size}"
-  ]
+  ],
+  "tag": "数据抽取",
+  "display_name_en": "ChemdbSearch"
 }

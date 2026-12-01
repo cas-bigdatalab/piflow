@@ -6,7 +6,7 @@ description: |
   即使用户没有明确说出"聚合"或"合并"，只要任务涉及将多个相似标签归类统一，
   就应该使用此skill。
 
-name_zh: 元标签聚合算子
+name_zh: 元标签聚合
 input_params:
   - name: input
     name_zh: 输入JSON文件路径

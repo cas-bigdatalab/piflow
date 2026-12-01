@@ -1,7 +1,7 @@
 ---
 name: s3_file_source_stop
 description: S3 文件输入源算子。用于根据 S3 数据源实例 ID 和对象相对路径下载单个文件，并将该文件作为工作流输入提供给下游算子。该算子没有上游输入，必须作为 DAG 的起始节点使用。
-name_zh: S3文件输入源算子
+name_zh: S3数据源
 input_params:
   - name: source_id
     name_zh: S3 数据源实例 ID

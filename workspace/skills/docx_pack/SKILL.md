@@ -3,7 +3,7 @@ name: docx_pack
 description: 将解压的XML目录重新打包为DOCX文件
 version: 1.0.0
 category: document_processing
-name_zh: 将解压的XML目录重新打包为DOCX文件算子
+name_zh: XML转DOCX
 input_params:
   - name: input_dir
     name_zh: 解压的XML目录路径

@@ -7,7 +7,7 @@ description: |
   
   当用户提到过滤图片、识别人脸、人脸数量检测、图片人脸筛选、按人脸数量过滤等需求时使用此skill。
 
-name_zh: 图像人脸数量过滤器算子
+name_zh: 按人脸数量过滤
 input_params:
   - name: input_path
     name_zh: 输入数据文件路径

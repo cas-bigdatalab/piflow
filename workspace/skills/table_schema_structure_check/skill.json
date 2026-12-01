@@ -47,5 +47,6 @@
     "--output_path",
     "{output_path}"
   ],
-  "tag": "数据校验"
+  "tag": "数据校验",
+  "display_name_en": "TableStructureChecker"
 }

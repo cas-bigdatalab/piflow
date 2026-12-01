@@ -5,7 +5,7 @@ description: |
   当用户提到低信息量过滤、字符数筛选、短文本过滤、超长文本过滤、行数过滤、信息量阈值等需求时使用此skill。
   即使用户没有明确说出"低信息量"，只要任务涉及同时按字符数和行数两个维度过滤文本行，就应该使用此skill。
   不负责按单词数过滤（用words_num_filter）、按token数过滤（用token_num_filter）、按最长单行长度过滤（用maximum_line_length_filter）或按平均行长度过滤（用average_line_length_filter）。与这些skill的关键区别在于：本skill同时校验字符总数与行数两个维度，且原生支持CSV/TSV/Excel多列输入、不依赖data_juicer。
-name_zh: 低信息量过滤算子
+name_zh: 低信息量过滤
 tag: 数据清洗
 input_params:
   - name: input_path
@@ -56,7 +56,7 @@ output_params:
     role: output_data
     type: csv_file
     description: 过滤后的结构化数据文件
-tag: 数据清洗
+tag: 数据筛选
 publisher: COMMUNITY
 ---
 

@@ -66,5 +66,7 @@
     "{flow_name}",
     "--file_name",
     "{file_name}"
-  ]
+  ],
+  "tag": "数据标准化",
+  "display_name_en": "NumericDataRounder"
 }

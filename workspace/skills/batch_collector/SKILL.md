@@ -4,7 +4,7 @@ description: |
   批量文件清单采集器。扫描一个或多个本地文件/目录，或从任务列表加载路径，
   按支持的扩展名生成文件元信息清单，供后续文本、表格、文档、图像等采集流程继续处理。
   当用户需要批量盘点待采集文件、生成本地文件 manifest、统计输入文件类型或为后续采集算子准备文件清单时使用此 skill。
-name_zh: 批量文件清单采集器
+name_zh: 文件目录提取
 input_params:
   - name: input
     name_zh: 输入文件或目录路径列表
@@ -74,7 +74,7 @@ output_params:
     role: data
     type: object
     description: 按扩展名统计的文件数量分布
-tag: 数据筛选
+tag: 数据抽取
 publisher: COMMUNITY
 ---
 

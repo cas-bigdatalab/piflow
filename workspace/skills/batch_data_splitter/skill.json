@@ -88,5 +88,6 @@
     "--random_seed",
     "{random_seed}"
   ],
-  "tag": "数据筛选"
+  "tag": "数据重组",
+  "display_name_en": "DataSplitter"
 }

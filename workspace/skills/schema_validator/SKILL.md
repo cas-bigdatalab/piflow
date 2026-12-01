@@ -9,7 +9,7 @@ description: '显式 schema 校验工具。读取结构化数据与用户提供�
   不负责数据清洗、去重、业务合理性判断、跨字段一致性、参照完整性、分布异常分析或数据转换。
 
   '
-name_zh: 显式 Schema 校验器
+name_zh: Schema校验
 input_params:
 - name: input
   name_zh: 输入文件路径

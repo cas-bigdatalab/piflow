@@ -85,5 +85,7 @@
     "{max_samples}",
     "--num_proc",
     "{num_proc}"
-  ]
+  ],
+  "tag": "数据重组",
+  "display_name_en": "DatasetMixer"
 }

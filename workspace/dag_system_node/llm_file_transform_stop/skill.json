@@ -82,5 +82,7 @@
       "description": "转换后生成的新文本文件引用"
     }
   ],
-  "command_template": []
+  "command_template": [],
+  "tag": "智能处理",
+  "display_name_en": "LLMTextTransformer"
 }

@@ -5,7 +5,7 @@
   "language": "python",
   "script_path": "scripts/run_gaussian_chk_to_fchk.py",
   "entrypoint": "python",
-  "tag": "科学计算",
+  "tag": "数据转换",
   "required_software": "gaussian",
   "input_params": [
     {
@@ -50,7 +50,7 @@
       "role": "output_data",
       "type": "string",
       "description": "输出文件压缩包路径",
-       "default": "acetic_fchk.zip"
+      "default": "acetic_fchk.zip"
     }
   ],
   "command_template": [
@@ -64,5 +64,6 @@
     "{fchk_output_path}",
     "--compressed_output_path",
     "{compressed_output_path}"
-  ]
+  ],
+  "display_name_en": "ChkToFchkConverterWithGaussian"
 }

@@ -6,7 +6,7 @@ description: |
   当用户提到数据类型检查、数值类型校验、字段类型检查、数据格式校验等需求时使用此skill。
   即使用户没有说出"数据类型检查"，只要任务涉及检查数据字段类型是否正确，就应该使用此skill。
 
-name_zh: 质控_数据类型检查算子
+name_zh: 数值类型校验
 input_params:
   - name: input_path
     name_zh: 输入文件路径

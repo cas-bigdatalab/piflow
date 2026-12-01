@@ -3,7 +3,7 @@ name: unique_constraint_check
 description: |
   唯一性约束校验工具。检查指定字段的值是否在全表中唯一，标记重复出现的值所在行
   （保留首次出现），支持空值跳过。当用户提到唯一性检查、重复值检测、主键约束等需求时使用此skill。
-name_zh: 唯一性约束校验算子
+name_zh: 唯一性约束校验
 input_params:
   - name: input_path
     name_zh: 输入文件路径

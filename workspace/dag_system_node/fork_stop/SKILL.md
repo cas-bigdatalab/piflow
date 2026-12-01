@@ -1,7 +1,7 @@
 ---
 name: fork_stop
 description: DAG 分流算子。用于将一个输出参数分流，为多个下游算子提供数据源引用。只有在同一个参数需要被多个节点引用时才使用。本算子不作为大模型生成流水线使用，仅供后端与执行引擎使用。
-name_zh: 分流算子
+name_zh: 分流
 input_params:
   - name: file_path
     name_zh: 输入文件路径
@@ -10,7 +10,7 @@ input_params:
     required: true
     description: 输入文件路径
 output_params:
-tag: 输入
+tag: 流程控制
 node_category: system
 publisher: COMMUNITY
 ---

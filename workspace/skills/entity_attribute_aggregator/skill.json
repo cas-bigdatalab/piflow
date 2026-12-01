@@ -121,5 +121,7 @@
     "{api_endpoint}",
     "--example_prompt",
     "{example_prompt}"
-  ]
+  ],
+  "tag": "数据重组",
+  "display_name_en": "EntityAttributeAggregator"
 }

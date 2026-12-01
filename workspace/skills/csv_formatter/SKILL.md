@@ -7,7 +7,7 @@ description: |
   
   当用户提到CSV格式化、CSV数据加载、读取CSV文件、CSV转JSONL等需求时使用此skill。
 
-name_zh: CSV格式化器算子
+name_zh: CSV格式化
 input_params:
   - name: input_path
     name_zh: 输入CSV文件路径或目录

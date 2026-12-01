@@ -3,7 +3,7 @@ name: time_anomaly_marker
 description: |
   时序/数值异常标记工具。对指定或全部数值列进行 Z-Score 异常和差分突变检测，
   输出 anomaly_flag 与 anomaly_reasons，不删除数据，适用于时序稳态/突变异常识别。
-name_zh: time_anomaly_marker_时序异常标记算子
+name_zh: 时序异常标记
 input_params:
   - name: input_path
     name_zh: 输入文件路径
@@ -41,7 +41,7 @@ output_params:
     role: output_data
     type: csv_file
     description: 包含 anomaly_flag 与 anomaly_reasons 的标记后文件
-tag: 数据清洗
+tag: 数据校验
 publisher: COMMUNITY
 ---
 

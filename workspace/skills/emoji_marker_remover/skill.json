@@ -59,5 +59,7 @@
     "{text_columns}",
     "--text_field",
     "{text_field}"
-  ]
+  ],
+  "tag": "数据清洗",
+  "display_name_en": "EmojiCleaner"
 }

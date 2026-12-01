@@ -7,7 +7,7 @@ description: |
   
   当用户提到单词重复过滤、文本重复比例过滤、n-gram重复过滤、清理重复内容等需求时使用此skill。
 
-name_zh: 单词重复比例过滤器算子
+name_zh: 按单词重复过滤
 input_params:
   - name: input_path
     name_zh: 输入数据文件路径 (JSON/JSONL格式)

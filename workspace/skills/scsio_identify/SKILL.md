@@ -5,7 +5,7 @@ compatibility:
   - python
   - requests
 
-name_zh: 用于识别海洋生物的技能算子
+name_zh: 海洋生物识别
 input_params:
   - name: image_file
     name_zh: 图片文件路径

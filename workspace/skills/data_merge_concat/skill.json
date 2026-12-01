@@ -68,5 +68,6 @@
     "--blocksize",
     "{blocksize}"
   ],
-  "tag": "数据重组"
+  "tag": "数据重组",
+  "display_name_en": "DataConcat"
 }

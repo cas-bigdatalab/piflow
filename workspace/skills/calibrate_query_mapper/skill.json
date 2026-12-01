@@ -65,5 +65,7 @@
     "{api_endpoint}",
     "--response_path",
     "{response_path}"
-  ]
+  ],
+  "tag": "数据标准化",
+  "display_name_en": "QuestionCalibrater"
 }

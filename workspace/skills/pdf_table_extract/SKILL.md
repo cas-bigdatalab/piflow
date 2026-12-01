@@ -3,7 +3,7 @@ name: pdf_table_extract
 description: 从PDF文件中提取表格数据，输出为JSON格式。当用户需要从PDF中提取表格时使用此skill。
 license: Proprietary. LICENSE.txt has complete terms
 
-name_zh: 从PDF文件中提取表格数据，输出为JSON格式算子
+name_zh: PDF表格提取
 input_params:
   - name: input_path
     name_zh: 输入PDF文件路径

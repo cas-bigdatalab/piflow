@@ -4,7 +4,7 @@ description: |
   乱码修复工具。自动检测并修复因编码错误解释导致的乱码文本（Mojibake），支持 GBK/UTF-8、Latin-1/UTF-8、
   Big5、Shift_JIS 等 11 种编码链自动尝试，通过字符合理度评分自动选择最佳修复结果。
   当用户提到乱码修复、编码修复、mojibake、文字乱码、编码错误等需求时使用此skill。
-name_zh: 乱码修复算子
+name_zh: 乱码修复
 input_params:
   - name: input_path
     name_zh: 输入文件路径

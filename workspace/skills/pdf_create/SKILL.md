@@ -5,7 +5,7 @@ description: |
   以及通过JSON配置内容结构（标题、段落、表格等）。当用户需要生成PDF报告、文档时使用此skill。
 license: Proprietary. LICENSE.txt has complete terms
 
-name_zh: 从零创建PDF文件算子
+name_zh: text转PDF
 input_params:
   - name: output_path
     name_zh: 输出PDF文件路径

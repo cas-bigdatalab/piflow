@@ -6,7 +6,7 @@ description: |
   即使用户没有明确说出"敏感词"，只要任务涉及过滤包含特定敏感词的文本内容，
   就应该使用此skill。
 
-name_zh: 敏感词过滤器算子
+name_zh: 按标记词比例过滤
 input_params:
   - name: input
     name_zh: 输入JSON文件路径

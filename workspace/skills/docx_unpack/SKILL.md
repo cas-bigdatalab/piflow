@@ -3,7 +3,7 @@ name: docx_unpack
 description: 将DOCX文件解压为XML目录
 version: 1.0.0
 category: document_processing
-name_zh: 将DOCX文件解压为XML目录算子
+name_zh: DOCX转XML
 input_params:
   - name: input_path
     name_zh: 输入DOCX文件路径

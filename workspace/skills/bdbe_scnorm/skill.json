@@ -53,5 +53,7 @@
     "{species}",
     "--output_dir",
     "{output_dir}"
-  ]
+  ],
+  "tag": "科学计算",
+  "display_name_en": "SingleCellNormalizerForBDBE"
 }

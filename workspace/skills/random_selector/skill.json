@@ -64,5 +64,7 @@
     "{select_num}",
     "--seed",
     "{seed}"
-  ]
+  ],
+  "tag": "数据筛选",
+  "display_name_en": "CsvRandomSelector"
 }

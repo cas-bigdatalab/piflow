@@ -37,5 +37,7 @@
     "{input}",
     "--output",
     "{output}"
-  ]
+  ],
+  "tag": "数据清洗",
+  "display_name_en": "BlankRowCleaner"
 }

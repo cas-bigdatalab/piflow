@@ -345,6 +345,7 @@ async def list_skills_api(
             publisher=publisher,
             is_type_filter=is_type_filter,
             exclude_skill_types=None if (include_placeholder or keyword) else ["占位"],
+            exclude_skill_names=None if (include_placeholder or keyword) else ["missing_operator_stop"],
         )
 
         return {
@@ -387,7 +388,7 @@ async def get_json_by_message_id(
 @router.get("/dag/skill/getSkillTypeCounts", tags=["Skill Management"])
 async def get_skill_type_counts_api():
     try:
-        data = get_skill_type_counts(exclude_skill_types=["占位"])
+        data = get_skill_type_counts(exclude_skill_names=["missing_operator_stop"])
         return {
             "code": 200,
             "data": data,

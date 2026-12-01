@@ -4,7 +4,7 @@ description: |
   智能引号/排版字符规范化工具。将弯引号、长破折号、省略号等排版字符转为标准 ASCII 形式，
   适配 Word/PDF/网页文本的后处理清洗。当用户提到智能引号、弯引号转直引号、排版字符规范化、
   长破折号等需求时使用此skill。
-name_zh: DC32_智能引号规范化算子
+name_zh: 引号规范化
 input_params:
   - name: input_path
     name_zh: 输入文件路径

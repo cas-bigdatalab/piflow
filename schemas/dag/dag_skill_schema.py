@@ -7,6 +7,7 @@ class DagSkill:
         skill_name: str,
         version: str = "1.0.0",
         name_zh: str = None,
+        display_name_en: str = None,
         description: str = None,
         skill_path: str = None,
         file_path: str = None,
@@ -29,6 +30,7 @@ class DagSkill:
         self.skill_name = skill_name
         self.version = version
         self.name_zh = name_zh
+        self.display_name_en = display_name_en
         self.description = description
         self.skill_path = skill_path
         self.file_path = file_path

@@ -66,5 +66,6 @@
     "{min_score}",
     "--chain",
     "{chain}"
-  ]
+  ],
+  "display_name_en": "MojibakeRepairer"
 }

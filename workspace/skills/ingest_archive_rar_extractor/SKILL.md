@@ -1,6 +1,6 @@
 ---
 name: ingest_archive_rar_extractor
-name_zh: RAR 压缩包解压
+name_zh: RAR解压
 description: 'RAR 压缩包解压工具。递归扫描目录内 .rar 文件及分卷（.part1.rar/.part2.rar 等），解压并输出解压清单。依赖
   rarfile 库及系统 unrar 工具。不负责 zip、7z 等其他格式的解压。
 

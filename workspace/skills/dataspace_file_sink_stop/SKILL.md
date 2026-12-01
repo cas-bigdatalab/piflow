@@ -1,7 +1,7 @@
 ---
 name: dataspace_file_sink_stop
 description: Dataspace 文件输出终止算子。用于接收上游算子的单个文件输出，按指定相对目录上传到 Dataspace 空间目录中，实际文件名自动沿用输入文件名。该算子必须作为 DAG 的终止节点使用。
-name_zh: Dataspace文件输出算子
+name_zh: DataSpace输出
 input_params:
   - name: input
     name_zh: 上游文件引用

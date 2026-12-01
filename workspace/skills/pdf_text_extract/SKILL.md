@@ -3,7 +3,7 @@ name: pdf_text_extract
 description: 从PDF文件中提取文本内容，保存为txt文件。当用户需要从PDF中提取文字时使用此skill。
 license: Proprietary. LICENSE.txt has complete terms
 
-name_zh: 从PDF文件中提取文本内容，保存为txt文件算子
+name_zh: PDF文本提取
 input_params:
   - name: input_path
     name_zh: 输入PDF文件路径

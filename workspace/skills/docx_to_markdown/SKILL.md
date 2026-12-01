@@ -3,7 +3,7 @@ name: docx_to_markdown
 description: 将DOCX文档转换为Markdown格式
 version: 1.0.0
 category: document_conversion
-name_zh: 将DOCX文档转换为Markdown格式算子
+name_zh: DOCX转Markdown
 input_params:
   - name: input_path
     name_zh: 输入DOCX文件路径

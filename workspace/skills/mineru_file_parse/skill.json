@@ -1,16 +1,10 @@
 {
   "name": "mineru_file_parse",
-
   "version": "1.0.0",
-
   "description": "MinerU文件解析算子。通过远程调用MinerU接口，解析本地文件（支持PDF、DOC、PPT、Excel、图片等格式），获取文件解析结果（内容、公式、图片等），最终返回ZIP压缩包。",
-
   "language": "python",
-
   "script_path": "scripts/run_mineru_file_parse.py",
-
   "entrypoint": "python scripts/run_mineru_file_parse.py",
-
   "input_params": [
     {
       "name": "file_path",
@@ -51,7 +45,6 @@
       "description": "超时时间（秒），默认1800秒（30分钟）"
     }
   ],
-
   "output_params": [
     {
       "name": "output_zip",
@@ -61,7 +54,6 @@
       "description": "解析结果ZIP压缩包"
     }
   ],
-
   "command_template": [
     "python",
     "{script_path}",
@@ -75,5 +67,7 @@
     "{poll_interval}",
     "--timeout",
     "{timeout}"
-  ]
+  ],
+  "tag": "数据抽取",
+  "display_name_en": "MineruFileParser"
 }

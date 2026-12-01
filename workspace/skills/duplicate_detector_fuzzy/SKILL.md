@@ -5,7 +5,7 @@ description: '模糊去重工具。使用标准库相似度匹配检测并处理
   当用户提到模糊去重、近似重复检测、相似度去重、文本去重等需求时使用此skill。
 
   '
-name_zh: 模糊去重算子
+name_zh: 按字段模糊去重
 input_params:
 - name: input
   name_zh: 输入文件路径

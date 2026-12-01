@@ -4,7 +4,7 @@ description: |
   分子格式转换工具。支持在 .smi、.mol、.xyz、.gjf、.sdf 等格式之间转换，并可从 SMILES 或 2D 结构生成带坐标的 3D 结构。
   当用户提到分子格式转换、3D构象生成、openbabel等需求时使用此skill。
 
-name_zh: 分子格式转换算子
+name_zh: 分子格式转换
 version: 1.0.0
 input_params:
   - name: inputPath

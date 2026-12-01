@@ -9,7 +9,7 @@ description: '数值格式清洗工具。读取 JSONL 结构化数据，按字�
   不负责文本去重、标点清洗、字段校验或非数值内容整理。
 
   '
-name_zh: 数值格式清洗算子
+name_zh: 数值格式清理
 tag: 数据标准化
 input_params:
 - name: input

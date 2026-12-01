@@ -6,7 +6,7 @@ description: |
   当用户提到关联规则校验、数据约束校验、自定义规则校验、条件表达式校验等需求时使用此skill。
   即使用户没有说出"关联规则"，只要任务涉及根据自定义条件表达式进行数据校验，就应该使用此skill。
 
-name_zh: 质控_数值关联规则校验算子
+name_zh: 关联规则校验
 input_params:
   - name: input_path
     name_zh: 输入文件路径

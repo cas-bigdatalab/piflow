@@ -6,7 +6,7 @@ description: |
   即使用户没有明确说出"分片"，只要任务是把整份批量数据均匀拆成多个文件，就应该使用此skill。
   不负责按字段分组导出或随机采样。
 
-name_zh: 批量数据均匀分割算子
+name_zh: 数据分片
 input_params:
   - name: input
     name_zh: 输入文件路径
@@ -70,7 +70,7 @@ output_params:
     default: output_manifest.json
     description: 分割结果清单文件路径（JSON，含 splits_dir/output_files/total_count/actual_num_splits/samples_per_split）
 
-tag: 数据筛选
+tag: 数据重组
 publisher: COMMUNITY
 ---
 

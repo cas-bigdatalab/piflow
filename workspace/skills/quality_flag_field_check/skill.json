@@ -75,5 +75,6 @@
     "{mark_field_name}",
     "--valid_values",
     "{valid_values}"
-  ]
+  ],
+  "display_name_en": "QualityFlagChecker"
 }

@@ -3,7 +3,7 @@ name: docx_validate
 description: 验证DOCX文件格式有效性
 version: 1.0.0
 category: document_processing
-name_zh: 验证DOCX文件格式有效性算子
+name_zh: DOCX格式校验
 input_params:
   - name: input_path
     name_zh: 输入DOCX文件路径

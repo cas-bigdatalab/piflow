@@ -9,7 +9,7 @@ description: '时间窗口采样算子。读取JSONL时间序列记录，按指�
   不负责时间字段清洗、时间聚合统计或异常检测。
 
   '
-name_zh: 时间窗口采样算子
+name_zh: 时间窗口采样
 input_params:
 - name: input
   name_zh: 输入JSONL文件路径

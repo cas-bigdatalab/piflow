@@ -1,7 +1,7 @@
 ---
 name: stacked_symbol_cleaner
 description: '堆叠符号清洗工具。去除纯符号装饰行/分隔线（====、****、----、~~~~、* * * * *、-=-=-=- 等），适配论坛帖子、邮件、旧文档中的符号分隔线清理。当用户提到装饰符号行、分隔线清除、符号堆叠等需求时使用此skill。'
-name_zh: 堆叠符号清洗算子
+name_zh: 堆叠符号清理
 input_params:
 - name: input_path
   name_zh: 输入文件路径

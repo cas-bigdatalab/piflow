@@ -7,7 +7,7 @@ description: |
   
   当用户提到图像文件大小过滤、图片大小筛选、图像尺寸KB/MB过滤、按文件大小过滤等需求时使用此skill。
 
-name_zh: 图像文件大小过滤器算子
+name_zh: 按图像文件大小过滤
 input_params:
   - name: input_path
     name_zh: 输入数据文件路径

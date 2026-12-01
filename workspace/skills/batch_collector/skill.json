@@ -100,5 +100,6 @@
     "--task_list",
     "{task_list}"
   ],
-  "tag": "数据筛选"
+  "tag": "数据抽取",
+  "display_name_en": "FileDirectoryExtractor"
 }

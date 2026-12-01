@@ -9,7 +9,7 @@ description: '按字段拆分数据工具。根据指定字段的值将结构化
   不负责字段聚合统计、行级过滤或跨表关联合并。
 
   '
-name_zh: 按字段拆分数据算子
+name_zh: 按字段值拆分
 input_params:
 - name: input
   name_zh: 输入CSV、TSV、Excel或SPSS文件路径
@@ -63,7 +63,7 @@ output_params:
   role: output_data
   type: directory
   description: 包含拆分后文件的目录
-tag: 数据筛选
+tag: 数据重组
 publisher: COMMUNITY
 ---
 

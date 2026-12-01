@@ -3,7 +3,7 @@ name: docx_text_extract
 description: 从DOCX文件中提取文本内容
 version: 1.0.0
 category: document_processing
-name_zh: 从DOCX文件中提取文本内容算子
+name_zh: DOCX文本提取
 input_params:
   - name: input_path
     name_zh: 输入DOCX文件路径

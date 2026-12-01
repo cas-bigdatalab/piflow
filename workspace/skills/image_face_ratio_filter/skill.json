@@ -77,5 +77,7 @@
     "{any_or_all}",
     "--num_proc",
     "{num_proc}"
-  ]
+  ],
+  "tag": "数据筛选",
+  "display_name_en": "ImageFaceRatioFilter"
 }

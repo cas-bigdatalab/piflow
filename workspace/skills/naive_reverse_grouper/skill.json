@@ -46,5 +46,7 @@
     "{output_path}",
     "--export_path",
     "{export_path}"
-  ]
+  ],
+  "tag": "数据重组",
+  "display_name_en": "NaiveReverseGrouper"
 }

@@ -69,5 +69,6 @@
     "{disable_date}",
     "--disable_currency",
     "{disable_currency}"
-  ]
+  ],
+  "display_name_en": "TimeCurrencyNormalizer"
 }
