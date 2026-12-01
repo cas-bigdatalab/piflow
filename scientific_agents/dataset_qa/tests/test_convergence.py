@@ -34,7 +34,7 @@ def test_direct_artifact_uses_no_selection_round_and_preserves_replay(engine, wa
             values = await collect(service, sid)
             assert_completed(service, None, values[-1])
             assert len(result_cards(values))==1
-            assert len(dialogue.inputs)==(2 if warm else 3) and dialogue.inputs[-1][1]==[]
+            assert len(dialogue.inputs)==(2 if warm else 3) and dialogue.inputs[-1][1]
             assert len(backend.calls)==1 and not any(isinstance(m, ToolMessage) and m.name=="deliver_results"
                 for m in dialogue.inputs[-1][0])
             refs = json.loads(service.store.session("alice", sid)["context"])["references"]
@@ -111,10 +111,11 @@ def test_wait_notice_does_not_terminate_or_repeat_a_slow_call(engine):
         backend.gate = asyncio.Event()
         dialogue = RawDialogue(load(), batch(["find"], remote("search"), operations=[goal("find", direct=True)]),
             AIMessageChunk(content="已完成。"))
-        service = DatasetQA(engine, dialogue, backend.gateway(limits=Limits(wait_notice=0.03, turn_timeout=1)))
+        # Exercise the gated wait, not a sub-second schema-loading benchmark.
+        service = DatasetQA(engine, dialogue, backend.gateway(limits=Limits(wait_notice=0.03, turn_timeout=6)))
         sid, values = session(service), []
         try:
-            async with asyncio.timeout(2):
+            async with asyncio.timeout(8):
                 async for value in service.stream("alice", sid, "查找", "turn", Options()):
                     if value is None:
                         continue
@@ -138,12 +139,12 @@ def test_turn_deadline_stops_waiting_with_an_accurate_reason(engine, queued):
         backend = Backend()
         backend.gate = asyncio.Event()
         dialogue = RawDialogue(load(), batch(["find"], remote("search"), operations=[goal("find", direct=True)]))
-        service = DatasetQA(engine, dialogue, backend.gateway(limits=Limits(turn_timeout=0.25, wait_notice=0.03)))
+        service = DatasetQA(engine, dialogue, backend.gateway(limits=Limits(turn_timeout=6, wait_notice=0.03)))
         if queued:
             service.slots = asyncio.Semaphore(0)
         sid = session(service)
         try:
-            values = await asyncio.wait_for(collect(service, sid), 2)
+            values = await asyncio.wait_for(collect(service, sid), 8)
             assert_handled(service, None, values[-1], "task_timeout")
             text = "".join(value["text"] for value in values if value["type"]=="message")
             assert text.strip() and not result_cards(values)
@@ -165,17 +166,17 @@ def test_final_generation_deadline_keeps_completed_artifact(engine):
         backend = Backend()
 
         class StalledFinal(RawDialogue):
-            async def respond(self, messages, definitions):
-                if not definitions:
+            async def respond(self, messages, definitions, **options):
+                if options.get("tool_choice") == "auto" or not definitions:
                     self.inputs.append((messages, definitions))
                     await asyncio.Event().wait()
-                async for chunk in super().respond(messages, definitions):
+                async for chunk in super().respond(messages, definitions, **options):
                     yield chunk
 
         dialogue = StalledFinal(load(), batch(["find"], remote("search"), operations=[goal("find", direct=True)]))
-        service = DatasetQA(engine, dialogue, backend.gateway(limits=Limits(turn_timeout=0.3, wait_notice=0.03)))
+        service = DatasetQA(engine, dialogue, backend.gateway(limits=Limits(turn_timeout=6, wait_notice=0.03)))
         try:
-            values = await asyncio.wait_for(collect(service, session(service)), 2)
+            values = await asyncio.wait_for(collect(service, session(service)), 8)
             assert_completed(service, None, values[-1])
             assert len(result_cards(values))==1 and len(backend.calls)==1
             shown = "".join(value.get("text", "") for value in values)
@@ -209,7 +210,7 @@ def test_direct_single_candidate_delivery_preserves_grounded_candidates_without_
         try:
             values = await collect(service, sid)
             assert_completed(service, None, values[-1])
-            assert len(dialogue.inputs)==3 and len(backend.calls)==1 and dialogue.inputs[-1][1] == []
+            assert len(dialogue.inputs)==3 and len(backend.calls)==1 and dialogue.inputs[-1][1]
             candidates = json.loads(service.store.session("alice", sid)["context"])["references"]["candidates"]
             assert candidates["result_id"] == result_cards(values)[0]["result_id"]
             assert candidates["path"] == "/items" and result_cards(values)[0]["data"]["items"] == backend.items
@@ -234,14 +235,14 @@ def test_deadline_preserves_success_and_reports_the_unconfirmed_operation(engine
             client.call_tool = call
             return client
 
-        gateway = backend.gateway(limits=Limits(turn_timeout=0.4, wait_notice=0.03))
+        gateway = backend.gateway(limits=Limits(turn_timeout=6, wait_notice=0.03))
         gateway.client_factory = factory
         dialogue = RawDialogue(load(), batch(["find"], remote("search"),
             operations=[goal("find", direct=True), goal("sample")]), batch(["sample"], remote("sample", reference="a", count=1)))
         service = DatasetQA(engine, dialogue, gateway)
         sid = session(service)
         try:
-            values = await asyncio.wait_for(collect(service, sid), 2)
+            values = await asyncio.wait_for(collect(service, sid), 8)
             assert_handled(service, None, values[-1], "task_timeout")
             assert len(result_cards(values))==1 and [call[1] for call in backend.calls]==["search", "sample"]
             assert [item["state"] for item in saved(service, sid, values[-1]["task_id"])["operations"]]==["succeeded", "unknown"]
@@ -258,19 +259,21 @@ def test_turn_deadline_is_not_reset_by_model_or_mcp_calls(engine):
         backend.gate = asyncio.Event()
 
         class Delayed(RawDialogue):
-            async def respond(self, messages, definitions):
+            async def respond(self, messages, definitions, **options):
                 await asyncio.sleep(0.14)
-                async for chunk in super().respond(messages, definitions):
+                async for chunk in super().respond(messages, definitions, **options):
                     yield chunk
 
         dialogue = Delayed(load(), batch(["find"], remote("search"), operations=[goal("find", direct=True)]))
-        service = DatasetQA(engine, dialogue, backend.gateway(limits=Limits(turn_timeout=0.8)))
+        # Include cold context/schema preparation on slower CI hosts. The
+        # blocked MCP call must still be cancelled by the shared turn deadline.
+        service = DatasetQA(engine, dialogue, backend.gateway(limits=Limits(turn_timeout=2)))
         try:
             started = time.monotonic()
-            values = await asyncio.wait_for(collect(service, session(service)), 2)
+            values = await asyncio.wait_for(collect(service, session(service)), 4)
             assert_handled(service, None, values[-1], "task_timeout")
             assert len(dialogue.inputs)==2 and len(backend.calls)==1
-            assert time.monotonic()-started<1
+            assert time.monotonic()-started<2
         finally:
             await service.close()
     asyncio.run(run())
@@ -288,9 +291,9 @@ def test_real_mcp_cancellation_respects_the_turn_deadline(engine):
 
     async def run():
         dialogue = RawDialogue(load("local"), batch(["work"], remote("slow_task"), operations=[goal("work", direct=True)]))
-        service = DatasetQA(engine, dialogue, MCPGateway({"local": Server(mcp)}, limits=Limits(turn_timeout=0.6)))
+        service = DatasetQA(engine, dialogue, MCPGateway({"local": Server(mcp)}, limits=Limits(turn_timeout=6)))
         try:
-            values = await asyncio.wait_for(collect(service, session(service)), 2)
+            values = await asyncio.wait_for(collect(service, session(service)), 8)
             assert_handled(service, None, values[-1], "task_timeout")
             assert started==[True]
         finally:

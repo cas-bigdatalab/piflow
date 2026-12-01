@@ -34,9 +34,9 @@ class LiveDialogue(Dialogue):
         super().__init__()
         self.model_calls = 0
 
-    async def respond(self, messages, definitions):
+    async def respond(self, messages, definitions, **options):
         self.model_calls += 1
-        async for chunk in super().respond(messages, definitions):
+        async for chunk in super().respond(messages, definitions, **options):
             yield chunk
 
 

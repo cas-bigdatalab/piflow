@@ -60,7 +60,9 @@ def test_partial_validation_keeps_local_refs_and_defers_cross_field_conditions()
             await tools.load("data")
             alias = next(iter(tools.loaded))
             original = deepcopy(tools.loaded[alias].schema)
-            assert tools.validate(alias, {"format": "detailed", "size": 3}, deferred={"source"})
+            with pytest.raises(QAError):
+                tools.validate(alias, {"format": "detailed", "size": 3}, deferred={"source"})
+            assert tools.validate(alias, {"format": "detailed", "size": 3}, deferred={"source", "precision"})
             with pytest.raises(QAError):
                 tools.validate(alias, {"source": "actual", "format": "detailed", "size": 3})
             assert tools.validate(alias, {"source": "actual", "format": "detailed", "size": 3, "precision": 2})
@@ -71,7 +73,7 @@ def test_partial_validation_keeps_local_refs_and_defers_cross_field_conditions()
     asyncio.run(run())
 
 
-@pytest.mark.parametrize("invalid", ["tsv", True, None])
+@pytest.mark.parametrize("invalid", ["tsv", True])
 def test_invalid_export_rejected_before_query_and_plan_commit(engine, files, invalid):
     async def run():
         service = DatasetQA(engine, BareDialogue(), MCPGateway({"piflow-corpus": Server(mcp)}))
@@ -87,6 +89,24 @@ def test_invalid_export_rejected_before_query_and_plan_commit(engine, files, inv
                 assert error.value.code == "invalid_parameters"
                 assert not files.requests and not files.writes
                 assert not execution.operations.items and not saved
+        finally:
+            await service.close()
+    asyncio.run(run())
+
+
+def test_optional_export_format_null_uses_declared_default_without_running_prerequisites(engine, files):
+    async def run():
+        service = DatasetQA(engine, BareDialogue(), MCPGateway({"piflow-corpus": Server(mcp)}))
+        try:
+            async with service.gateway.session() as tools:
+                await tools.load("piflow-corpus", query="PubChem CSV")
+                workflow = compact_plan()
+                workflow["steps"][-1]["arguments"]["format"] = None
+                execution, saved = Execution(), {}
+                await install_plan(service, "alice", session(service), Workflow.model_validate(workflow),
+                    tools, execution, saved, {})
+                assert saved["plan"]["spec"]["steps"] and execution.operations.items
+                assert not files.requests and not files.writes
         finally:
             await service.close()
     asyncio.run(run())

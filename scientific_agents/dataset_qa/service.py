@@ -14,7 +14,7 @@ from pydantic import ValidationError
 
 from .context import encode, project, public_result, slice_result
 from .context_budget import recovery_evidence
-from .capabilities import GOAL, OBJECT, SUPPORTING, TASK, adapted, directive_schema, export_operation, inputs, object_identity, presentation as result_presentation, profile, request_identifiers, resolve_tool, same_identity, same_object_identity, validate_export, validate_intent
+from .capabilities import GOAL, OBJECT, SUPPORTING, TASK, adapted, control_inputs, directive_schema, export_operation, inputs, object_identity, presentation as result_presentation, profile, request_identifiers, resolve_tool, same_identity, same_object_identity, validate_export, validate_intent
 from .contracts import QAError
 from .dialogue import INPUTS, Dialogue, OutcomeConfirmation, builtin_definitions
 from .execution import Execution, fingerprint
@@ -1716,6 +1716,8 @@ class DatasetQA:
             target = None
             try:
                 descriptor = profile(tool)
+                policy = self._task_policy(tool, execution.operations, arguments.get(GOAL) or operation_id)
+                arguments = control_inputs(tool, arguments, policy=policy, handles=handles)
                 required = execution.operations.required
                 if not scheduled and len(required) == 1:
                     committed = required[0]
@@ -1729,13 +1731,12 @@ class DatasetQA:
                         arguments = {**arguments, GOAL: committed["id"]}
                 directive = None
                 if adapted(tool) and TASK in arguments:
-                    policy = self._task_policy(tool, execution.operations, arguments.get(GOAL) or operation_id)
                     error = next(Draft202012Validator(directive_schema(descriptor, policy)).iter_errors(arguments[TASK]), None)
                     if error:
                         raise QAError("invalid_parameters", "请按当前工具定义补充任务信息，尚未执行", detail={
                             "path": [TASK, *error.absolute_path], "constraint": error.validator,
                             "required": error.validator_value if error.validator == "required" else None,
-                            "guidance": "Supply the advertised __qa_task fields. For discovery provide original_keywords and keywords; for an exact lookup set both to null. No MCP operation has run."})
+                            "guidance": "Supply the advertised __qa_task fields. For keyword discovery provide original_keywords and keywords; for structured-filter queries or exact lookups set both to null. No MCP operation has run."})
                     try:
                         directive = TaskDirective.model_validate(arguments[TASK], context={
                             "search_policy": policy})
@@ -1745,8 +1746,6 @@ class DatasetQA:
                 goal_choice = arguments.get(GOAL) if adapted(tool) else None
                 supporting = arguments.get(SUPPORTING) if adapted(tool) else False
                 supporting = False if supporting is None else supporting
-                if not isinstance(supporting, bool) or (selector is not None and not isinstance(selector, str)):
-                    raise QAError("invalid_parameters", "对象选择须为已提供的标识，辅助查询标记须为布尔值")
                 if selector is not None and not descriptor.bind:
                     raise QAError("invalid_parameters", "此能力未声明对象参数绑定，请按其业务参数调用")
                 capability = {"server": tool.server, "name": tool.name}

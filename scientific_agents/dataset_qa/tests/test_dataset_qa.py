@@ -139,7 +139,7 @@ class Dialogue(SemanticDialogue):
         self.contexts.append(deepcopy(context))
         return super().messages(message, context)
 
-    async def respond(self, messages, definitions):
+    async def respond(self, messages, definitions, **options):
         self.inputs.append((deepcopy(messages), deepcopy(definitions)))
         response = self.responses.pop(0) if self.responses else AIMessageChunk(content="已处理。")
         if callable(response):
@@ -319,7 +319,7 @@ def test_business_envelopes_preserved_protocol_errors_reported():
             with pytest.raises(QAError) as caught:
                 await tools.call(alias, {})
             assert caught.value.code=="tool_failed"
-            assert caught.value.detail==["Invalid operation"]
+            assert caught.value.detail=={"dispatched": True}
     asyncio.run(run())
 
 
@@ -546,9 +546,9 @@ def test_partial_stream_survives_cancel(engine):
         gate = asyncio.Event()
 
         class Streaming(Dialogue):
-            async def respond(self, messages, definitions):
+            async def respond(self, messages, definitions, **options):
                 if definitions:
-                    async for chunk in super().respond(messages, definitions):
+                    async for chunk in super().respond(messages, definitions, **options):
                         yield chunk
                     return
                 yield AIMessageChunk(content="取消以后仍需保留的回答。"*5)
@@ -579,9 +579,9 @@ def test_first_text_is_streamed_before_model_finishes_and_reasoning_blocks_hidde
         gate = asyncio.Event()
 
         class Streaming(Dialogue):
-            async def respond(self, messages, definitions):
+            async def respond(self, messages, definitions, **options):
                 if definitions:
-                    async for chunk in super().respond(messages, definitions):
+                    async for chunk in super().respond(messages, definitions, **options):
                         yield chunk
                     return
                 yield AIMessageChunk(content=[{"type": "reasoning", "reasoning": "internal"}, {"type": "text", "text": "首"}])
@@ -617,7 +617,7 @@ def test_fragmented_tool_arguments_never_create_empty_messages(engine, monkeypat
         class Fragments(Dialogue):
             round = 0
 
-            async def respond(self, *args):
+            async def respond(self, *args, **options):
                 self.round += 1
                 if self.round==1:
                     for index, text in enumerate(['{', '"query":', '""}']):
@@ -648,7 +648,7 @@ def test_heartbeat_uses_idle_interval_and_progress_resets_it(engine, monkeypatch
         monkeypatch.setattr(runtime, "time", SimpleNamespace(monotonic=lambda: clock[0]))
 
         class Waiting(Dialogue):
-            async def respond(self, *args):
+            async def respond(self, *args, **options):
                 await gate.wait()
                 yield action("request_input", missing="待操作的对象", question="需要处理哪个对象？")
 

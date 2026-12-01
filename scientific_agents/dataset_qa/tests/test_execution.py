@@ -187,7 +187,7 @@ def test_budget_final_answer_streams_before_completion(engine):
         backend, gate = Backend(), asyncio.Event()
 
         class Streaming(Dialogue):
-            async def respond(self, messages, definitions):
+            async def respond(self, messages, definitions, **options):
                 self.inputs.append((messages, definitions))
                 if definitions:
                     if len(self.inputs)==1:
@@ -224,11 +224,11 @@ def test_status_returns_to_execute_while_model_uses_tool_evidence(engine):
         backend, waiting, gate = Backend(), asyncio.Event(), asyncio.Event()
 
         class Waiting(Dialogue):
-            async def respond(self, messages, definitions):
+            async def respond(self, messages, definitions, **options):
                 if len(self.inputs)==2:
                     waiting.set()
                     await gate.wait()
-                async for chunk in super().respond(messages, definitions):
+                async for chunk in super().respond(messages, definitions, **options):
                     yield chunk
 
         service = DatasetQA(engine, Waiting(load(), remote("search")), backend.gateway())

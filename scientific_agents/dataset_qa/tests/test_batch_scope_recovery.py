@@ -76,7 +76,7 @@ def test_scope_only_repair_preserves_typed_calls_and_one_execution_repair(engine
                 assert len(backend.calls) == 3
                 # The successful independent result is retained, not re-executed.
                 assert next(item for item in operations if item["description"] == "数据集详情")["state"] == "succeeded"
-                return native("preview", False, **directory_args)(messages, definitions)
+                return native("preview", False, **{**directory_args, "section": "top"})(messages, definitions)
 
             dialogue.responses = [batch(native("inspect", complete[0], **detail_args),
                 native("preview", complete[1], **directory_args)), repair_scope,
@@ -85,7 +85,7 @@ def test_scope_only_repair_preserves_typed_calls_and_one_execution_repair(engine
             assert_completed(service, sid, events[-1])
             assert len(dialogue.inputs) - baseline == 3 + int(execution_failure)
             assert backend.calls[1:] == [("data", "inspect", detail_args), ("data", "preview", directory_args),
-                *([("data", "preview", directory_args)] if execution_failure else [])]
+                *([("data", "preview", {**directory_args, "section": "top"})] if execution_failure else [])]
             assert len(result_cards(events)) == 2
             ledger = payload(service, sid, events)
             assert not ledger.get("plan")

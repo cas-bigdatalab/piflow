@@ -66,6 +66,7 @@ def test_search_detail_download_followups_with_real_mcp(engine, files, upstream,
 
 @pytest.mark.parametrize("agent_profile", [DATASET_QA_PROFILE, BDBE_PROFILE], ids=lambda p: p.agent_id)
 def test_explicit_accession_batch_uses_one_download_call(engine, files, upstream, download_client, agent_profile):
+    upstream.body = GBFF + GBFF.replace(b"NC_000001", b"NC_000002")
     async def run():
         dialogue = BareDialogue(
             remote("download_bdbe_genbank", dataids=["NC_000001", "NC_000002"],
@@ -81,8 +82,40 @@ def test_explicit_accession_batch_uses_one_download_call(engine, files, upstream
             saved = service.artifacts.recent("alice")
             assert len(saved) == 1
             result = service.artifacts.get("alice", saved[0]["handle"])
-            assert download_client.get(result["resource"]["downloadUrl"]).content == GBFF
+            assert download_client.get(result["resource"]["downloadUrl"]).content == upstream.body
             assert len(dialogue.inputs) == 2
+        finally:
+            await service.close()
+    asyncio.run(run())
+
+
+@pytest.mark.parametrize("status,expected,word,count", [
+    (401, "authentication_required", "认证", 1), (403, "permission_denied", "权限", 1),
+    (500, "upstream_unavailable", "暂时不可用", 2),
+])
+@pytest.mark.parametrize("agent_profile", [DATASET_QA_PROFILE, BDBE_PROFILE], ids=lambda p: p.agent_id)
+def test_classified_failure_has_actionable_feedback_without_model_retry(engine, monkeypatch, agent_profile, status, expected, word, count):
+    from services.bdbe_service import BdbeUpstreamError
+    from .test_decisions import payload
+
+    calls = []
+    def fail(**arguments):
+        calls.append(arguments)
+        raise BdbeUpstreamError("private test diagnostic", status_code=status)
+    monkeypatch.setattr(bdbe_mcp, "query_metadata", fail)
+
+    async def run():
+        dialogue = BareDialogue(remote("search_bdbe_metadata", term="化工", **{TASK: {
+            "complete_request": True, "keywords": ["化工"], "original_keywords": ["化工"]}}))
+        service = DatasetQA(engine, dialogue, MCPGateway({"piflow-corpus": Server(mcp)}), agent_profile=agent_profile)
+        try:
+            sid = session(service)
+            events = await collect(service, sid, "在 BDBE 找化工数据")
+            assert len(calls) == count and len(dialogue.inputs) == 1
+            assert payload(service, sid, events)["error"]["error_code"] == expected
+            answer = "".join(event.get("text", "") for event in events if event["type"] == "message")
+            assert word in answer and "private test diagnostic" not in answer
+            assert "选择其他数据集" not in answer and not result_cards(events)
         finally:
             await service.close()
     asyncio.run(run())

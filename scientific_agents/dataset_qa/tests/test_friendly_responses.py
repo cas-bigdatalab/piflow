@@ -85,7 +85,7 @@ def test_tool_rejection_has_friendly_content_without_an_extra_model_or_mcp_call(
             assert len(result_cards(events))==int(partial)
             payload = json.loads(task["payload"])
             assert payload["operations"][-1]["state"]=="failed"
-            assert payload["operations"][-1]["attempts"][-1]["error"]["detail"]==[DIAGNOSTIC]
+            assert payload["operations"][-1]["attempts"][-1]["error"]["detail"]=={"dispatched": True}
             history = await assert_public_history_and_replay(service, sid, events, request)
             assert history["tasks"][0]["status"]=="COMPLETED"
             assert history["tasks"][0]["outcome"]==events[-1]["outcome"]
@@ -107,8 +107,8 @@ def test_final_model_sees_verified_evidence_without_past_rejection_diagnostics(e
         inspected = []
 
         def corrected(messages, definitions):
-            # Internal correction still receives actionable error information.
-            assert any(DIAGNOSTIC in message.content for message in messages if isinstance(message, ToolMessage))
+            assert_no_diagnostics([message.model_dump(mode="json") for message in messages])
+            assert any("tool_failed" in message.content for message in messages if isinstance(message, ToolMessage))
             return remote("search", query="corrected")(messages, definitions)
 
         def final(messages, definitions):
@@ -142,7 +142,7 @@ def test_final_model_sees_verified_evidence_without_past_rejection_diagnostics(e
             assert len(dialogue.inputs)==(4 if limited else 5)
             payload = saved(service, sid, events[-1]["task_id"])
             assert [attempt["state"] for attempt in payload["operations"][0]["attempts"]]==["failed", "succeeded"]
-            assert payload["operations"][0]["attempts"][0]["error"]["detail"]==[DIAGNOSTIC]
+            assert payload["operations"][0]["attempts"][0]["error"]["detail"]=={"dispatched": True}
             await assert_public_history_and_replay(service, sid, events, request)
             assert len(backend.calls)==2
         finally:
@@ -172,7 +172,7 @@ def test_real_mcp_tool_error_is_private_and_closes_with_a_reply(engine):
             assert events[-1]["outcome"]=="unavailable" and not result_cards(events)
             assert calls==["query_records"] and len(dialogue.inputs)==2
             payload = json.loads(task["payload"])
-            assert DIAGNOSTIC in json.dumps(payload["operations"], ensure_ascii=False)
+            assert_no_diagnostics(payload["operations"])
             await assert_public_history_and_replay(service, sid, events, request)
             assert calls==["query_records"] and len(dialogue.inputs)==2
         finally:
@@ -256,11 +256,10 @@ def test_recovery_clarification_does_not_publish_planner_diagnostics_or_store_th
         gateway = with_fault(backend, lambda name, args: args.get("query")=="first")
 
         def clarify(messages, definitions):
-            assert any(DIAGNOSTIC in message.content for message in messages if isinstance(message, ToolMessage))
+            assert_no_diagnostics([message.model_dump(mode="json") for message in messages])
             memory = action("remember", operations=[goal("find"), goal("next", description=DIAGNOSTIC)],
                 calls=[], values={"private_notes": DIAGNOSTIC, "preferred_format": DIAGNOSTIC})
-            question = action("request_input", missing="请选择后续处理的数据集和所需内容。",
-                question=DIAGNOSTIC, options=[{"label": DIAGNOSTIC, "value": DIAGNOSTIC}])
+            question = action("request_input", missing="导出格式", question="需要 CSV 还是 JSONL？", options=["CSV", "JSONL"])
             return AIMessageChunk(content="", tool_calls=[*memory.tool_calls, *question.tool_calls])
 
         dialogue = RawDialogue(load(), batch(["find"], remote("search", query="first"),
@@ -272,14 +271,14 @@ def test_recovery_clarification_does_not_publish_planner_diagnostics_or_store_th
             assert events[-1]["status"]=="WAITING_INPUT"
             assert_no_diagnostics(events)
             interaction, = [event for event in events if event["type"]=="interaction"]
-            assert interaction["question"].strip() and not interaction.get("options")
+            assert interaction["question"] == "需要 CSV 还是 JSONL？" and interaction["options"] == ["CSV", "JSONL"]
             history = await service.get_session("alice", sid)
             assert_no_diagnostics(history)
             context = json.loads(service.store.session("alice", sid)["context"])
             assert context["memory"]["preferred_format"]=="csv" and "private_notes" not in context["memory"]
             assert_no_diagnostics(context)
             payload = saved(service, sid, events[-1]["task_id"])
-            assert payload["operations"][0]["attempts"][0]["error"]["detail"]==[DIAGNOSTIC]
+            assert payload["operations"][0]["attempts"][0]["error"]["detail"]=={"dispatched": True}
             assert payload["diagnostics_exposed"] is True
             assert await collect(service, sid, request)==events
             assert len(backend.calls)==1 and len(dialogue.inputs)==3
@@ -298,7 +297,7 @@ def test_recovery_goal_labels_and_memory_cannot_reintroduce_private_details_into
         checked = []
 
         def recover(messages, definitions):
-            assert any(DIAGNOSTIC in message.content for message in messages if isinstance(message, ToolMessage))
+            assert_no_diagnostics([message.model_dump(mode="json") for message in messages])
             return batch(["find"], remote("search", query="corrected"),
                 operations=[goal("find"), goal("next", description=DIAGNOSTIC, output="answer")],
                 values={"private_notes": DIAGNOSTIC, "preferred_format": DIAGNOSTIC})(messages, definitions)
@@ -327,7 +326,7 @@ def test_recovery_goal_labels_and_memory_cannot_reintroduce_private_details_into
             assert_no_diagnostics(context)
             assert context["memory"]["preferred_format"]=="csv"
             payload = saved(service, sid, events[-1]["task_id"])
-            assert payload["operations"][0]["attempts"][0]["error"]["detail"]==[DIAGNOSTIC]
+            assert payload["operations"][0]["attempts"][0]["error"]["detail"]=={"dispatched": True}
             assert len(backend.calls)==2 and len(dialogue.inputs)==4
         finally:
             await service.close()

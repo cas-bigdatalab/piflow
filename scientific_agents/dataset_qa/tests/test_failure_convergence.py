@@ -8,8 +8,8 @@ from ..contracts import QAError
 from ..operations import Operations
 from ..responses import notice
 from ..service import DatasetQA
-from .test_dataset_qa import action, collect, engine, load, remote, result_cards, session
-from .test_decisions import BareDialogue, configured, payload
+from .test_dataset_qa import action, collect, definition, engine, load, remote, result_cards, session
+from .test_decisions import BareDialogue, configured, payload, text
 from .test_planning import approve, specimen
 from .test_operations import batch, goal
 from .test_runtime import RawDialogue
@@ -160,3 +160,60 @@ def test_internal_validation_feedback_is_not_a_user_clarification():
     for code in ("invalid_parameters", "invalid_pointer", "result_not_found", "invalid_tool_call"):
         text = notice(QAError(code, "PRIVATE"))
         assert "确认操作对象" not in text and "PRIVATE" not in text
+
+
+@pytest.mark.parametrize("independent", [False, True])
+def test_empty_lookup_blocks_only_consumers_of_missing_records_without_replanning(engine, independent):
+    async def run():
+        backend = configured()
+        original = backend.client
+        def client(*args, **kwargs):
+            connection = original(*args, **kwargs)
+            dispatch = connection.call_tool
+            async def call(name, arguments, **options):
+                response = await dispatch(name, arguments, **options)
+                if name == "search" and arguments.get("query") == "资源":
+                    response.structured_content = {"items": [], "pagination": {"total": 0}}
+                return response
+            connection.call_tool = call
+            return connection
+        backend.client = client
+        spec = specimen()
+        if independent:
+            spec["outcomes"].append({"key": "other", "description": "独立查询", "kind": "search"})
+            spec["steps"].append({"key": "other", "tool": "search", "arguments": {"query": "other"}, "produces": ["other"]})
+        dialogue = BareDialogue(load(), action("remember", plan=spec), approve)
+        service = DatasetQA(engine, dialogue, backend.gateway())
+        try:
+            sid = session(service)
+            events = await collect(service, sid, "查询后查看详情和样例，并保留独立查询")
+            saved = payload(service, sid, events)
+            assert len(dialogue.inputs) == 3 and len(backend.calls) == 1 + int(independent)
+            assert not any(name in {"inspect", "sample"} for _, name, _ in backend.calls)
+            assert all(not item["attempts"] for item in saved["operations"][1:3])
+            assert saved["error"]["error_code"] == "no_matches"
+            assert len(result_cards(events)) == int(independent)
+            assert events[-1]["outcome"] == ("partial" if independent else "unavailable")
+        finally:
+            await service.close()
+    asyncio.run(run())
+
+
+def test_whole_empty_collection_can_still_be_passed_to_an_accepting_consumer(engine):
+    async def run():
+        backend = configured()
+        backend.items = []
+        backend.catalog["data"].append(definition("aggregate", {"rows": {"type": "array"}}, ["rows"]))
+        spec = {"outcomes": [{"key": "aggregate", "description": "汇总", "kind": "aggregate"}], "steps": [
+            {"key": "find", "tool": "search", "arguments": {"query": "资源"}},
+            {"key": "sum", "tool": "aggregate", "inputs": {"rows": {"step": "find", "path": "/items"}},
+                "produces": ["aggregate"]}]}
+        dialogue = BareDialogue(load(limit=8), action("remember", plan=spec), approve, text())
+        service = DatasetQA(engine, dialogue, backend.gateway())
+        try:
+            events = await collect(service, session(service), "查询并汇总")
+            assert backend.calls[-1] == ("data", "aggregate", {"rows": []})
+            assert "outcome" not in events[-1] and len(result_cards(events)) == 1
+        finally:
+            await service.close()
+    asyncio.run(run())

@@ -336,23 +336,24 @@ def test_full_qa_plan_two_calls_and_empty_dependency_closure(engine, files, monk
             saved = payload(service, sid, values)
             if empty:
                 assert saved["operations"][1]["state"] == "unavailable"
-            assert saved["plan"]["acceptance"]["file"]["state"] == ("unavailable" if empty else "accepted")
+            meets_quantity = quantity_check == "at_most" or quantity == 2
+            assert saved["plan"]["acceptance"]["file"]["state"] == (
+                "unavailable" if empty else "accepted" if meets_quantity else "incomplete")
             outcome = saved["plan"]["spec"]["outcomes"][0]
             assert {"path": "/resource/format", "test": "equals", "value": "csv", "optional": False} in outcome["checks"]
             outcome["checks"] = [check for check in outcome["checks"] if check["path"] != "/resource/format"]
-            if quantity_check == "at_most":
-                assert outcome["targets"] == []
-                assert outcome["checks"] == [{"path": "/record_count", "test": "at_most", "value": 1000, "optional": False}]
-            else:
-                assert saved["plan"]["acceptance"]["file"]["targets_met"] is (not empty and quantity == 2)
-                if quantity_check == "equals":
-                    assert outcome["checks"] == [{"path": "/record_count", "test": "at_most", "value": quantity, "optional": False}]
-                    assert outcome["targets"][0]["value"] == quantity
-            assert len(dialogue.inputs) == 4
+            assert outcome["targets"] == []
+            assert outcome["checks"] == [{"path": "/record_count", "test": quantity_check,
+                "value": quantity, "optional": False}]
+            # A proven missing prerequisite closes without a futile model
+            # repair/finalization round; the successful path is unchanged.
+            assert len(dialogue.inputs) == (3 if empty or not meets_quantity else 4)
             if not empty:
                 cards = result_cards(values)
                 assert len(cards) == 1 and cards[0]["data"]["items"][0]["record_count"] == 2
                 assert len(service.artifacts.recent("alice")) == 2
+                if not meets_quantity:
+                    assert values[-1]["outcome"] == "partial"
             else:
                 assert saved["operations"][1]["state"] == "unavailable"
         finally:
@@ -361,7 +362,7 @@ def test_full_qa_plan_two_calls_and_empty_dependency_closure(engine, files, monk
 
 
 @pytest.mark.parametrize("quantity", [1000, 1000.0, 2.5, "1000", True])
-def test_quantity_normalization_keeps_upper_bound_and_non_numeric_identity(engine, quantity):
+def test_plan_compilation_preserves_hard_quantity_and_identity_checks(engine, quantity):
     async def run():
         tool = Tool("files", "read", "", {"type": "object", "properties": {}}, {},
             {"piflow": {"qa": {"result": {"kind": "records", "target_paths": ["/record_count"]}}}})
@@ -376,14 +377,11 @@ def test_quantity_normalization_keeps_upper_bound_and_non_numeric_identity(engin
                 await install_plan(service, "alice", session(service), plan, tools, Execution(), saved, {})
             outcome = saved["plan"]["spec"]["outcomes"][0]
             assert outcome["checks"][1] == plan.outcomes[0].checks[1].model_dump()
-            if type(quantity) in {int, float}:
-                check = Check.model_validate(outcome["checks"][0])
-                assert check.test == "at_most" and check.value == quantity
-                assert check.matches({"record_count": 1}) and not check.matches({"record_count": quantity+1})
-                assert outcome["targets"][0]["value"] == quantity
-            else:
-                assert outcome["checks"] == [item.model_dump() for item in plan.outcomes[0].checks]
-                assert outcome["targets"] == []
+            assert outcome["checks"] == [item.model_dump() for item in plan.outcomes[0].checks]
+            assert outcome["targets"] == []
+            check = Check.model_validate(outcome["checks"][0])
+            assert check.matches({"record_count": quantity})
+            assert not check.matches({"record_count": "different"})
         finally:
             await service.close()
     asyncio.run(run())

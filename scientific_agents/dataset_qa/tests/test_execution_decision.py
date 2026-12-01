@@ -111,7 +111,9 @@ def test_complete_search_closes_normally_without_recovery_reopening_tools():
         execution.recovering = recovering
         available = execution.actions(tools())
         assert "deliver_results" in available
-        assert not set(tools()) & available
+        assert {"search", "inspect"} <= available
+        assert "transform" not in available
+        assert not set(tools()) & execution.actions(tools(), closing=True)
 
 
 @pytest.mark.parametrize("reviewed", [None, 1])

@@ -14,7 +14,7 @@ from ..contracts import Limits, QAError, Server
 from ..mcp import MCPGateway, Tool
 from ..service import DatasetQA
 from .assertions import assert_completed
-from .test_dataset_qa import Backend, action, collect, engine, remote, session
+from .test_dataset_qa import Backend, action, collect, engine, remote, result_cards, session
 from .test_decisions import BareDialogue, goals, payload, text
 
 
@@ -116,7 +116,7 @@ def qa(engine, dialogue):
     return DatasetQA(engine, dialogue, MCPGateway({"piflow-corpus": Server(corpus_mcp.mcp)}))
 
 
-@pytest.mark.parametrize("keyword", ["Murphyyyy/RIGen-Xonotic-Dataset", "Archive/Temperature", "SA-CORPUS-B031"])
+@pytest.mark.parametrize("keyword", ["Murphyyyy/RIGen-Xonotic-Dataset", "Archive/Temperature", "SA-CORPUS-B031", "共和县光伏观测站campbell仪器观测数据"])
 @pytest.mark.parametrize("tool,kind,message", [
     ("get_corpus_dataset_directory", "directory", "我想看{keyword}的目录结构"),
     ("get_corpus_dataset_detail", "detail", "我想看{keyword}的来源和作者详情"),
@@ -137,6 +137,49 @@ def test_keywords_are_looked_up_and_returned_objects_supply_ids(engine, corpus, 
             assert not payload(service, sid, events).get("error")
             for name in (tool, "search_corpus_datasets"):
                 assert any(d["function"]["name"].endswith("_" + name) for d in dialogue.inputs[0][1])
+        finally:
+            await service.close()
+    asyncio.run(run())
+
+
+@pytest.mark.parametrize("field,keyword", [("生命科学", None), ("地球科学", None), ("生命科学", "基因")])
+def test_declared_field_filters_reach_http_and_remain_fixed_during_keyword_paging(engine, monkeypatch, field, keyword):
+    from services import corpus_connector_service as upstream
+
+    calls = []
+    rows = [{"id": str(i), "cstr": f"record-{i}", "title": f"Sample {i}", "field": field} for i in range(6)]
+
+    def post(url, *, params, json, timeout):
+        assert url.endswith("/dataset.page")
+        calls.append((deepcopy(params), deepcopy(json)))
+        start = (params["pageNum"] - 1) * params["pageSize"]
+        body = {"code": 200, "data": {"content": rows[start:start + params["pageSize"]], "totalElements": len(rows)}}
+        return SimpleNamespace(raise_for_status=lambda: None, json=lambda: deepcopy(body))
+
+    monkeypatch.setattr(upstream, "_fetch_all_connector_details", lambda: {})
+    monkeypatch.setattr(upstream.requests, "post", post)
+
+    async def run():
+        arguments = {"field": field, "sources": ["source-a"]}
+        directive = {"complete_request": True, "keywords": None, "original_keywords": None}
+        if keyword:
+            arguments["query"] = keyword
+            directive.update(keywords=[keyword], original_keywords=[keyword], target_count=6)
+        dialogue = BareDialogue(remote("search_corpus_datasets", **arguments, **{TASK: directive}), text())
+        service = qa(engine, dialogue)
+        try:
+            sid = session(service)
+            events = await collect(service, sid, f"找{field}领域的数据集" + (f"，与{keyword}有关，至少6条" if keyword else ""))
+            assert_completed(service, sid, events[-1])
+            expected_filters = {"field": field, "sources": ["source-a"]}
+            if keyword:
+                expected_filters["keywords"] = keyword
+            assert calls == [({"pageNum": page, "pageSize": 5}, expected_filters)
+                for page in ([1, 2] if keyword else [1])]
+            card, = result_cards(events)
+            assert [row["cstr"] for row in card["data"]["items"]] == [row["cstr"] for row in rows[:6 if keyword else 5]]
+            assert len(dialogue.inputs) == 2
+            assert not payload(service, sid, events).get("error")
         finally:
             await service.close()
     asyncio.run(run())
@@ -164,6 +207,79 @@ def test_unlabelled_argument_is_corrected_before_dispatch_without_committing_a_f
             state = payload(service, sid, events)
             assert not state.get("error")
             assert all(op["state"] == "succeeded" for op in state["operations"])
+        finally:
+            await service.close()
+    asyncio.run(run())
+
+
+@pytest.mark.parametrize("supporting,complete", [("false", True), (" FALSE ", "true"), (False, "TRUE")])
+def test_unambiguous_control_spelling_keeps_named_lookup_and_directory_on_the_normal_path(engine, corpus, supporting, complete):
+    keyword = "Observatory/Instrument readings"
+    corpus.items[0]["title"] = keyword
+
+    async def run():
+        dialogue = BareDialogue(lookup(keyword), remote("get_corpus_dataset_directory", **{
+            OBJECT: "object:1", SUPPORTING: supporting, TASK: {"complete_request": complete}}), text())
+        service = qa(engine, dialogue)
+        try:
+            sid = session(service)
+            events = await collect(service, sid, "查看 " + keyword + " 的目录结构")
+            assert_completed(service, sid, events[-1])
+            assert corpus.calls == [("search", keyword), ("directory", "real-001")]
+            assert len(dialogue.inputs) == 3
+            assert not payload(service, sid, events).get("error")
+        finally:
+            await service.close()
+    asyncio.run(run())
+
+
+@pytest.mark.parametrize("field,value,actual_type", [
+    (OBJECT, {"title": "Observatory/Instrument readings"}, "object"),
+    (OBJECT, ["Observatory/Instrument readings"], "array"),
+    (SUPPORTING, "maybe", "string"),
+])
+def test_invalid_controls_identify_the_field_and_recover_via_the_declared_lookup(engine, corpus, field, value, actual_type):
+    keyword = "Observatory/Instrument readings"
+    corpus.items[0]["title"] = keyword
+
+    async def run():
+        def correct(messages, definitions):
+            feedback = json.loads(messages[-1].content)
+            detail = feedback["detail"]
+            assert detail["path"] == [field] and detail["actual_type"] == actual_type
+            assert detail["dispatched"] is False and corpus.calls == []
+            if field == OBJECT:
+                assert detail["available_objects"] == []
+                assert detail["lookup_tools"] == [{"field": "cstr", "server": "piflow-corpus", "tool": "search_corpus_datasets"}]
+            return lookup(keyword)(messages, definitions)
+
+        dialogue = BareDialogue(operate("get_corpus_dataset_detail", **{field: value}), correct,
+            operate("get_corpus_dataset_directory", **{OBJECT: "object:1"}), text())
+        service = qa(engine, dialogue)
+        try:
+            sid = session(service)
+            events = await collect(service, sid, "查看 " + keyword + " 的目录结构")
+            assert_completed(service, sid, events[-1])
+            assert corpus.calls == [("search", keyword), ("directory", "real-001")]
+            assert not payload(service, sid, events).get("error")
+        finally:
+            await service.close()
+    asyncio.run(run())
+
+
+def test_unrepaired_control_error_explains_no_dispatch_without_an_outage_claim(engine, corpus):
+    async def run():
+        wrong = operate("get_corpus_dataset_directory", **{OBJECT: {"title": "Observatory"}})
+        service = qa(engine, BareDialogue(wrong, wrong))
+        try:
+            sid = session(service)
+            events = await collect(service, sid, "查看 Observatory 的目录结构")
+            saved = payload(service, sid, events)
+            assert saved["error"]["error_code"] == "invalid_parameters"
+            assert saved["error"]["detail"]["dispatched"] is False
+            assert corpus.calls == []
+            answer = "".join(event.get("text", "") for event in events if event["type"] == "message")
+            assert "未发出" in answer and "稍后" not in answer and "换" not in answer
         finally:
             await service.close()
     asyncio.run(run())

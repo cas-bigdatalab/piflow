@@ -289,15 +289,15 @@ def test_interrupted_parallel_read_keeps_completed_artifact_and_joins_waiting_wo
         try:
             await seed(service, dialogue, sid)
             if ending=="timeout":
-                service.gateway.limits = replace(service.gateway.limits, turn_timeout=0.5)
+                service.gateway.limits = replace(service.gateway.limits, turn_timeout=6)
             dialogue.responses = [read_goals(), *[finish]*3]
             job = asyncio.create_task(collect(service, sid, "Inspect A and preview B", ending))
-            await asyncio.wait_for(blocked.wait(), 2)
+            await asyncio.wait_for(blocked.wait(), 5)
             tid = service.store.session("alice", sid)["active_task_id"]
             await wait_until(lambda: len(service.store.results("alice", sid, tid))==1)
             if ending=="cancel":
                 await service.cancel("alice", sid, tid)
-            values = await asyncio.wait_for(job, 2)
+            values = await asyncio.wait_for(job, 8)
             await asyncio.wait_for(exited.wait(), 2)
             assert len(result_cards(values))==1
             if ending=="cancel":

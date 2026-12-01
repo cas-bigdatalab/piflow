@@ -120,7 +120,7 @@ def test_final_model_receives_titles_within_budget_and_public_results_are_unchan
             return connection
 
         class BudgetedDialogue(Dialogue):
-            async def respond(self, messages, definitions):
+            async def respond(self, messages, definitions, **options):
                 bounded = self.budget(messages, definitions)
                 if not definitions:
                     final_inputs.append(bounded)

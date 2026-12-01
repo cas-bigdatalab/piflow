@@ -279,6 +279,8 @@ def notice(error, retained=False, subject=None, *, resource_noun="数据集"):
     if code in {"execution_unknown", "task_timeout"}:
         return "这次还没有收到可确认的完整结果。为避免重复处理，可能已经执行的操作需要先确认结果。您也可以指定其他要查看的内容。"
     if code in {"invalid_parameters", "invalid_pointer", "result_not_found", "invalid_tool_call"}:
+        if isinstance(detail, dict) and detail.get("dispatched") is False:
+            return "我未能正确组织这次查询，请求尚未发出，不能据此判断数据是否存在。您的原始需求已保留，可以让我继续按原要求查找。"
         return "本次尚未取得可确认的完整结果。您已提供的要求仍保留，可以稍后让我按原要求继续处理。"
     if code in {"result_too_large", "context_too_large", "step_limit", "no_progress", "invalid_delivery"}:
         return "本次尚未取得可确认的完整结果。您已提供的要求仍保留。"

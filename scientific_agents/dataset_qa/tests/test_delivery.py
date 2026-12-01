@@ -210,9 +210,9 @@ def test_selected_result_survives_cancel_or_final_model_failure(engine, terminal
         backend, gate = Backend(), asyncio.Event()
 
         class Streaming(Dialogue):
-            async def respond(self, messages, definitions):
+            async def respond(self, messages, definitions, **options):
                 if definitions:
-                    async for chunk in super().respond(messages, definitions):
+                    async for chunk in super().respond(messages, definitions, **options):
                         yield chunk
                     return
                 yield AIMessageChunk(content="已取得预览。")
@@ -293,17 +293,17 @@ def test_delivery_budget_can_be_corrected_without_publishing_partial_selection(e
     asyncio.run(run())
 
 
-def test_clarification_and_text_only_responses_do_not_publish_tool_evidence(engine):
+def test_clarification_publishes_requested_results_but_text_only_evidence_stays_private(engine):
     async def run():
         service = DatasetQA(engine, Dialogue(load(), remote("search"),
             action("request_input", missing="多个候选中需要操作的对象", question="选择哪个？", options=["甲", "乙"])), Backend().gateway())
         sid = session(service)
         values = await collect(service, sid)
-        assert values[-1]["status"]=="WAITING_INPUT" and not result_cards(values)
+        assert values[-1]["status"]=="WAITING_INPUT" and len(result_cards(values))==1
         assert [v["type"] for v in values][-2:]==["interaction", "done"]
         assert "missing" not in values[-2]
         assert "missing" not in (await service.get_session("alice", sid))["interaction"]
-        assert not any(i["item_type"]=="RESULT_CARD" for i in (await service.get_session("alice", sid))["items"])
+        assert sum(i["item_type"]=="RESULT_CARD" for i in (await service.get_session("alice", sid))["items"]) == 1
         def text_search(messages, definitions):
             return with_operations(remote("search")(messages, definitions), messages, definitions, output="answer", resume=False)
         service.dialogue.responses = [text_search, action("deliver_results"), AIMessageChunk(content="这是一段文字解释。")]
@@ -394,7 +394,7 @@ def test_final_tool_call_degrades_without_restarting_mcp_execution(engine):
         backend = Backend()
 
         class RefusingDelivery(Dialogue):
-            async def respond(self, messages, definitions):
+            async def respond(self, messages, definitions, **options):
                 self.inputs.append((messages, definitions))
                 if len(self.inputs)==1:
                     yield load()

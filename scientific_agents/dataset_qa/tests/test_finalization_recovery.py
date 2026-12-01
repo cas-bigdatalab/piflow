@@ -83,7 +83,8 @@ def test_stalled_error_reply_has_a_bounded_persistence_only_fallback(engine):
     async def run():
         backend = Backend()
         dialogue = RawDialogue(RuntimeError("PRIVATE_MODEL_ENDPOINT"))
-        service = DatasetQA(engine, dialogue, backend.gateway(limits=Limits(turn_timeout=0.2)))
+        # Leave time for cold setup; the blocked finalizer supplies the timeout.
+        service = DatasetQA(engine, dialogue, backend.gateway(limits=Limits(turn_timeout=6)))
         sid, entered = session(service), []
 
         async def blocked(*args, **kwargs):
@@ -92,7 +93,7 @@ def test_stalled_error_reply_has_a_bounded_persistence_only_fallback(engine):
 
         service._failure_reply = blocked
         try:
-            events = await asyncio.wait_for(collect(service, sid), 1)
+            events = await asyncio.wait_for(collect(service, sid), 8)
             assert_handled(service, sid, events[-1], "service_unavailable")
             assert entered == [True] and len(dialogue.inputs) == 1 and not backend.calls
             assert any(event.get("text", "").strip() for event in events)

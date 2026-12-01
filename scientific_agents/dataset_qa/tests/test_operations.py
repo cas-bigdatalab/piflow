@@ -259,7 +259,7 @@ def test_model_operation_view_is_bounded_and_retains_saved_receipts():
     {"operations": [goal("a")], "calls": ["unknown"]}])
 def test_invalid_explicit_legacy_bindings_are_corrected_before_any_dispatch(engine, metadata):
     class Unannotated(RawDialogue):
-        async def respond(self, messages, definitions):
+        async def respond(self, messages, definitions, **options):
             self.inputs.append((messages, definitions))
             response = self.responses.pop(0)
             yield response(messages, definitions) if callable(response) else response
@@ -383,6 +383,7 @@ def test_model_retry_respects_previous_execution_safety_and_keeps_other_goal(eng
     async def run():
         backend = Backend()
         backend.catalog["data"][1].annotations = {"readOnlyHint": safe, "idempotentHint": safe}
+        backend.catalog["data"][1].inputSchema["properties"]["section"] = {"type": "string"}
         original = backend.client
 
         def client(*args, **kwargs):
@@ -399,7 +400,7 @@ def test_model_retry_respects_previous_execution_safety_and_keeps_other_goal(eng
         gateway.client_factory = client
         dialogue = RawDialogue(load(), batch(["a"], remote("inspect", reference="a"),
             operations=[goal("a", output="answer"), goal("b", output="answer")]),
-            batch(["a", "b"], remote("inspect", reference="a"), remote("inspect", reference="b")),
+            batch(["a", "b"], remote("inspect", reference="a", section="overview"), remote("inspect", reference="b")),
             action("deliver_results"), AIMessageChunk(content="完成。"))
         service = DatasetQA(engine, dialogue, gateway)
         sid = session(service)
@@ -419,12 +420,14 @@ def test_model_retry_respects_previous_execution_safety_and_keeps_other_goal(eng
     asyncio.run(run())
 
 
-def test_safe_upstream_correction_uses_existing_global_budget(engine):
+def test_safe_parameter_corrections_use_existing_global_budget(engine):
     async def run():
         backend = Backend()
         backend.protocol_error = True
         backend.catalog["data"][1].annotations = {"readOnlyHint": True, "idempotentHint": True}
-        dialogue = RawDialogue(load(), *[batch(["a"], remote("inspect", reference="a"), operations=[goal("a")]) for _ in range(3)])
+        backend.catalog["data"][1].inputSchema["properties"]["section"] = {"type": "string"}
+        dialogue = RawDialogue(load(), *[batch(["a"], remote("inspect", reference="a", section=section),
+            operations=[goal("a")]) for section in ("summary", "overview", "metadata")])
         service = DatasetQA(engine, dialogue, backend.gateway())
         try:
             values = await collect(service, session(service), "查看 A")

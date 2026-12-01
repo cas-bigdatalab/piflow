@@ -70,14 +70,14 @@ def test_unavailable_capability_has_named_feedback_without_extra_explanation_cal
             reply = "".join(event.get("text", "") for event in events if event["type"]=="message")
             assert reply==f"本次没有取得可展示的{label}。您可以选择其他数据集，或指定其他希望了解的信息。"
             assert not result_cards(events)
-            assert len(dialogue.inputs)==3+corrections and len(backend.calls)==3+corrections
+            assert len(dialogue.inputs)==3+corrections and len(backend.calls)==3
             assert backend.calls[-1]==("directory", {"reference": "0"})
             assert events==await collect(service, sid, request, "preview")
             history = json.dumps(await service.get_session("alice", sid), ensure_ascii=False)
             assert reply in history
             assert all(value not in history for value in ("PRIVATE_BACKEND_TRACE", "待处理事项", "/srv/secret.py"))
             payload = json.loads(task["payload"])
-            assert "PRIVATE_BACKEND_TRACE" in json.dumps(payload["operations"][0]["attempts"])
+            assert "PRIVATE_BACKEND_TRACE" not in json.dumps(payload["operations"][0]["attempts"])
         finally:
             await service.close()
     asyncio.run(run())

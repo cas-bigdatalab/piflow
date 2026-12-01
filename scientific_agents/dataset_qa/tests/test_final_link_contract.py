@@ -24,7 +24,7 @@ class FinalStream(Dialogue):
         self.closed = False
         self.input = None
 
-    async def respond(self, messages, definitions):
+    async def respond(self, messages, definitions, **options):
         self.calls += 1
         assert not definitions
         self.input = self.budget(messages, definitions)

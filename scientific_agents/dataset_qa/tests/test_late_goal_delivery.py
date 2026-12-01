@@ -278,7 +278,7 @@ def test_late_goal_never_promotes_unrelated_or_ambiguous_evidence(engine, case):
             # Recovery may show unconfirmed findings, never count them as
             # satisfying the late goals. Explicit auxiliary receipts stay hidden.
             assert len(result_cards(events))==(0 if case=="supporting" else 1)
-            assert events[-1]["outcome"]=="partial"
+            assert events[-1]["outcome"]==("unavailable" if case=="supporting" else "partial")
             assert all(not item["attempts"] for item in required)
         finally:
             await service.close()

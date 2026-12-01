@@ -342,10 +342,10 @@ def test_successful_directory_result_triggers_walk_during_answer_generation(engi
             return instance
 
         class WaitingAnswer(BareDialogue):
-            async def respond(self, messages, definitions):
+            async def respond(self, messages, definitions, **options):
                 if not definitions:
                     await asyncio.wait_for(expanded.wait(), 1)
-                async for chunk in super().respond(messages, definitions):
+                async for chunk in super().respond(messages, definitions, **options):
                     yield chunk
 
         gateway = backend.gateway()
@@ -600,6 +600,17 @@ def test_later_grounded_dataset_metadata_can_resolve_a_cross_session_name(engine
     store.observe("alice", directory_tool(), SOURCES["arbitrary"], {"dataset": "one"}, rows,
         {"identity": "one", "title": "Grounded dataset name"})
     assert store.scopes_for("alice", SOURCES, dataset="Grounded dataset name")[0]["id"]==key
+
+
+def test_dataset_lookup_uses_declared_names_and_identity_but_not_description(engine):
+    store = IndexStore(engine, threading.RLock(), POLICY)
+    tool = directory_tool()
+    tool = replace(tool, meta={"piflow": {"qa": {**DIRECTORY, "name_paths": ["/label"]}}})
+    key = store.observe("alice", tool, SOURCES["arbitrary"], {"dataset": "one"},
+        {"nodes": []}, {"identity": "one", "label": "Declared dataset name", "description": "Other dataset"})
+    for value in ("one", "Declared dataset name"):
+        assert store.scopes_for("alice", SOURCES, dataset=value)[0]["id"] == key
+    assert not store.scopes_for("alice", SOURCES, dataset="Other dataset")
 
 
 def test_unsafe_directory_capability_is_not_scheduled(engine):

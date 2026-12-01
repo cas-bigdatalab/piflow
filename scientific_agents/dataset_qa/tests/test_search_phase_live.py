@@ -30,12 +30,12 @@ class SearchEntryDialogue(ObservedDialogue):
         if scope == "declared":
             self.entry = goals({"description": "Find " + phrase, "tool": "find_assets"}, calls=[self.entry])
 
-    async def respond(self, messages, definitions):
+    async def respond(self, messages, definitions, **options):
         if self.entry is not None:
             proposal, self.entry = self.entry, None
             yield proposal(messages, definitions)
             return
-        async for chunk in super().respond(messages, definitions):
+        async for chunk in super().respond(messages, definitions, **options):
             yield chunk
 
 

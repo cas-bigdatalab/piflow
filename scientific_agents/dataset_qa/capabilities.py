@@ -23,7 +23,7 @@ from .artifacts import ArtifactSpec
 PROFILES = {
     ("piflow-corpus", "search_corpus_datasets"): {"label": "候选数据集", "collection": "/items", "search": {
         "query": "query", "page": "page", "page_size": "page_size", "total": "/pagination/total",
-        "identity": ["/cstr", "/id"], "opaque_filters": ["field", "subject", "title"],
+        "identity": ["/cstr", "/id"], "opaque_filters": ["subject", "title"],
         "policy": DEFAULT_SEARCH_POLICY.model_dump()}},
     ("piflow-corpus", "get_corpus_dataset_detail"): {"label": "数据集详情", "atomic": True, "object": "", "bind": {"cstr": ["/cstr", "/raw/cstr"]},
         "identifier_lookup": {"cstr": "search_corpus_datasets"}},
@@ -52,6 +52,12 @@ OBJECT = "__qa_object"
 SUPPORTING = "__qa_supporting"
 GOAL = "__qa_goal"
 TASK = "__qa_task"
+CONTROL_FIELDS = {
+    SUPPORTING: {"type": ["boolean", "null"], "default": False,
+        "description": "JSON boolean: true for an auxiliary lookup, false for a requested outcome. Omit when false."},
+    OBJECT: {"type": ["string", "null"],
+        "description": "One supplied object HANDLE STRING, never a record object, name or array. Omit for current focus or a unique scoped object; use null when no handle exists. Runtime binds verified identifiers."},
+}
 
 
 class Profile(BaseModel):
@@ -319,6 +325,37 @@ def directive_schema(descriptor, policy=None):
     return task
 
 
+def control_inputs(tool, arguments, *, policy=None, handles=()):
+    """Normalize declared control scalars and explain invalid selectors precisely."""
+    from jsonschema import Draft202012Validator
+    from .arguments import normalize_arguments
+
+    if not adapted(tool):
+        return arguments
+    descriptor = profile(tool)
+    schema = {"type": "object", "properties": {**CONTROL_FIELDS, TASK: directive_schema(descriptor, policy)}}
+    values = normalize_arguments(arguments, schema)
+    for key, field in CONTROL_FIELDS.items():
+        if key not in values:
+            continue
+        validator = Draft202012Validator(field)
+        if validator.is_valid(values[key]):
+            continue
+        actual = next((kind for kind in ("null", "boolean", "string", "object", "array", "number")
+            if validator.TYPE_CHECKER.is_type(values[key], kind)), "unknown")
+        detail = {"path": [key], "constraint": "type", "expected": field["type"], "actual_type": actual,
+            "guidance": "Use JSON true/false for the supporting flag; omit it for requested work. Keep the user's original request."}
+        if key == OBJECT:
+            detail.update(available_objects=list(handles)[:12],
+                lookup_tools=[{"field": name, "server": tool.server, "tool": lookup}
+                    for name, lookup in descriptor.identifier_lookup.items()],
+                guidance="Use one supplied handle string, never a record object or name. If no object is identified, "
+                    "omit this selector and use lookup_tools with the full supplied name as an auxiliary search; "
+                    "then select the returned object and perform the ORIGINAL requested operation. Do not ask for internal IDs.")
+        raise QAError("invalid_parameters", "调用控制参数的格式不正确，尚未执行", detail=detail)
+    return values
+
+
 def model_input_schema(original):
     """Express simple optional null defaults through omission in model input only."""
     from jsonschema import Draft202012Validator
@@ -389,11 +426,11 @@ def definition(tool):
             parent.setdefault("examples", [None])
     if adapted(tool):
         schema.setdefault("properties", {}).update({
-            SUPPORTING: {"type": ["boolean", "null"], "default": False, "description": "True for an auxiliary lookup rather than a requested outcome."},
+            SUPPORTING: deepcopy(CONTROL_FIELDS[SUPPORTING]),
         })
         bound = descriptor.bind
         if bound:
-            schema["properties"][OBJECT] = {"type": ["string", "null"], "description": "Supplied object handle; omit for current focus or a unique scoped object. Runtime binds verified identifiers. Select explicitly if ambiguous."}
+            schema["properties"][OBJECT] = deepcopy(CONTROL_FIELDS[OBJECT])
             schema["required"] = [key for key in schema.get("required", []) if key not in bound]
             for key in bound:
                 if isinstance(field := schema["properties"].get(key), dict):
@@ -416,8 +453,9 @@ def definition(tool):
                 query = schema["properties"][descriptor.search.query]
                 query["description"] = query.get("description", "")+(
                     " Follow this capability's discovery policy in __qa_task.keywords. "
-                    "For broad discovery use its first original subject phrase as this query. "
-                    "For an exact lookup set keywords and original_keywords to null and supply this argument normally.")
+                    "For keyword discovery use its first original subject phrase as this query. "
+                    "For exact lookups or structured-filter queries set keywords and original_keywords to null; "
+                    "omit this argument when the filters suffice and no additional keyword constraint was requested.")
             schema["properties"][TASK] = task
             if descriptor.search:
                 # Scope alone cannot distinguish exact lookup from discovery.

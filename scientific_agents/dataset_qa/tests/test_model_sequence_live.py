@@ -270,14 +270,14 @@ class ObservedDialogue(Dialogue):
                 **non_thinking_options(provider=settings.llm.provider, model=model, base_url=base_url))
         return super()._model()
 
-    async def respond(self, messages, definitions):
+    async def respond(self, messages, definitions, **options):
         entry = {"round": len(self.rounds) + 1, "tool_calls": [],
             "tool_count": len(definitions), "definitions_chars": len(json.dumps(definitions, ensure_ascii=False)),
             "definitions_sha256": hashlib.sha256(json.dumps(definitions, sort_keys=True).encode()).hexdigest()}
         self.rounds.append(entry)
         started, merged = time.perf_counter(), None
         try:
-            async for chunk in super().respond(messages, definitions):
+            async for chunk in super().respond(messages, definitions, **options):
                 merged = chunk if merged is None else merged + chunk
                 yield chunk
         except Exception as exc:

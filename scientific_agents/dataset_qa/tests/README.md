@@ -1,5 +1,7 @@
 # Dataset QA 验证
 
+职责划分、执行与验收约定见 [智能体架构说明](../../ARCHITECTURE.md)。
+
 在项目根目录、已安装项目依赖与 pytest 的 Python 环境执行：
 
 ```powershell
@@ -27,7 +29,7 @@ python -m pytest scientific_agents/dataset_qa/tests -q --disable-warnings --tb=s
 
 适配后的模型工具参数包含 `__qa_task`：
 
-- `complete_request=true`：该操作可以完成整个当前请求；运行时建立执行目标，成功后直接交付。
+- `complete_request=true`：模型声明该操作覆盖整个当前请求；运行时根据已声明目标、实际执行证据和硬性条件验收，不能用此标志覆盖未完成的要求。
 - `complete_request=false`：这是后续操作的前置步骤，继续交给计划与工具决策处理。
 - 检索中的 `keywords`：主题检索的关键词计划，通常一次提供四个相关短语；运行时按需执行，到达门槛立即停止。精确查询必须显式使用 `null`。
 - 检索中的 `original_keywords`：从用户原请求提取的主题短语，保留原语言与用词，属于 `keywords` 的一部分；精确查询使用 `null`。历史调用缺失此字段时，只从用户原文识别来源，不把模型生成的翻译冒充原词。

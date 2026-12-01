@@ -104,7 +104,7 @@ def test_unrelated_leading_plan_capability_does_not_force_single_query_to_plan(e
             assert_completed(service, None, events[-1])
             assert observed_tools["initial_order"][0] == "multiply"
             assert backend.calls == [("shared", "search", {"query": "observations"})]
-            assert len(dialogue.inputs) == 2 and dialogue.inputs[-1][1] == []
+            assert len(dialogue.inputs) == 2 and dialogue.inputs[-1][1]
             saved = payload(service, sid, events)
             assert "plan" not in saved and not saved.get("planning")
             assert [item["state"] for item in saved["operations"]] == ["succeeded"]

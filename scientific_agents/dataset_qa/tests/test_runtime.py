@@ -18,7 +18,7 @@ from .test_delivery import deliver
 
 
 class RawDialogue(Dialogue):
-    async def respond(self, messages, definitions):
+    async def respond(self, messages, definitions, **options):
         self.inputs.append((messages, definitions))
         response = self.responses.pop(0)
         response = response(messages, definitions) if callable(response) else response
@@ -223,7 +223,7 @@ def test_summary_commit_is_fenced_while_active_and_after_cursor_changes(engine):
 def test_model_timeout_ends_the_request_without_dispatch_or_retry(engine):
     async def run():
         class Waiting(Dialogue):
-            async def respond(self, *args):
+            async def respond(self, *args, **options):
                 await asyncio.Event().wait()
                 yield AIMessageChunk(content="Never")
 
@@ -286,7 +286,7 @@ def test_real_sdk_and_mcp_complete_search_with_bounded_correction(engine, monkey
         requests.append(body)
         base = {"id": "request-"+str(len(requests)), "created": 0, "model": "qwen3.5-plus",
             "object": "chat.completion.chunk"}
-        if body.get("tools"):
+        if body.get("tools") and body["tool_choice"] == "required":
             assert body["tool_choice"]=="required"
             choices = {tool["function"]["name"]: tool["function"]["parameters"] for tool in body["tools"]}
             if malformed and len(requests)==1:
@@ -323,7 +323,7 @@ def test_real_sdk_and_mcp_complete_search_with_bounded_correction(engine, monkey
             deltas = [{"role": "assistant", "content": "No matching records."}] if empty else [
                 {"role": "assistant", "content": "Retrieved "}, {"content": "five records."}]
         chunks = [{**base, "choices": [{"index": 0, "delta": delta,
-            "finish_reason": ("tool_calls" if body.get("tools") else "stop") if i==len(deltas)-1 else None}]}
+            "finish_reason": ("tool_calls" if "tool_calls" in deltas[0] else "stop") if i==len(deltas)-1 else None}]}
             for i, delta in enumerate(deltas)]
         return httpx.Response(200, headers={"Content-Type": "text/event-stream"},
             text="".join("data: "+json.dumps(chunk)+"\n\n" for chunk in chunks)+"data: [DONE]\n\n")
@@ -343,7 +343,8 @@ def test_real_sdk_and_mcp_complete_search_with_bounded_correction(engine, monkey
                 "No matching records." if empty else "Retrieved five records.")
             assert not any(v["type"]=="interaction" for v in values)
             assert upstream==[{"page_num": 1, "page_size": 5, "filters": {"keywords": "Chemistry"}}]
-            assert len(requests)==2+int(premature)+int(malformed) and "tools" not in requests[-1] and "tool_choice" not in requests[-1]
+            assert len(requests)==2+int(premature)+int(malformed)
+            assert requests[-1]["tools"] and requests[-1]["tool_choice"] == "auto"
             assert all(body["enable_thinking"] is False for body in requests)
             await service.close()
     asyncio.run(run())

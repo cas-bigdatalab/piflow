@@ -57,9 +57,9 @@ class TaskDirective(CallIntent):
     count_mode: Literal["at_least", "at_most", "equals"] = Field(default="at_least",
         description="Meaning of target_count: at_least for a minimum, at_most for an upper display bound, equals for an exact delivered count. Preserve the user's quantifier; a maximum is not a minimum.")
     keywords: list[str] | None = Field(default=None, min_length=1,
-        description="Complete discovery plan under this capability's policy; original phrases precede rewrites. Null for an exact lookup or explicitly requested single query/page.")
+        description="Complete keyword discovery plan under this capability's policy; original phrases precede rewrites. Null for structured-filter queries, exact lookups or explicitly requested single queries/pages.")
     original_keywords: list[str] | None = Field(default=None, min_length=1,
-        description="Subject phrases copied from the user's request before rewriting; keep the user's wording and language. For a follow-up, explicit subjects from prior user messages may be used. Supply all original phrases first, include them in keywords; null for an exact lookup.")
+        description="Subject phrases copied from the user's request before rewriting; keep the user's wording and language. For a follow-up, explicit subjects from prior user messages may be used. Supply all original phrases first, include them in keywords; null for structured-filter queries or exact lookups.")
 
     @model_validator(mode="after")
     def valid_keywords(self, info: ValidationInfo):
@@ -91,7 +91,8 @@ def bind_quantity(operation, directive):
 def search_guidance(policy=None):
     policy = search_policy(policy)
     return (
-        "For broad discovery extract subject phrases verbatim from the current user's request into original_keywords, preserving wording and language. "
+        "Choose structured filters or keywords according to the tool's declared search conditions. Category browsing need not repeat the category as a keyword. "
+        "For keyword discovery extract subject phrases verbatim from the current user's request into original_keywords, preserving wording and language. "
         "For contextual follow-ups use explicit prior user subjects only when needed; current subjects take priority. Ask for a missing subject instead of inventing one. "
         "Put original phrases FIRST, then useful rewrites, synonyms or translations in keywords, and use the first original as the native query. "
         "Once started, preserve the original phrases and append rewrites to the same search. "
@@ -101,7 +102,7 @@ def search_guidance(policy=None):
         "Preserve the requested quantity using target_count and count_mode (at_least, at_most, equals); exactly N means equals, at most N means at_most. "
         "Upstream totals do not satisfy this threshold. Do not read saved results merely to count rows or add unrequested detail/sampling calls. "
         "For a named object preserve its full supplied name in an exact lookup first; finding it does not implicitly request details, directory or samples. "
-        "Set keywords and original_keywords to null for exact lookups and explicitly requested single queries/pages. "
+        "Set keywords and original_keywords to null for structured-filter queries, exact lookups and explicitly requested single queries/pages. "
         "Set complete_request=true only if this is the whole requested scope; use false for prerequisites, and keep independent outcomes separate. "
         "A completed discovery with positive candidates is valid even below the early-stop threshold; exhausted zero means no matches in the searched scope. "
         "An interrupted search is not evidence of no matches."

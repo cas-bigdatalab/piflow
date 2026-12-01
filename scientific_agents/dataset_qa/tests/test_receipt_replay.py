@@ -81,8 +81,10 @@ def test_real_new_execution_can_recover_a_previously_failed_attempt():
     operations.start(key, "failed", CAPABILITY, retry_safe=True, invocation="remaining-source")
     operations.finish(key, "failed", error=QAError("tool_failed", "Remaining source unavailable"))
 
-    operations.start(key, "retry", CAPABILITY, retry_safe=True, invocation="remaining-source")
-    operations.finish(key, "retry", result_id="recovered-result")
+    with pytest.raises(QAError):
+        operations.start(key, "retry", CAPABILITY, retry_safe=True, invocation="remaining-source")
+    operations.start(key, "corrected", CAPABILITY, retry_safe=True, invocation="corrected-remaining-source")
+    operations.finish(key, "corrected", result_id="recovered-result")
 
     assert operations.get(key)["state"]=="succeeded"
     assert operations.delivery_ids()==["good-result", "recovered-result"]

@@ -56,26 +56,20 @@ def test_corpus_mcp_lists_dataset_tools():
     assert response.status_code == 200
     tools = _sse_json(response)["result"]["tools"]
     tool_names = {tool["name"] for tool in tools}
-    assert tool_names == {
-        "search_corpus_datasets",
-        "get_corpus_dataset_detail",
-        "sample_corpus_dataset",
-        "get_corpus_file_schema",
-        "read_corpus_file_records",
-        "get_corpus_dataset_directory",
-        "query_pubchem_compounds",
-        "export_dataset",
-    }
-    assert {tool["name"]: tool["_meta"]["piflow"]["view_type"] for tool in tools} == {
+    expected_views = {
         "search_corpus_datasets": "detail",
         "get_corpus_dataset_detail": "data",
         "sample_corpus_dataset": "url",
         "get_corpus_file_schema": "data",
         "read_corpus_file_records": "table",
-        "get_corpus_dataset_directory": "table",
+        "get_corpus_dataset_directory": "directory",
         "query_pubchem_compounds": "url",
         "export_dataset": "url",
     }
+    # Other modules can register tools on this MCP; this contract owns these eight.
+    assert set(expected_views) <= tool_names
+    assert {tool["name"]: tool["_meta"]["piflow"]["view_type"] for tool in tools
+        if tool["name"] in expected_views} == expected_views
 
     search_tool = next(tool for tool in tools if tool["name"] == "search_corpus_datasets")
     assert "keywords" in search_tool["inputSchema"]["properties"]["query"]["description"]

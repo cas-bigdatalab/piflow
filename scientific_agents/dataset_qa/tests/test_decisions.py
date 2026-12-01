@@ -21,7 +21,7 @@ class BareDialogue(Dialogue):
         super().__init__(model=object())
         self.responses, self.inputs = list(responses), []
 
-    async def respond(self, messages, definitions):
+    async def respond(self, messages, definitions, **options):
         self.inputs.append((deepcopy(messages), deepcopy(definitions)))
         response = self.responses.pop(0)
         if callable(response):

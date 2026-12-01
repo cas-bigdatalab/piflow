@@ -16,9 +16,9 @@ from .test_decisions import BareDialogue, configured, for_goal, goals, payload, 
 
 
 class ContractDialogue(BareDialogue):
-    async def respond(self, messages, definitions):
+    async def respond(self, messages, definitions, **options):
         schemas = {value["function"]["name"]: value["function"]["parameters"] for value in definitions}
-        async for reply in super().respond(messages, definitions):
+        async for reply in super().respond(messages, definitions, **options):
             for call in reply.tool_calls:
                 assert call["name"] in schemas
                 Draft202012Validator(schemas[call["name"]]).validate(call["args"])
@@ -206,7 +206,7 @@ def test_implicit_binding_does_not_guess_a_target(engine, case):
 
 
 @pytest.mark.parametrize("empty_directory", [False, True])
-def test_real_corpus_mcp_contracts_preserve_two_cards_and_the_directory_table(engine, monkeypatch, empty_directory):
+def test_real_corpus_mcp_contracts_preserve_two_cards_and_the_directory_view(engine, monkeypatch, empty_directory):
     from mcp_servers import corpus_mcp
     from ..contracts import Server
     from ..mcp import MCPGateway
@@ -261,7 +261,7 @@ def test_real_corpus_mcp_contracts_preserve_two_cards_and_the_directory_table(en
             assert {value[0] for value in calls} == {"search", "detail", "directory"}
             cards = result_cards(events)
             assert len(cards) == 2
-            tree = next(card for card in cards if card["view_type"] == "table")
+            tree = next(card for card in cards if card["view_type"] == "directory")
             assert tree["data"] == {"items": [directory]}
             assert all(set(card) == {"result_id", "view_type", "title", "data"} for card in cards)
         finally:

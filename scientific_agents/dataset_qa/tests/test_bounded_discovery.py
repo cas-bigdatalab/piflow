@@ -62,7 +62,9 @@ class SearchBackend:
                     backend.entered.set()
                     await backend.release.wait()
                 if len(backend.calls) in backend.errors_at:
-                    return SimpleNamespace(is_error=True, content=[SimpleNamespace(type="text", text=backend.errors_at[len(backend.calls)])])
+                    error = backend.errors_at[len(backend.calls)]
+                    return (SimpleNamespace(is_error=True, content=[SimpleNamespace(type="text", text=error)])
+                        if isinstance(error, str) else error)
                 if backend.failures:
                     raise backend.failures.pop(0)
                 if name=="find_assets":
@@ -168,7 +170,8 @@ def test_four_distinct_keywords_finish_even_when_each_has_no_new_evidence(engine
             assert len(saved["records"])==count
             final_context = json.loads(dialogue.inputs[-1][0][1].content)
             assert final_context["search_outcomes"]==[{
-                "unique_count": count, "minimum": 6, "done": True,
+                "unique_count": count, "delivery_count": count, "required_minimum": 0,
+                "maximum": None, "quantity_met": True, "shortfall": 0, "done": True,
                 "stop": "exhausted", "completed_keyword_count": 4}]
             if count:
                 # The answering model must not be instructed to call a
@@ -213,18 +216,24 @@ def test_small_search_delivers_the_union_and_keeps_followup_references(engine, b
     asyncio.run(run())
 
 
-def test_repeated_pages_do_not_inflate_count_or_loop_forever(engine):
+@pytest.mark.parametrize("total", [None, 100000])
+def test_repeated_pages_do_not_inflate_count_or_exceed_the_execution_budget(engine, total):
     async def run():
-        backend = SearchBackend(lambda query, number: page(range(5), 100000, number))
+        backend = SearchBackend(lambda query, number: page(range(5), total, number))
         dialogue = BareDialogue(discover(), text())
-        service = DatasetQA(engine, dialogue, backend.gateway())
+        service = DatasetQA(engine, dialogue, backend.gateway(Limits(max_calls=8)))
         sid = session(service)
         try:
             events = await collect(service, sid, "Find chemical engineering resources")
-            assert_completed(service, sid, events[-1])
-            assert len(backend.calls)==8 and len(dialogue.inputs)==2
+            if total is None:
+                assert_completed(service, sid, events[-1])
+            else:
+                assert_handled(service, sid, events[-1], "step_limit")
+                assert [args["page_number"] for _, args in backend.calls] == [1, 2, 3, 1, 2, 3, 1, 2]
+                assert [args["phrase"] for _, args in backend.calls] == [KEYWORDS[0]]*3 + [KEYWORDS[1]]*3 + [KEYWORDS[2]]*2
+            assert len(backend.calls)==8
             assert len(result_cards(events)[0]["data"]["items"])==5
-            assert outcome(service, sid, events)["operations"][0]["search"]["completed"]==KEYWORDS
+            assert outcome(service, sid, events)["operations"][0]["search"]["completed"] == (KEYWORDS if total is None else KEYWORDS[:2])
         finally:
             await service.close()
     asyncio.run(run())
@@ -373,17 +382,19 @@ def test_missing_keywords_can_be_supplied_without_new_goals_or_early_empty_deliv
 
 
 def test_recovering_second_page_preserves_first_page_and_unique_result_ids(engine):
+    from mcp_servers.errors import http_error
+
     async def run():
         backend = SearchBackend(lambda query, number: page(range(5) if number==1 else [5], 6))
-        backend.errors_at[2] = "backend private error"
-        dialogue = BareDialogue(discover(), discover(), text())
+        backend.errors_at[2] = http_error(503, "backend private error").to_mcp_result()
+        dialogue = BareDialogue(discover(), text())
         service = DatasetQA(engine, dialogue, backend.gateway())
         sid = session(service)
         try:
             events = await collect(service, sid, "Find relevant chemical engineering datasets")
             assert_completed(service, sid, events[-1])
             assert [args["page_number"] for _, args in backend.calls]==[1, 2, 2]
-            assert len(dialogue.inputs)==3
+            assert len(dialogue.inputs)==2
             assert len(result_cards(events)[0]["data"]["items"])==6
             ledger = outcome(service, sid, events)
             assert len(ledger["delivery_sources"])==len(set(ledger["delivery_sources"]))==2

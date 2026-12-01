@@ -41,15 +41,24 @@ def test_rows_with_stable_ids_are_deduplicated_despite_changed_descriptions():
     search.record({"items": [{"id": n, "description": "first"} for n in range(5)], "total": 99}, "/items", "first")
     search.record({"items": [{"id": n, "description": "changed"} for n in range(3)], "total": 99}, "/items", "second")
     assert len(search.state["records"])==5
-    assert search.arguments()=={"term": "beta", "size": 5, "page": 1}
+    assert search.arguments()=={"term": "alpha", "size": 5, "page": 3}
+    assert search.state["completed"]==[]
+    search.record({"items": [{"id": 5}], "total": 99}, "/items", "third")
+    assert len(search.state["records"])==6 and search.state["stop"]=="enough"
     assert search.state["completed"]==["alpha"]
 
 
-def test_a_large_total_without_rows_never_satisfies_the_result_count():
+@pytest.mark.parametrize("total", [None, 1000000])
+def test_a_large_total_without_rows_never_satisfies_the_result_count(total):
     search = begin()
     for index in range(4):
-        search.record({"items": [], "total": 1000000}, "/items", str(index))
-    assert search.state["done"] and search.state["stop"]=="exhausted"
+        search.record({"items": [], "total": total}, "/items", str(index))
+    if total is None:
+        assert search.state["done"] and search.state["stop"]=="exhausted"
+    else:
+        assert not search.state["done"] and search.state["stop"] is None
+        assert search.arguments()=={"term": "gamma", "size": 5, "page": 1}
+        assert search.state["completed"]==["alpha", "beta"]
     assert not search.state["records"]
 
 

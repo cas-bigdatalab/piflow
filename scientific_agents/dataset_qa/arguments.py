@@ -47,7 +47,7 @@ def _types(schema):
 
 
 def normalize_arguments(value, schema):
-    """Repair numeric spelling and omitted optional defaults without guessing intent.
+    """Repair scalar spelling and omitted optional defaults without guessing intent.
 
     Leave reference-only and ambiguous union schemas to their validator. Keep
     unknown fields and every constraint; no mutation occurs until validation.
@@ -70,6 +70,10 @@ def normalize_arguments(value, schema):
         return [normalize_arguments(child, prefix[index] if index < len(prefix) else schema.get("items"))
             for index, child in enumerate(value)]
     kinds = _types(schema)
+    if isinstance(value, str) and kinds and kinds <= {"boolean", "null"}:
+        spelling = value.strip().casefold()
+        if spelling in {"true", "false"}:
+            return spelling == "true"
     if not isinstance(value, str) or not kinds or not kinds <= {"integer", "number", "null"}:
         return value
     raw = value.strip()

@@ -32,6 +32,7 @@ def test_json_and_schema_errors_share_bounded_actionable_correction(engine):
 
         def after_schema(messages, definitions):
             feedback = json.loads(messages[-1].content)
+            assert "request" in feedback["detail"].pop("guidance")
             assert feedback["detail"]=={"path": ["x"], "constraint": "type", "expected": "number",
                 "actual_type": "string", "phase": "input_binding", "dispatched": False,
                 "step": None, "tool": next(d["function"]["name"] for d in definitions
@@ -245,9 +246,9 @@ def test_final_generation_failure_keeps_selected_result_stream_history_and_repla
         backend = Backend()
 
         class Streaming(RawDialogue):
-            async def respond(self, messages, definitions):
+            async def respond(self, messages, definitions, **options):
                 if definitions:
-                    async for chunk in super().respond(messages, definitions):
+                    async for chunk in super().respond(messages, definitions, **options):
                         yield chunk
                     return
                 self.inputs.append((messages, definitions))
@@ -299,9 +300,9 @@ def test_final_timeout_degrades_only_when_a_display_result_is_confirmed(engine):
             backend = Backend()
 
             class Waiting(RawDialogue):
-                async def respond(self, messages, definitions):
+                async def respond(self, messages, definitions, **options):
                     if definitions:
-                        async for chunk in super().respond(messages, definitions):
+                        async for chunk in super().respond(messages, definitions, **options):
                             yield chunk
                     else:
                         self.inputs.append((messages, definitions))
