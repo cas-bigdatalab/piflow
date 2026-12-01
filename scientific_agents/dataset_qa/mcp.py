@@ -736,15 +736,28 @@ class ToolSession:
         from .routing import select_tools
         from .capabilities import profile
         candidates = select_tools(candidates, query, recent=recent, resources=resources, source_scope=True)
-        if candidates:
-            primary = candidates[0]
-            names = set(profile(primary).identifier_lookup.values())
-            lookups = [tool for tool in candidates[1:]
-                if tool.server == primary.server and tool.name in names and profile(tool).search]
-            # Keep the requested operation and its declared lookup together
-            # ahead of incidental matches, within the existing schema budget.
-            candidates = [primary, *lookups, *[tool for tool in candidates[1:] if tool not in lookups]]
-        return self.include(candidates[:min(4, self.limits.max_tools)])
+        catalogue = {(tool.server, tool.name): tool for tool in candidates}
+        selected = {}
+        limit = min(4, self.limits.max_tools)
+        for tool in candidates:
+            if len(selected) >= limit:
+                break
+            if tool.alias in selected:
+                continue
+            group = {tool.alias: tool}
+            for name in profile(tool).identifier_lookup.values():
+                lookup = catalogue.get((tool.server, name))
+                if lookup is not None and profile(lookup).search:
+                    group[lookup.alias] = lookup
+            proposed = {**selected, **group}
+            # Every recalled consumer needs its lookup, not only the first
+            # lexical match. Admit the pair within both budgets so neither
+            # truncation nor include() can silently evict its prerequisite.
+            if (len(proposed) > limit
+                    or len(encode([item.definition() for item in proposed.values()])) > self.limits.schema_chars):
+                continue
+            selected = proposed
+        return self.include(selected.values())
 
     async def prepare(self, query, references=(), *, resources=()):
         """Use cached schemas, or discover one unambiguous configured service.

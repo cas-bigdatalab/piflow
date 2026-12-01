@@ -14,7 +14,7 @@ from ..contracts import Limits, QAError, Server
 from ..mcp import MCPGateway, Tool
 from ..service import DatasetQA
 from .assertions import assert_completed
-from .test_dataset_qa import Backend, action, collect, engine, remote, result_cards, session
+from .test_dataset_qa import Backend, action, collect, definition, engine, remote, result_cards, session
 from .test_decisions import BareDialogue, goals, payload, text
 
 
@@ -76,6 +76,53 @@ def test_lookup_preparation_is_bounded_and_stays_on_the_declaring_server():
             tools.prime("inspect")
             assert {t.name for t in tools.loaded.values()} == {"inspect", "search"}
         assert backend.lists == ["data", "compute"]
+    asyncio.run(run())
+
+
+@pytest.mark.parametrize("rank", [1, 2, 3])
+@pytest.mark.parametrize("budget", ["tools", "schema"])
+def test_each_recalled_operation_keeps_its_lookup_within_the_loading_budget(rank, budget):
+    backend = Backend()
+    leaders = [definition(f"context_{i}", {"value": {"type": "string"}}) for i in range(rank)]
+    dependent = definition("inspect", {"reference": {"type": "string"}}, ["reference"])
+    dependent.meta = {"piflow": {"qa": {"bind": {"reference": ["/id"]},
+        "identifier_lookup": {"reference": "locate"}}}}
+    locate = definition("locate", {"query": {"type": "string"}})
+    locate.meta = {"piflow": {"qa": {"collection": "/items", "search": {"query": "query"}}}}
+    backend.catalog = {"data": [*leaders, dependent, locate]}
+
+    async def run():
+        gateway = backend.gateway(limits=Limits(max_tools=4))
+        async with gateway.session() as tools:
+            await tools.tools("data")
+            if budget == "schema":
+                candidates = tools.cached_tools("data")
+                # Enough room for the leading tools and the consumer, but not
+                # its prerequisite. Never expose that broken pair as executable.
+                gateway.limits = replace(gateway.limits,
+                    schema_chars=len(encode([tool.definition() for tool in candidates[:-1]])))
+                tools.limits = gateway.limits
+            tools.prime("")  # Stable equal scores put the dependent at each rank.
+            names = [tool.name for tool in tools.loaded.values()]
+            assert names[0] == "context_0"
+            assert "inspect" not in names or "locate" in names
+            assert len(names) <= 4 and len(encode(tools.definitions())) <= tools.limits.schema_chars
+            if budget == "tools" and rank < 3:
+                assert {"inspect", "locate"} <= set(names)
+            assert backend.calls == []
+    asyncio.run(run())
+
+
+def test_full_directory_request_recalls_the_declared_lookup_on_cold_and_warm_catalogues():
+    async def run():
+        gateway = MCPGateway({"piflow-corpus": Server(corpus_mcp.mcp)})
+        for _ in range(2):
+            async with gateway.session() as tools:
+                await tools.prepare("我想看一下共和县光伏观测站campbell仪器观测数据这个数据集的目录结构")
+                names = {tool.name for tool in tools.loaded.values()}
+                assert {"get_corpus_dataset_directory", "search_corpus_datasets"} <= names
+                assert len(names) <= 4
+                assert len(encode(tools.definitions())) <= tools.limits.schema_chars
     asyncio.run(run())
 
 
@@ -142,6 +189,30 @@ def test_keywords_are_looked_up_and_returned_objects_supply_ids(engine, corpus, 
     asyncio.run(run())
 
 
+def test_full_user_wording_can_search_then_deliver_directory_without_tool_discovery(engine, corpus):
+    keyword = "共和县光伏观测站campbell仪器观测数据"
+    corpus.items[0]["title"] = keyword + "集"
+
+    async def run():
+        def first(messages, definitions):
+            names = {item["function"]["name"].split("_", 2)[-1] for item in definitions}
+            assert {"search_corpus_datasets", "get_corpus_dataset_directory"} <= names
+            return lookup(keyword)(messages, definitions)
+
+        dialogue = BareDialogue(first, operate("get_corpus_dataset_directory", **{OBJECT: "object:1"}), text())
+        service = qa(engine, dialogue)
+        try:
+            sid = session(service)
+            events = await collect(service, sid, f"我想看一下{keyword}这个数据集的目录结构")
+            assert_completed(service, sid, events[-1])
+            assert corpus.calls == [("search", keyword), ("directory", "real-001")]
+            assert len(result_cards(events)) == 1 and len(dialogue.inputs) == 3
+            assert not payload(service, sid, events).get("error")
+        finally:
+            await service.close()
+    asyncio.run(run())
+
+
 @pytest.mark.parametrize("field,keyword", [("生命科学", None), ("地球科学", None), ("生命科学", "基因")])
 def test_declared_field_filters_reach_http_and_remain_fixed_during_keyword_paging(engine, monkeypatch, field, keyword):
     from services import corpus_connector_service as upstream
@@ -185,14 +256,19 @@ def test_declared_field_filters_reach_http_and_remain_fixed_during_keyword_pagin
     asyncio.run(run())
 
 
-def test_unlabelled_argument_is_corrected_before_dispatch_without_committing_a_failed_goal(engine, corpus):
-    keyword = "Collection/Readings"
-
+@pytest.mark.parametrize("keyword,message", [
+    ("Collection/Readings", "查看 {keyword} 的目录结构"),
+    ("共和县光伏观测站campbell仪器观测数据", "我想看一下{keyword}这个数据集的目录结构"),
+])
+def test_unlabelled_argument_is_corrected_before_dispatch_without_committing_a_failed_goal(engine, corpus, keyword, message):
     async def run():
         def correct(messages, definitions):
             feedback = json.loads(messages[-1].content)
             assert feedback["detail"]["dispatched"] is False
             assert feedback["detail"]["lookup_tools"] == [{"field": "cstr", "server": "piflow-corpus", "tool": "search_corpus_datasets"}]
+            lookup_alias = next(item["function"]["name"] for item in definitions
+                if item["function"]["name"].endswith("_search_corpus_datasets"))
+            assert lookup_alias in feedback["available_actions"]
             assert corpus.calls == []
             return lookup(keyword)(messages, definitions)
 
@@ -201,7 +277,7 @@ def test_unlabelled_argument_is_corrected_before_dispatch_without_committing_a_f
         service = qa(engine, dialogue)
         try:
             sid = session(service)
-            events = await collect(service, sid, "查看 " + keyword + " 的目录结构")
+            events = await collect(service, sid, message.format(keyword=keyword))
             assert_completed(service, sid, events[-1])
             assert corpus.calls == [("search", keyword), ("directory", "real-001")]
             state = payload(service, sid, events)
