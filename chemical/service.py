@@ -24,6 +24,7 @@ from .node_repository import (
     fetch_node_records,
     has_software as db_has_software,
     list_running_jobs,
+    list_node_filter_options,
     list_software_instances,
     recover_stale_running_jobs as recover_stale_running_jobs_rows,
     set_running_count,
@@ -186,11 +187,20 @@ class ChemicalService:
     def list_node_details(
         self,
         *,
+        keyword: str | None = None,
+        statuses: list[str] | None = None,
+        software_instance_name: str | None = None,
         include_running: bool = False,
     ) -> list[ChemicalNodeDetail]:
         self.ensure_schema()
+        normalized_statuses = self._normalize_statuses(statuses)
         with get_connection() as conn:
-            records = fetch_node_records(conn)
+            records = fetch_node_records(
+                conn,
+                keyword=(keyword or "").strip() or None,
+                statuses=normalized_statuses or None,
+                software_instance_name=(software_instance_name or "").strip() or None,
+            )
         details = [self._record_to_detail(record) for record in records]
         if not include_running:
             return details
@@ -202,6 +212,36 @@ class ChemicalService:
             replace(detail, current_running=tuple(by_node.get(detail.name, [])))
             for detail in details
         ]
+
+    def list_node_filter_options(
+        self,
+        *,
+        include_disabled: bool = False,
+    ) -> dict[str, list[dict[str, Any]]]:
+        self.ensure_schema()
+        with get_connection() as conn:
+            return list_node_filter_options(
+                conn,
+                include_disabled=include_disabled,
+            )
+
+    @staticmethod
+    def _normalize_statuses(statuses: list[str] | None) -> list[str]:
+        allowed = {"healthy", "unreachable", "unknown"}
+        normalized: list[str] = []
+        for item in statuses or []:
+            for value in str(item).split(","):
+                value = value.strip().lower()
+                if not value:
+                    continue
+                if value not in allowed:
+                    raise ValueError(
+                        f"unsupported node status: {value}; "
+                        f"expected one of {', '.join(sorted(allowed))}"
+                    )
+                if value not in normalized:
+                    normalized.append(value)
+        return normalized
 
     def get_node_detail(
         self,

@@ -254,7 +254,35 @@ def ensure_software_instances(connection, nodes: Iterable[dict[str, Any]]) -> No
                 )
 
 
-def fetch_node_records(connection) -> list[dict[str, Any]]:
+def fetch_node_records(
+    connection,
+    *,
+    keyword: str | None = None,
+    statuses: list[str] | None = None,
+    software_instance_name: str | None = None,
+) -> list[dict[str, Any]]:
+    conditions = ["n.enabled = TRUE"]
+    params: list[Any] = []
+    if keyword:
+        conditions.append("(n.name ILIKE %s OR n.ip ILIKE %s)")
+        keyword_pattern = f"%{keyword.strip()}%"
+        params.extend((keyword_pattern, keyword_pattern))
+    if statuses:
+        conditions.append("n.status = ANY(%s)")
+        params.append(statuses)
+    if software_instance_name:
+        conditions.append(
+            f"""
+            EXISTS (
+                SELECT 1
+                FROM {CHEMICAL_NODE_SOFTWARE_INSTANCE_TABLE} filter_si
+                WHERE filter_si.node_name = n.name
+                  AND filter_si.instance_name ILIKE %s
+            )
+            """
+        )
+        params.append(f"%{software_instance_name.strip()}%")
+
     with connection.cursor(cursor_factory=RealDictCursor) as cursor:
         cursor.execute(
             f"""
@@ -331,11 +359,73 @@ def fetch_node_records(connection) -> list[dict[str, Any]]:
                     '{{}}'::jsonb
                 ) AS software_instances
             FROM {CHEMICAL_NODE_TABLE} n
-            WHERE n.enabled = TRUE
+            WHERE {' AND '.join(conditions)}
             ORDER BY n.name
-            """
+            """,
+            params,
         )
         return list(cursor.fetchall())
+
+
+def list_node_filter_options(
+    connection,
+    *,
+    include_disabled: bool = False,
+) -> dict[str, list[dict[str, Any]]]:
+    """Return the values used by the node list filter controls."""
+
+    status_labels = {
+        "healthy": "正常",
+        "unreachable": "不可达",
+        "unknown": "未知",
+    }
+    with connection.cursor(cursor_factory=RealDictCursor) as cursor:
+        cursor.execute(
+            f"""
+            SELECT status, COUNT(*) AS count
+            FROM {CHEMICAL_NODE_TABLE}
+            WHERE enabled = TRUE
+            GROUP BY status
+            """
+        )
+        status_counts = {
+            str(row["status"]): int(row["count"])
+            for row in cursor.fetchall()
+        }
+
+        instance_conditions = ["n.enabled = TRUE"]
+        params: list[Any] = []
+        if not include_disabled:
+            instance_conditions.append("i.enabled = TRUE")
+        cursor.execute(
+            f"""
+            SELECT i.node_name, i.software_key, i.display_name,
+                   i.instance_name, i.enabled
+            FROM {CHEMICAL_NODE_SOFTWARE_INSTANCE_TABLE} i
+            JOIN {CHEMICAL_NODE_TABLE} n ON n.name = i.node_name
+            WHERE {' AND '.join(instance_conditions)}
+            ORDER BY i.node_name, i.software_key, i.instance_name
+            """,
+            params,
+        )
+        software_instances = [
+            {
+                "value": str(row["instance_name"]),
+                "label": str(row["display_name"] or row["instance_name"]),
+                "instance_name": str(row["instance_name"]),
+                "display_name": str(row["display_name"] or ""),
+                "software_key": str(row["software_key"]),
+                "node_name": str(row["node_name"]),
+                "enabled": bool(row["enabled"]),
+            }
+            for row in cursor.fetchall()
+        ]
+
+    statuses = [
+        {"value": value, "label": label, "count": status_counts.get(value, 0)}
+        for value, label in status_labels.items()
+    ]
+    return {"statuses": statuses, "software_instances": software_instances}
 
 
 def fetch_node_record(connection, node_name: str) -> dict[str, Any] | None:

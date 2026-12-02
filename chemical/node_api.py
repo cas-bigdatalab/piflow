@@ -60,9 +60,21 @@ def get_chemical_service() -> ChemicalService:
 
 
 @router.get("/nodes")
-async def list_nodes(include_running: bool = Query(False)):
+async def list_nodes(
+    keyword: str | None = Query(None, description="按节点名称或 IP 模糊搜索"),
+    status: list[str] | None = Query(
+        None, description="节点状态，可重复传参或使用逗号分隔"
+    ),
+    software_instance_name: str | None = Query(
+        None, description="按软件实例名称模糊搜索"
+    ),
+    include_running: bool = Query(False),
+):
     try:
         details = get_chemical_service().list_node_details(
+            keyword=keyword,
+            statuses=status,
+            software_instance_name=software_instance_name,
             include_running=include_running,
         )
         result = [
@@ -88,6 +100,24 @@ async def list_nodes(include_running: bool = Query(False)):
             "result": result,
             "statistics": statistics,
         }
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=str(exc)) from exc
+
+
+@router.get("/nodes/filter-options")
+async def list_node_filter_options(
+    include_disabled: bool = Query(
+        False,
+        description="是否包含已禁用的软件实例，默认不包含",
+    ),
+):
+    try:
+        result = get_chemical_service().list_node_filter_options(
+            include_disabled=include_disabled,
+        )
+        return {"code": 200, "message": "success", "result": result}
     except Exception as exc:
         raise HTTPException(status_code=500, detail=str(exc)) from exc
 
