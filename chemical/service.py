@@ -16,9 +16,7 @@ from database.postgres import get_connection
 from .config import ChemicalConfig, ChemicalNode, load_chemical_config
 from .node_repository import (
     change_running_count,
-    add_node_software,
     add_software_instance,
-    delete_node_software,
     delete_software_instance,
     ensure_software_instances,
     ensure_schema,
@@ -31,7 +29,6 @@ from .node_repository import (
     set_running_count,
     sync_config_nodes,
     update_node_description,
-    update_node_software,
     update_node_resource,
     update_software_instance,
     try_reserve_software_instance,
@@ -125,6 +122,11 @@ class ChemicalService:
                 node_name=node_name,
                 description=str(description or "").strip(),
             )
+
+    def has_software(self, node_name: str, software: str) -> bool:
+        self.ensure_schema()
+        with get_connection() as conn:
+            return db_has_software(conn, node_name=node_name, software=software)
 
     def ensure_schema(self) -> None:
         with get_connection() as conn:
@@ -225,56 +227,6 @@ class ChemicalService:
 
         return self.get_node_detail(node_name)
 
-    def has_software(self, node_name: str, software: str) -> bool:
-        self.ensure_schema()
-        with get_connection() as conn:
-            return db_has_software(conn, node_name=node_name, software=software)
-
-    def add_software(
-        self,
-        node_name: str,
-        software_key: str,
-        *,
-        display_name: str | None = None,
-        enabled: bool = True,
-    ) -> dict[str, Any]:
-        self.ensure_schema()
-        with get_connection() as conn:
-            return add_node_software(
-                conn,
-                node_name=node_name,
-                software_key=software_key,
-                display_name=display_name,
-                enabled=enabled,
-            )
-
-    def update_software(
-        self,
-        node_name: str,
-        software_key: str,
-        *,
-        display_name: str | None = None,
-        enabled: bool | None = None,
-    ) -> dict[str, Any]:
-        self.ensure_schema()
-        with get_connection() as conn:
-            return update_node_software(
-                conn,
-                node_name=node_name,
-                software_key=software_key,
-                display_name=display_name,
-                enabled=enabled,
-            )
-
-    def delete_software(self, node_name: str, software_key: str) -> None:
-        self.ensure_schema()
-        with get_connection() as conn:
-            delete_node_software(
-                conn,
-                node_name=node_name,
-                software_key=software_key,
-            )
-
     def list_software_instances(
         self,
         *,
@@ -292,6 +244,7 @@ class ChemicalService:
         node_name: str,
         software_key: str,
         *,
+        display_name: str | None = None,
         instance_name: str,
         concurrency_limit: int,
         enabled: bool = True,
@@ -302,6 +255,7 @@ class ChemicalService:
                 conn,
                 node_name=node_name,
                 software_key=software_key,
+                display_name=display_name,
                 instance_name=instance_name,
                 concurrency_limit=concurrency_limit,
                 enabled=enabled,
@@ -312,6 +266,7 @@ class ChemicalService:
         instance_id: int,
         *,
         node_name: str | None = None,
+        display_name: str | None = None,
         instance_name: str | None = None,
         concurrency_limit: int | None = None,
         enabled: bool | None = None,
@@ -322,6 +277,7 @@ class ChemicalService:
                 conn,
                 instance_id=instance_id,
                 node_name=node_name,
+                display_name=display_name,
                 instance_name=instance_name,
                 concurrency_limit=concurrency_limit,
                 enabled=enabled,

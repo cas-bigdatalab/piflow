@@ -148,62 +148,6 @@ async def refresh_nodes():
         raise HTTPException(status_code=500, detail=str(exc)) from exc
 
 
-@router.post("/nodes/{node_name}/software")
-async def add_software(node_name: str, payload: dict = Body(...)):
-    try:
-        software_key = payload.get("software_key")
-        if not isinstance(software_key, str) or not software_key.strip():
-            raise ValueError("software_key must be a non-empty string")
-        result = get_chemical_service().add_software(
-            node_name,
-            software_key,
-            display_name=payload.get("display_name"),
-            enabled=payload.get("enabled", True),
-        )
-        return {"code": 200, "message": "success", "result": result}
-    except KeyError as exc:
-        raise HTTPException(status_code=404, detail=str(exc)) from exc
-    except ValueError as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
-    except Exception as exc:
-        raise HTTPException(status_code=500, detail=str(exc)) from exc
-
-
-@router.patch("/nodes/{node_name}/software/{software_key}")
-async def update_software(
-    node_name: str,
-    software_key: str,
-    payload: dict = Body(...),
-):
-    try:
-        result = get_chemical_service().update_software(
-            node_name,
-            software_key,
-            display_name=payload.get("display_name"),
-            enabled=payload.get("enabled"),
-        )
-        return {"code": 200, "message": "success", "result": result}
-    except KeyError as exc:
-        raise HTTPException(status_code=404, detail=str(exc)) from exc
-    except ValueError as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
-    except Exception as exc:
-        raise HTTPException(status_code=500, detail=str(exc)) from exc
-
-
-@router.delete("/nodes/{node_name}/software/{software_key}")
-async def delete_software(node_name: str, software_key: str):
-    try:
-        get_chemical_service().delete_software(node_name, software_key)
-        return {"code": 200, "message": "success", "result": None}
-    except KeyError as exc:
-        raise HTTPException(status_code=404, detail=str(exc)) from exc
-    except ValueError as exc:
-        raise HTTPException(status_code=409, detail=str(exc)) from exc
-    except Exception as exc:
-        raise HTTPException(status_code=500, detail=str(exc)) from exc
-
-
 @router.get("/nodes/{node_name}/software-instances")
 async def list_software_instances(node_name: str):
     try:
@@ -213,13 +157,15 @@ async def list_software_instances(node_name: str):
         raise HTTPException(status_code=500, detail=str(exc)) from exc
 
 
-@router.post("/nodes/{node_name}/software/{software_key}/instances")
+@router.post("/nodes/{node_name}/software-instances")
 async def add_software_instance(
     node_name: str,
-    software_key: str,
     payload: dict = Body(...),
 ):
     try:
+        software_key = payload.get("software_key")
+        if not isinstance(software_key, str) or not software_key.strip():
+            raise ValueError("software_key must be a non-empty string")
         instance_name = payload.get("instance_name")
         concurrency_limit = payload.get("concurrency_limit")
         if not isinstance(instance_name, str) or not instance_name.strip():
@@ -229,6 +175,7 @@ async def add_software_instance(
         result = get_chemical_service().add_software_instance(
             node_name,
             software_key,
+            display_name=payload.get("display_name"),
             instance_name=instance_name,
             concurrency_limit=concurrency_limit,
             enabled=payload.get("enabled", True),
@@ -257,6 +204,7 @@ async def update_software_instance(
         result = get_chemical_service().update_software_instance(
             instance_id,
             node_name=node_name,
+            display_name=payload.get("display_name"),
             instance_name=payload.get("instance_name"),
             concurrency_limit=concurrency_limit,
             enabled=payload.get("enabled"),
