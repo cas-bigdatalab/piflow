@@ -133,14 +133,14 @@ class ChemicalRemotePipelineStop(ConfigurableStop):
             self.outport_list = _unique_param_names(
                 param
                 for node in terminal_nodes
-                for param in node.get("out_params", [])
+                for param in _node_output_params(node)
             )
             return
         else:
             node = definition
 
         self.inport_list = _reference_param_names(node.get("input_params", []))
-        self.outport_list = _param_names(node.get("out_params", []))
+        self.outport_list = _param_names(_node_output_params(node))
 
     def initialize(self, ctx: ProcessContext) -> None:
         workspace_root = ctx.get(RUNNER_CONTEXT_WORKSPACE_ROOT, ".piflow/workspace")
@@ -293,7 +293,7 @@ class ChemicalRemotePipelineStop(ConfigurableStop):
                     node_id=node_id,
                     output_name=str(param["param_name"]),
                 )
-                for param in single_node.get("out_params", [])
+                for param in _node_output_params(single_node)
                 if param.get("param_name")
             ]
             return specs or [_ResultSpec(DEFAULT_OUTPUT_PORT, node_id, "")]
@@ -303,7 +303,7 @@ class ChemicalRemotePipelineStop(ConfigurableStop):
         used_ports: set[str] = set()
         for node in terminal_nodes:
             node_id = str(node.get("node_id", ""))
-            out_params = [p for p in node.get("out_params", []) if p.get("param_name")]
+            out_params = [p for p in _node_output_params(node) if p.get("param_name")]
             if not out_params:
                 port = _unique_port(DEFAULT_OUTPUT_PORT, used_ports)
                 specs.append(_ResultSpec(port=port, node_id=node_id, output_name=""))
@@ -340,7 +340,7 @@ class ChemicalRemotePipelineStop(ConfigurableStop):
             node = definition
 
         specs: list[tuple[str, str]] = []
-        for param in node.get("out_params", []):
+        for param in _node_output_params(node):
             if not isinstance(param, dict):
                 continue
             port = str(param.get("param_name", "")).strip()
@@ -611,6 +611,23 @@ def _param_names(params: Any) -> list[str]:
         if name not in names:
             names.append(name)
     return names
+
+
+def _node_output_params(node: dict[str, Any]) -> list[dict[str, Any]]:
+    """Return node outputs from either supported frontend field name."""
+    out_params = node.get("out_params")
+    if isinstance(out_params, list) and out_params:
+        return out_params
+
+    output_params = node.get("output_params")
+    if isinstance(output_params, list):
+        return output_params
+
+    if out_params is not None and not isinstance(out_params, list):
+        raise ValueError("node JSON output parameter list must be a list")
+    if output_params is not None and not isinstance(output_params, list):
+        raise ValueError("node JSON output parameter list must be a list")
+    return []
 
 
 def _reference_param_names(params: Any) -> list[str]:
