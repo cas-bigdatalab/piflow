@@ -11,6 +11,13 @@ input_params:
     type: jsonl_file
     required: true
     description: "输入截图参数列表 JSONL 路径，每行包含 pdf_path 与 pages[].images[].bbox"
+  - name: pdf_root
+    name_zh: "PDF文件根目录"
+    role: input_data
+    type: string
+    required: false
+    default: ""
+    description: "pdf_path 为相对路径时的基准目录，默认取 JSONL 所在目录"
   - name: output_zip
     name_zh: "输出截图压缩包路径"
     role: output_data
@@ -24,13 +31,6 @@ input_params:
     required: false
     default: 0
     description: "裁切框四周向外扩展的像素数，默认 0"
-  - name: pdf_root
-    name_zh: "PDF文件根目录"
-    role: data
-    type: string
-    required: false
-    default: ""
-    description: "pdf_path 为相对路径时的基准目录，默认取 JSONL 所在目录"
 output_params:
   - name: output_zip
     name_zh: "截图压缩包"
