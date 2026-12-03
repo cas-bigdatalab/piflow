@@ -30,30 +30,31 @@
 - **xlsx_validate**: Excel电子表格校验工具
 
 ## 数据转换
-- **csv_formatter**: CSV格式化器
-- **tsv_formatter**: TSV格式化器
-- **parquet_formatter**: Parquet格式化器
-- **local_formatter**: 本地格式化器
-- **remote_formatter**: 远程格式化器
-- **empty_formatter**: 空数据格式化器
-- **mixture_formatter**: 混合格式化器
-- **docx_to_markdown**: DOCX文档转Markdown格式
+- **calibrate_qa_mapper**: 问答对校准
+- **calibrate_query_mapper**: 查询校准
+- **calibrate_response_mapper**: 响应校准
 - **chinese_convert_mapper**: 中文繁简转换
 - **clean_copyright_mapper**: 清理版权注释
 - **clean_email_mapper**: 清理电子邮件
 - **clean_html_mapper**: 清理HTML代码
 - **clean_ip_mapper**: 清除IP地址
 - **clean_links_mapper**: 清理链接
-- **calibrate_qa_mapper**: 问答对校准
-- **calibrate_query_mapper**: 查询校准
-- **calibrate_response_mapper**: 响应校准
+- **csv_formatter**: CSV格式化器
+- **docx_pack**: Word文档打包工具
+- **docx_to_markdown**: DOCX文档转Markdown格式
+- **docx_unpack**: Word文档解包工具
+- **empty_formatter**: 空数据格式化器
+- **local_formatter**: 本地格式化器
+- **mixture_formatter**: 混合格式化器
+- **parquet_formatter**: Parquet格式化器
 - **pdf_create**: PDF文件创建工具
 - **pdf_crop**: PDF文件裁剪工具
 - **pdf_merge**: PDF文件合并工具
 - **pdf_rotate**: PDF页面旋转工具
 - **pdf_split**: PDF文件拆分工具
-- **docx_pack**: Word文档打包工具
-- **docx_unpack**: Word文档解包工具
+- **PdfBboxCropper**: 图文对PDF截图
+- **remote_formatter**: 远程格式化器
+- **tsv_formatter**: TSV格式化器
 - **xlsx_pack**: Excel电子表格打包工具
 - **xlsx_unpack**: Excel电子表格解包工具
 
