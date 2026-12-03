@@ -88,12 +88,11 @@ from database.postgres import get_connection
 当前表：
 
 - `chemical_nodes`
-- `chemical_node_software`
 - `chemical_node_software_instances`
 
 `chemical_nodes` 保存节点身份、连接信息、配置软件列表、资源指标、状态、错误信息和刷新时间。
 
-`chemical_node_software` 保存节点的软件目录；`chemical_node_software_instances` 保存每个软件的逻辑实例、并发上限、启用状态和 `running_count`。
+`chemical_node_software_instances` 是软件和软件实例的唯一管理表，保存 `software_key`、`display_name`、实例名称、并发上限、启用状态和 `running_count`。
 
 维护注意：
 
@@ -290,7 +289,7 @@ LIMIT 1
 实例管理接口：
 
 - `GET /chemical/nodes/{node_name}/software-instances`
-- `POST /chemical/nodes/{node_name}/software/{software_key}/instances`
+- `POST /chemical/nodes/{node_name}/software-instances`
 - `PATCH /chemical/nodes/{node_name}/software-instances/{instance_id}`
 - `DELETE /chemical/nodes/{node_name}/software-instances/{instance_id}`
 

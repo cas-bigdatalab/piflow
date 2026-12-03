@@ -11,7 +11,6 @@ from database.postgres import get_connection
 
 
 CHEMICAL_NODE_TABLE = "chemical_nodes"
-CHEMICAL_NODE_SOFTWARE_TABLE = "chemical_node_software"
 CHEMICAL_NODE_SOFTWARE_INSTANCE_TABLE = "chemical_node_software_instances"
 CHEMICAL_NODE_RUNNING_JOB_TABLE = "chemical_node_running_jobs"
 
@@ -120,30 +119,11 @@ def ensure_schema(connection=None) -> None:
             )
             cursor.execute(
                 f"""
-                CREATE TABLE IF NOT EXISTS {CHEMICAL_NODE_SOFTWARE_TABLE} (
-                    id BIGSERIAL PRIMARY KEY,
-                    node_name TEXT NOT NULL REFERENCES {CHEMICAL_NODE_TABLE}(name) ON DELETE CASCADE,
-                    software_key TEXT NOT NULL,
-                    display_name TEXT NOT NULL DEFAULT '',
-                    enabled BOOLEAN NOT NULL DEFAULT TRUE,
-                    created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
-                    updated_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
-                    UNIQUE (node_name, software_key)
-                )
-                """
-            )
-            cursor.execute(
-                f"""
-                CREATE INDEX IF NOT EXISTS idx_{CHEMICAL_NODE_SOFTWARE_TABLE}_node_name
-                ON {CHEMICAL_NODE_SOFTWARE_TABLE}(node_name)
-                """
-            )
-            cursor.execute(
-                f"""
                 CREATE TABLE IF NOT EXISTS {CHEMICAL_NODE_SOFTWARE_INSTANCE_TABLE} (
                     id BIGSERIAL PRIMARY KEY,
                     node_name TEXT NOT NULL REFERENCES {CHEMICAL_NODE_TABLE}(name) ON DELETE CASCADE,
                     software_key TEXT NOT NULL,
+                    display_name TEXT NOT NULL DEFAULT '',
                     instance_name TEXT NOT NULL,
                     concurrency_limit INTEGER NOT NULL DEFAULT 1 CHECK (concurrency_limit > 0),
                     running_count INTEGER NOT NULL DEFAULT 0 CHECK (running_count >= 0),
@@ -152,10 +132,7 @@ def ensure_schema(connection=None) -> None:
                     updated_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
                     UNIQUE (node_name, instance_name),
                     UNIQUE (node_name, software_key, instance_name),
-                    CHECK (running_count <= concurrency_limit),
-                    FOREIGN KEY (node_name, software_key)
-                        REFERENCES {CHEMICAL_NODE_SOFTWARE_TABLE}(node_name, software_key)
-                        ON DELETE RESTRICT
+                    CHECK (running_count <= concurrency_limit)
                 )
                 """
             )
@@ -184,10 +161,7 @@ def ensure_schema(connection=None) -> None:
                     error_message TEXT NOT NULL DEFAULT '',
                     created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
                     updated_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
-                    UNIQUE (process_id, job_id, node_name, software_key),
-                    FOREIGN KEY (node_name, software_key)
-                        REFERENCES {CHEMICAL_NODE_SOFTWARE_TABLE}(node_name, software_key)
-                        ON DELETE RESTRICT
+                    UNIQUE (process_id, job_id, node_name, software_key)
                 )
                 """
             )
@@ -269,28 +243,46 @@ def ensure_software_instances(connection, nodes: Iterable[dict[str, Any]]) -> No
                 software_key = str(software).strip()
                 cursor.execute(
                     f"""
-                    INSERT INTO {CHEMICAL_NODE_SOFTWARE_TABLE} (
-                        node_name, software_key, display_name, updated_at
-                    )
-                    VALUES (%s, %s, %s, CURRENT_TIMESTAMP)
-                    ON CONFLICT (node_name, software_key) DO NOTHING
-                    """,
-                    (node_name, software_key, software_key),
-                )
-                cursor.execute(
-                    f"""
                     INSERT INTO {CHEMICAL_NODE_SOFTWARE_INSTANCE_TABLE} (
-                        node_name, software_key, instance_name,
+                        node_name, software_key, display_name, instance_name,
                         concurrency_limit, running_count, enabled, updated_at
                     )
-                    VALUES (%s, %s, %s, 1, 0, TRUE, CURRENT_TIMESTAMP)
+                    VALUES (%s, %s, %s, %s, 1, 0, TRUE, CURRENT_TIMESTAMP)
                     ON CONFLICT (node_name, instance_name) DO NOTHING
                     """,
-                    (node_name, software_key, f"{software_key}-01"),
+                    (node_name, software_key, software_key, f"{software_key}-01"),
                 )
 
 
-def fetch_node_records(connection) -> list[dict[str, Any]]:
+def fetch_node_records(
+    connection,
+    *,
+    keyword: str | None = None,
+    statuses: list[str] | None = None,
+    software_instance_name: str | None = None,
+) -> list[dict[str, Any]]:
+    conditions = ["n.enabled = TRUE"]
+    params: list[Any] = []
+    if keyword:
+        conditions.append("(n.name ILIKE %s OR n.ip ILIKE %s)")
+        keyword_pattern = f"%{keyword.strip()}%"
+        params.extend((keyword_pattern, keyword_pattern))
+    if statuses:
+        conditions.append("n.status = ANY(%s)")
+        params.append(statuses)
+    if software_instance_name:
+        conditions.append(
+            f"""
+            EXISTS (
+                SELECT 1
+                FROM {CHEMICAL_NODE_SOFTWARE_INSTANCE_TABLE} filter_si
+                WHERE filter_si.node_name = n.name
+                  AND filter_si.instance_name ILIKE %s
+            )
+            """
+        )
+        params.append(f"%{software_instance_name.strip()}%")
+
     with connection.cursor(cursor_factory=RealDictCursor) as cursor:
         cursor.execute(
             f"""
@@ -304,10 +296,12 @@ def fetch_node_records(connection) -> list[dict[str, Any]]:
                 n.description,
                 COALESCE(
                     (
-                        SELECT jsonb_agg(ns.software_key ORDER BY ns.software_key)
-                        FROM {CHEMICAL_NODE_SOFTWARE_TABLE} ns
-                        WHERE ns.node_name = n.name
-                          AND ns.enabled = TRUE
+                        SELECT jsonb_agg(software_key ORDER BY software_key)
+                        FROM (
+                            SELECT DISTINCT software_key
+                            FROM {CHEMICAL_NODE_SOFTWARE_INSTANCE_TABLE}
+                            WHERE node_name = n.name AND enabled = TRUE
+                        ) software_keys
                     ),
                     '[]'::jsonb
                 ) AS software,
@@ -317,7 +311,7 @@ def fetch_node_records(connection) -> list[dict[str, Any]]:
                             jsonb_build_object(
                                 'id', si.id,
                                 'software_key', si.software_key,
-                                'display_name', ns.display_name,
+                                'display_name', si.display_name,
                                 'instance_name', si.instance_name,
                                 'concurrency_limit', si.concurrency_limit,
                                 'running_count', si.running_count,
@@ -335,9 +329,6 @@ def fetch_node_records(connection) -> list[dict[str, Any]]:
                             ) ORDER BY si.software_key, si.instance_name
                         )
                         FROM {CHEMICAL_NODE_SOFTWARE_INSTANCE_TABLE} si
-                        JOIN {CHEMICAL_NODE_SOFTWARE_TABLE} ns
-                          ON ns.node_name = si.node_name
-                         AND ns.software_key = si.software_key
                         WHERE si.node_name = n.name
                     ),
                     '[]'::jsonb
@@ -368,11 +359,73 @@ def fetch_node_records(connection) -> list[dict[str, Any]]:
                     '{{}}'::jsonb
                 ) AS software_instances
             FROM {CHEMICAL_NODE_TABLE} n
-            WHERE n.enabled = TRUE
+            WHERE {' AND '.join(conditions)}
             ORDER BY n.name
-            """
+            """,
+            params,
         )
         return list(cursor.fetchall())
+
+
+def list_node_filter_options(
+    connection,
+    *,
+    include_disabled: bool = False,
+) -> dict[str, list[dict[str, Any]]]:
+    """Return the values used by the node list filter controls."""
+
+    status_labels = {
+        "healthy": "正常",
+        "unreachable": "不可达",
+        "unknown": "未知",
+    }
+    with connection.cursor(cursor_factory=RealDictCursor) as cursor:
+        cursor.execute(
+            f"""
+            SELECT status, COUNT(*) AS count
+            FROM {CHEMICAL_NODE_TABLE}
+            WHERE enabled = TRUE
+            GROUP BY status
+            """
+        )
+        status_counts = {
+            str(row["status"]): int(row["count"])
+            for row in cursor.fetchall()
+        }
+
+        instance_conditions = ["n.enabled = TRUE"]
+        params: list[Any] = []
+        if not include_disabled:
+            instance_conditions.append("i.enabled = TRUE")
+        cursor.execute(
+            f"""
+            SELECT i.node_name, i.software_key, i.display_name,
+                   i.instance_name, i.enabled
+            FROM {CHEMICAL_NODE_SOFTWARE_INSTANCE_TABLE} i
+            JOIN {CHEMICAL_NODE_TABLE} n ON n.name = i.node_name
+            WHERE {' AND '.join(instance_conditions)}
+            ORDER BY i.node_name, i.software_key, i.instance_name
+            """,
+            params,
+        )
+        software_instances = [
+            {
+                "value": str(row["instance_name"]),
+                "label": str(row["display_name"] or row["instance_name"]),
+                "instance_name": str(row["instance_name"]),
+                "display_name": str(row["display_name"] or ""),
+                "software_key": str(row["software_key"]),
+                "node_name": str(row["node_name"]),
+                "enabled": bool(row["enabled"]),
+            }
+            for row in cursor.fetchall()
+        ]
+
+    statuses = [
+        {"value": value, "label": label, "count": status_counts.get(value, 0)}
+        for value, label in status_labels.items()
+    ]
+    return {"statuses": statuses, "software_instances": software_instances}
 
 
 def fetch_node_record(connection, node_name: str) -> dict[str, Any] | None:
@@ -389,10 +442,12 @@ def fetch_node_record(connection, node_name: str) -> dict[str, Any] | None:
                 n.description,
                 COALESCE(
                     (
-                        SELECT jsonb_agg(ns.software_key ORDER BY ns.software_key)
-                        FROM {CHEMICAL_NODE_SOFTWARE_TABLE} ns
-                        WHERE ns.node_name = n.name
-                          AND ns.enabled = TRUE
+                        SELECT jsonb_agg(software_key ORDER BY software_key)
+                        FROM (
+                            SELECT DISTINCT software_key
+                            FROM {CHEMICAL_NODE_SOFTWARE_INSTANCE_TABLE}
+                            WHERE node_name = n.name AND enabled = TRUE
+                        ) software_keys
                     ),
                     '[]'::jsonb
                 ) AS software,
@@ -402,7 +457,7 @@ def fetch_node_record(connection, node_name: str) -> dict[str, Any] | None:
                             jsonb_build_object(
                                 'id', si.id,
                                 'software_key', si.software_key,
-                                'display_name', ns.display_name,
+                                'display_name', si.display_name,
                                 'instance_name', si.instance_name,
                                 'concurrency_limit', si.concurrency_limit,
                                 'running_count', si.running_count,
@@ -420,9 +475,6 @@ def fetch_node_record(connection, node_name: str) -> dict[str, Any] | None:
                             ) ORDER BY si.software_key, si.instance_name
                         )
                         FROM {CHEMICAL_NODE_SOFTWARE_INSTANCE_TABLE} si
-                        JOIN {CHEMICAL_NODE_SOFTWARE_TABLE} ns
-                          ON ns.node_name = si.node_name
-                         AND ns.software_key = si.software_key
                         WHERE si.node_name = n.name
                     ),
                     '[]'::jsonb
@@ -537,163 +589,28 @@ def update_node_description(connection, *, node_name: str, description: str) -> 
         if cursor.rowcount == 0:
             raise KeyError(f"chemical node not found: {node_name}")
 
+
 def has_software(connection, *, node_name: str, software: str) -> bool:
+    """Return whether an enabled instance provides the requested software."""
     with connection.cursor(cursor_factory=RealDictCursor) as cursor:
         cursor.execute(
             f"""
             SELECT 1
-            FROM {CHEMICAL_NODE_SOFTWARE_TABLE}
-            WHERE node_name = %s
-              AND software_key = %s
-              AND enabled = TRUE
+            FROM {CHEMICAL_NODE_SOFTWARE_INSTANCE_TABLE}
+            WHERE node_name = %s AND software_key = %s AND enabled = TRUE
             LIMIT 1
             """,
             (node_name, str(software).strip()),
         )
-        row = cursor.fetchone()
-        if row is None:
-            cursor.execute(
-                f"SELECT 1 FROM {CHEMICAL_NODE_TABLE} WHERE name = %s AND enabled = TRUE",
-                (node_name,),
-            )
-            if cursor.fetchone() is None:
-                raise KeyError(f"chemical node not found: {node_name}")
-            return False
-        return True
-
-
-def add_node_software(
-    connection,
-    *,
-    node_name: str,
-    software_key: str,
-    display_name: str | None = None,
-    enabled: bool = True,
-) -> dict[str, Any]:
-    software_key = str(software_key).strip()
-    if not software_key:
-        raise ValueError("software_key must not be empty")
-    display_name = str(display_name or software_key).strip() or software_key
-
-    with connection.cursor(cursor_factory=RealDictCursor) as cursor:
+        if cursor.fetchone() is not None:
+            return True
         cursor.execute(
             f"SELECT 1 FROM {CHEMICAL_NODE_TABLE} WHERE name = %s AND enabled = TRUE",
             (node_name,),
         )
         if cursor.fetchone() is None:
             raise KeyError(f"chemical node not found: {node_name}")
-        cursor.execute(
-            f"""
-            INSERT INTO {CHEMICAL_NODE_SOFTWARE_TABLE} (
-                node_name, software_key, display_name, enabled, updated_at
-            )
-            VALUES (%s, %s, %s, %s, CURRENT_TIMESTAMP)
-            RETURNING software_key, display_name, enabled
-            """,
-            (node_name, software_key, display_name, enabled),
-        )
-        result = cursor.fetchone()
-        if result is None:
-            raise RuntimeError("failed to create node software")
-        cursor.execute(
-            f"""
-            INSERT INTO {CHEMICAL_NODE_SOFTWARE_INSTANCE_TABLE} (
-                node_name, software_key, instance_name,
-                concurrency_limit, running_count, enabled, updated_at
-            )
-            VALUES (%s, %s, %s, 1, 0, TRUE, CURRENT_TIMESTAMP)
-            """,
-            (node_name, software_key, f"{software_key}-01"),
-        )
-    return {**dict(result), "running_count": 0}
-
-
-def update_node_software(
-    connection,
-    *,
-    node_name: str,
-    software_key: str,
-    display_name: str | None = None,
-    enabled: bool | None = None,
-) -> dict[str, Any]:
-    updates: list[str] = []
-    values: list[Any] = []
-    if display_name is not None:
-        normalized_display_name = str(display_name).strip()
-        if not normalized_display_name:
-            raise ValueError("display_name must not be empty")
-        updates.append("display_name = %s")
-        values.append(normalized_display_name)
-    if enabled is not None:
-        updates.append("enabled = %s")
-        values.append(bool(enabled))
-    if not updates:
-        raise ValueError("display_name or enabled is required")
-
-    with connection.cursor(cursor_factory=RealDictCursor) as cursor:
-        values.extend([node_name, software_key])
-        cursor.execute(
-            f"""
-            UPDATE {CHEMICAL_NODE_SOFTWARE_TABLE}
-            SET {', '.join(updates)}, updated_at = CURRENT_TIMESTAMP
-            WHERE node_name = %s AND software_key = %s
-            RETURNING software_key, display_name, enabled
-            """,
-            values,
-        )
-        result = cursor.fetchone()
-        if result is None:
-            raise KeyError(
-                f"software '{software_key}' not found on node '{node_name}'"
-            )
-        cursor.execute(
-            f"""
-            SELECT running_count
-            FROM {CHEMICAL_NODE_SOFTWARE_INSTANCE_TABLE}
-            WHERE node_name = %s AND software_key = %s
-            """,
-            (node_name, software_key),
-        )
-        instance = cursor.fetchone()
-    return {**dict(result), "running_count": int(instance["running_count"] if instance else 0)}
-
-
-def delete_node_software(connection, *, node_name: str, software_key: str) -> None:
-    with connection.cursor(cursor_factory=RealDictCursor) as cursor:
-        cursor.execute(
-            f"""
-            SELECT running_count
-            FROM {CHEMICAL_NODE_SOFTWARE_INSTANCE_TABLE}
-            WHERE node_name = %s AND software_key = %s
-            FOR UPDATE
-            """,
-            (node_name, software_key),
-        )
-        instances = cursor.fetchall()
-        if not instances:
-            raise KeyError(
-                f"software '{software_key}' not found on node '{node_name}'"
-            )
-        if any(int(instance["running_count"]) > 0 for instance in instances):
-            raise ValueError(
-                f"software '{software_key}' has running instances and cannot be deleted"
-            )
-        # The locked rows are removed after the count check.
-        cursor.execute(
-            f"""
-            DELETE FROM {CHEMICAL_NODE_SOFTWARE_INSTANCE_TABLE}
-            WHERE node_name = %s AND software_key = %s
-            """,
-            (node_name, software_key),
-        )
-        cursor.execute(
-            f"""
-            DELETE FROM {CHEMICAL_NODE_SOFTWARE_TABLE}
-            WHERE node_name = %s AND software_key = %s
-            """,
-            (node_name, software_key),
-        )
-
+        return False
 
 def list_software_instances(
     connection,
@@ -701,7 +618,7 @@ def list_software_instances(
     node_name: str | None = None,
     software_key: str | None = None,
 ) -> list[dict[str, Any]]:
-    conditions = ["i.node_name = s.node_name", "i.software_key = s.software_key"]
+    conditions = ["TRUE"]
     params: list[Any] = []
     if node_name is not None:
         conditions.append("i.node_name = %s")
@@ -712,7 +629,7 @@ def list_software_instances(
     with connection.cursor(cursor_factory=RealDictCursor) as cursor:
         cursor.execute(
             f"""
-            SELECT i.id, i.node_name, i.software_key, s.display_name,
+            SELECT i.id, i.node_name, i.software_key, i.display_name,
                    i.instance_name, i.concurrency_limit, i.running_count,
                    GREATEST(i.concurrency_limit - i.running_count, 0) AS remaining_count,
                    i.enabled,
@@ -725,9 +642,6 @@ def list_software_instances(
                        AS scheduling_status,
                    i.created_at, i.updated_at
             FROM {CHEMICAL_NODE_SOFTWARE_INSTANCE_TABLE} i
-            JOIN {CHEMICAL_NODE_SOFTWARE_TABLE} s
-              ON s.node_name = i.node_name
-             AND s.software_key = i.software_key
             WHERE {' AND '.join(conditions)}
             ORDER BY i.node_name, i.software_key, i.instance_name
             """,
@@ -741,6 +655,7 @@ def add_software_instance(
     *,
     node_name: str,
     software_key: str,
+    display_name: str | None = None,
     instance_name: str,
     concurrency_limit: int,
     enabled: bool = True,
@@ -750,14 +665,15 @@ def add_software_instance(
         raise ValueError("instance_name must not be empty")
     if concurrency_limit <= 0:
         raise ValueError("concurrency_limit must be positive")
+    display_name = str(display_name or software_key).strip() or software_key
     with connection.cursor(cursor_factory=RealDictCursor) as cursor:
         cursor.execute(
             f"""
             SELECT 1
-            FROM {CHEMICAL_NODE_SOFTWARE_TABLE}
-            WHERE node_name = %s AND software_key = %s AND enabled = TRUE
+            FROM {CHEMICAL_NODE_TABLE}
+            WHERE name = %s AND enabled = TRUE
             """,
-            (node_name, software_key),
+            (node_name,),
         )
         if cursor.fetchone() is None:
             raise KeyError(
@@ -766,14 +682,14 @@ def add_software_instance(
         cursor.execute(
             f"""
             INSERT INTO {CHEMICAL_NODE_SOFTWARE_INSTANCE_TABLE} (
-                node_name, software_key, instance_name,
+                node_name, software_key, display_name, instance_name,
                 concurrency_limit, running_count, enabled, updated_at
             )
-            VALUES (%s, %s, %s, %s, 0, %s, CURRENT_TIMESTAMP)
-            RETURNING id, node_name, software_key, instance_name,
+            VALUES (%s, %s, %s, %s, %s, 0, %s, CURRENT_TIMESTAMP)
+            RETURNING id, node_name, software_key, display_name, instance_name,
                       concurrency_limit, running_count, enabled
             """,
-            (node_name, software_key, instance_name, concurrency_limit, enabled),
+            (node_name, software_key, display_name, instance_name, concurrency_limit, enabled),
         )
         result = cursor.fetchone()
     return dict(result)
@@ -784,12 +700,19 @@ def update_software_instance(
     *,
     instance_id: int,
     node_name: str | None = None,
+    display_name: str | None = None,
     instance_name: str | None = None,
     concurrency_limit: int | None = None,
     enabled: bool | None = None,
 ) -> dict[str, Any]:
     updates: list[str] = []
     values: list[Any] = []
+    if display_name is not None:
+        display_name = str(display_name).strip()
+        if not display_name:
+            raise ValueError("display_name must not be empty")
+        updates.append("display_name = %s")
+        values.append(display_name)
     if instance_name is not None:
         instance_name = str(instance_name).strip()
         if not instance_name:
@@ -829,7 +752,7 @@ def update_software_instance(
             SET {', '.join(updates)}, updated_at = CURRENT_TIMESTAMP
             WHERE id = %s
               AND (%s IS NULL OR node_name = %s)
-            RETURNING id, node_name, software_key, instance_name,
+            RETURNING id, node_name, software_key, display_name, instance_name,
                       concurrency_limit, running_count, enabled
             """,
             [*values, instance_id, node_name, node_name],
@@ -877,13 +800,9 @@ def try_reserve_software_instance(
             FROM {CHEMICAL_NODE_SOFTWARE_INSTANCE_TABLE} si
             JOIN {CHEMICAL_NODE_TABLE} n
               ON n.name = si.node_name
-            JOIN {CHEMICAL_NODE_SOFTWARE_TABLE} s
-              ON s.node_name = si.node_name
-             AND s.software_key = si.software_key
             WHERE si.node_name = %s
               AND si.software_key = %s
               AND n.enabled = TRUE
-              AND s.enabled = TRUE
               AND si.enabled = TRUE
               AND si.running_count < si.concurrency_limit
             ORDER BY (si.concurrency_limit - si.running_count) DESC, si.id
@@ -901,7 +820,7 @@ def try_reserve_software_instance(
             SET running_count = running_count + 1,
                 updated_at = CURRENT_TIMESTAMP
             WHERE id = %s
-            RETURNING id, node_name, software_key, instance_name,
+            RETURNING id, node_name, software_key, display_name, instance_name,
                       concurrency_limit, running_count, enabled
             """,
             (candidate["id"],),
@@ -1144,24 +1063,23 @@ def list_running_jobs(connection, *, node_name: str | None = None) -> list[dict[
                    r.instance_id, i.instance_name, i.concurrency_limit,
                    i.running_count,
                    GREATEST(i.concurrency_limit - i.running_count, 0) AS remaining_count,
-                   i.enabled AS instance_enabled, s.enabled AS software_enabled,
+                   i.enabled AS instance_enabled,
+                   i.enabled AS software_enabled,
                    CASE
                        WHEN r.status = 'WAITING' THEN 'waiting'
-                       WHEN NOT s.enabled OR NOT i.enabled THEN 'paused'
+                       WHEN NOT i.enabled THEN 'paused'
                        WHEN i.running_count >= i.concurrency_limit THEN 'full'
                        ELSE 'available'
                    END AS capacity_status,
                    CASE
-                       WHEN s.enabled AND i.enabled THEN 'participating'
+                       WHEN i.enabled THEN 'participating'
                        ELSE 'not_participating'
                    END AS scheduling_status,
-                   s.display_name, s.enabled AS enabled, r.stop_name, r.flow_name,
+                   COALESCE(i.display_name, r.software_key) AS display_name,
+                   COALESCE(i.enabled, FALSE) AS enabled, r.stop_name, r.flow_name,
                    r.user_id, r.status, r.started_at, r.finished_at,
                    r.error_message
             FROM {CHEMICAL_NODE_RUNNING_JOB_TABLE} r
-            JOIN {CHEMICAL_NODE_SOFTWARE_TABLE} s
-              ON s.node_name = r.node_name
-             AND s.software_key = r.software_key
             LEFT JOIN {CHEMICAL_NODE_SOFTWARE_INSTANCE_TABLE} i
               ON i.id = r.instance_id
             WHERE {' AND '.join(conditions)}
