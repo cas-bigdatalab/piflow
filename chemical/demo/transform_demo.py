@@ -21,7 +21,7 @@ from runtime.piflow_adapter import submit_frontend_dag
 
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
-DEFAULT_CONFIG_PATH = PROJECT_ROOT / "chemical" / "config.example.yaml"
+DEFAULT_CONFIG_PATH = PROJECT_ROOT / "chemical" / "config.yaml"
 DEFAULT_DAG_PATH = PROJECT_ROOT / "chemical" / "乙酸分子量子化学计算与波函数分析流水线.json"
 DEFAULT_SCHEDULED_DAG_PATH = PROJECT_ROOT / "workspace" / "chemical_scheduled_dag.json"
 DEFAULT_WORKSPACE_ROOT = PROJECT_ROOT / "workspace"
