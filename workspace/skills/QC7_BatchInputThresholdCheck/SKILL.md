@@ -6,7 +6,7 @@ description: |
   当用户提到批量阈值检验、输入框阈值检验、多字段阈值检查、范围校验等需求时使用此skill。
   即使用户没有明确说出"批量阈值输入框"，只要任务涉及根据输入的阈值条件进行批量范围校验，就应该使用此skill。
 
-name_zh: 自定义阈值批量校验
+name_zh: 多字段自定义阈值校验
 input_params:
   - name: input_path
     name_zh: 输入文件路径

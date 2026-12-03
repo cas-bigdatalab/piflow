@@ -67,5 +67,5 @@
     "{mark_field_name}"
   ],
   "tag": "数据校验",
-  "display_name_en": "BatchThresholdTableChecker"
+  "display_name_en": "ThresholdTableChecker"
 }

@@ -6,7 +6,7 @@ description: |
   当用户提到单字段阈值检验、多条件阈值检验、单字段多条件检查等需求时使用此skill。
   即使用户没有说出"单字段多条件"，只要任务涉及根据多个条件进行单字段阈值校验，就应该使用此skill。
 
-name_zh: 单字段条件阈值校验
+name_zh: 单字段多条件阈值校验
 input_params:
   - name: original_file
     name_zh: 被检验数据文件路径
