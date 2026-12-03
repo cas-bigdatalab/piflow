@@ -11,7 +11,8 @@ from fastmcp.exceptions import ToolError
 from pydantic import Field
 
 from services.bdbe_service import (BdbeUpstreamError, download_genbank_file,
-    get_metadata_detail, metadata_detail, metadata_page, query_metadata)
+    get_db_indexes, get_metadata_detail, metadata_detail, metadata_page,
+    query_metadata)
 from scientific_agents.dataset_qa.artifact_storage import ArtifactStorageError
 from mcp_servers.corpus_mcp import mcp, _artifact_download_context, _artifact_error, _execution_context
 from mcp_servers.errors import http_error
@@ -113,6 +114,28 @@ async def get_bdbe_metadata_detail(
         return await anyio.to_thread.run_sync(run)
     except BdbeUpstreamError as exc:
         return _upstream_tool_error(exc)
+    except ValueError as exc:
+        raise ToolError(str(exc)) from exc
+
+
+@mcp.tool(
+    annotations={"title": "BDBE 数据库索引信息", "readOnlyHint": True, "destructiveHint": False,
+        "idempotentHint": True, "openWorldHint": True},
+    meta=_metadata("BDBE 数据库索引信息", "db_indexes", "table"),
+)
+async def get_bdbe_db_indexes(
+    sdi: Annotated[str | None, Field(max_length=200, description="可选的数据库/SDI 标识；传入后仅查询该 SDI 对应的 Elasticsearch index，例如 ACT")] = None,
+    sessionid: Annotated[str | None, Field(max_length=500, description="上游明确提供的会话标识；通常省略")] = None,
+) -> Any:
+    """获取 BDBE 数据库（SDI）与 Elasticsearch index 的对应信息。
+
+    直接代理 BDBE ``/bioservice/meta/db_indexes`` 接口；可用 ``sdi`` 筛选数据库，
+    ``sessionid`` 仅作为上游会话 Cookie 传递。保留上游返回结构，不根据字段名猜测数据库或 index 的映射关系。
+    """
+    try:
+        return await anyio.to_thread.run_sync(partial(get_db_indexes, sdi=sdi, sessionid=sessionid))
+    except BdbeUpstreamError as exc:
+        raise _upstream_tool_error(exc) from exc
     except ValueError as exc:
         raise ToolError(str(exc)) from exc
 

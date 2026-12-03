@@ -196,6 +196,14 @@ def get_metadata_detail(
     return _get_json("/bioservice/meta/detail", params=params, sessionid=sessionid)
 
 
+def get_db_indexes(*, sdi: str | None = None, sessionid: str | None = None) -> Any:
+    """Return the BDBE database-to-Elasticsearch-index mapping."""
+
+    normalized_sdi = str(sdi or "").strip()
+    params = {"sdi": normalized_sdi} if normalized_sdi else {}
+    return _get_json("/bioservice/meta/db_indexes", params=params, sessionid=sessionid)
+
+
 def _normalize_dataids(dataids: str | list[str]) -> str:
     if isinstance(dataids, str):
         values = [item.strip() for item in dataids.split(",")]
