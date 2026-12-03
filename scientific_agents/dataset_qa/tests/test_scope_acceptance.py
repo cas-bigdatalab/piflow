@@ -5,6 +5,7 @@ import pytest
 
 from mcp_servers.corpus_mcp import mcp
 from services.bdbe_service import download_genbank_file
+from ...bdbe.profile import PROFILE as BDBE_PROFILE
 from ..artifacts import execution_metadata
 from ..capabilities import OBJECT, TASK
 from ..contracts import Server
@@ -158,7 +159,7 @@ def test_partial_batch_remains_downloadable_without_full_success(engine, files, 
     async def run():
         dialogue = BareDialogue(remote("download_bdbe_genbank", dataids=["NC_000001", "NC_000002"],
             **{TASK: {"complete_request": True, "operation": "download", "output_format": "gbff"}}), text())
-        service = DatasetQA(engine, dialogue, MCPGateway({"piflow-corpus": Server(mcp)}))
+        service = DatasetQA(engine, dialogue, MCPGateway({"piflow-corpus": Server(mcp)}), agent_profile=BDBE_PROFILE)
         try:
             events = await collect(service, session(service), "从 BDBE 下载 NC_000001、NC_000002 的 GenBank 文件")
             assert events[-1]["status"] == "COMPLETED" and events[-1]["outcome"] == "partial"

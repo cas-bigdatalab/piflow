@@ -31,6 +31,7 @@ class AgentProfile:
     id_prefix: str | None = None
     resource_noun: str = "内容"
     max_concurrency: int = 2
+    excluded_tool_scope: tuple[ToolScope, ...] = ()
 
     def __post_init__(self):
         for name in (self.agent_id, self.namespace or self.agent_id, self.id_prefix or self.agent_id):
@@ -45,6 +46,9 @@ class AgentProfile:
         if self.tool_scope is not None and (not isinstance(self.tool_scope, tuple)
                 or any(not isinstance(scope, ToolScope) for scope in self.tool_scope)):
             raise ValueError("Tool scopes must be an immutable tuple")
+        if (not isinstance(self.excluded_tool_scope, tuple)
+                or any(not isinstance(scope, ToolScope) for scope in self.excluded_tool_scope)):
+            raise ValueError("Excluded tool scopes must be an immutable tuple")
 
     @property
     def storage_namespace(self):
@@ -61,7 +65,8 @@ class AgentProfile:
         return self.tool_scope is None or any(scope.server == server for scope in self.tool_scope)
 
     def allows_tool(self, server, name, group=None):
-        return self.tool_scope is None or any(scope.allows(server, name, group) for scope in self.tool_scope)
+        return (self.tool_scope is None or any(scope.allows(server, name, group) for scope in self.tool_scope)) and not any(
+            scope.allows(server, name, group) for scope in self.excluded_tool_scope)
 
     def allows_builtin(self, name):
         return name != "resolve_resource" or "directory_lookup" in self.features
@@ -71,4 +76,5 @@ DATASET_QA_PROFILE = AgentProfile(
     agent_id="dataset_qa", label="智能取数", namespace="dataset_qa", id_prefix="qa",
     tool_scope=None, features=frozenset({"directory_lookup", "catalogue_search"}),
     resource_noun="数据集", max_concurrency=8,
+    excluded_tool_scope=(ToolScope("piflow-corpus", groups=("bdbe",)),),
 )

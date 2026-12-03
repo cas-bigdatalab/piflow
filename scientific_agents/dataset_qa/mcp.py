@@ -285,10 +285,12 @@ class MCPGateway:
         value = repr(spec)
         if self.agent_profile.tool_scope is not None:
             value += repr((self.agent_profile.agent_id, self.agent_profile.tool_scope))
+        if self.agent_profile.excluded_tool_scope:
+            value += repr(self.agent_profile.excluded_tool_scope)
         return sha256(value.encode()).hexdigest()
 
     def allows(self, tool):
-        if self.agent_profile.tool_scope is None:
+        if self.agent_profile.tool_scope is None and not self.agent_profile.excluded_tool_scope:
             return True
         from .capabilities import PROFILES
         metadata = tool.meta.get("piflow", {}) if isinstance(tool.meta, dict) else {}

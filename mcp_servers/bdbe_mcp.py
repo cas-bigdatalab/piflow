@@ -15,7 +15,7 @@ from services.bdbe_service import (BdbeUpstreamError, download_genbank_file,
     query_metadata)
 from scientific_agents.dataset_qa.artifact_storage import ArtifactStorageError
 from mcp_servers.corpus_mcp import mcp, _artifact_download_context, _artifact_error, _execution_context
-from mcp_servers.errors import http_error
+from mcp_servers.errors import http_error, upstream_error
 
 
 log = logging.getLogger("flow.bdbe_mcp")
@@ -30,7 +30,9 @@ def _metadata(title, operation, view, **contract):
 
 def _upstream_tool_error(exc):
     log.warning("BDBE request failed: status=%s detail=%s", exc.status_code, exc)
-    return http_error(exc.status_code, str(exc))
+    if exc.status_code is None:
+        return upstream_error(exc, str(exc))
+    return http_error(exc.status_code, str(exc), retry_after=exc.retry_after)
 
 
 _SOURCE = [{"path": "/source", "test": "equals", "value": "BDBE"}]
@@ -135,7 +137,7 @@ async def get_bdbe_db_indexes(
     try:
         return await anyio.to_thread.run_sync(partial(get_db_indexes, sdi=sdi, sessionid=sessionid))
     except BdbeUpstreamError as exc:
-        raise _upstream_tool_error(exc) from exc
+        return _upstream_tool_error(exc)
     except ValueError as exc:
         raise ToolError(str(exc)) from exc
 

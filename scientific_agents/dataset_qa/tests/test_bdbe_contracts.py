@@ -6,18 +6,30 @@ from copy import deepcopy
 from types import SimpleNamespace
 
 import pytest
+import requests
 from fastmcp import Client
 
 from mcp_servers import bdbe_mcp
 from mcp_servers.corpus_mcp import mcp
 from services import bdbe_service as backend
-from ...agent_profiles import AgentProfile, ToolScope
+from ...agent_profiles import AgentProfile
+from ...bdbe.profile import PROFILE as BDBE_PROFILE
 from ...pubchem.profile import PROFILE as PUBCHEM
+from ..artifacts import execution_metadata
 from ..capabilities import inputs, profile, request_identifiers, same_object_identity
-from ..contracts import QAError, Server
-from ..mcp import MCPGateway
+from ..contracts import Limits, QAError, Server
+from ..mcp import MCPGateway, tool_failure
 from ..routing import select_tools
 from ..search import SearchRun
+from .test_file_pipeline import files, SECRET
+
+
+BDBE_CALLS = [
+    ("search_bdbe_metadata", {"term": "ngs"}),
+    ("get_bdbe_metadata_detail", {"db": "BIE", "sdi": "BIE-1"}),
+    ("get_bdbe_db_indexes", {}),
+    ("download_bdbe_genbank", {"dataids": ["NC_000001"], "sessionid": None}),
+]
 
 
 def row(db="BIE", sdi="BIE-1", **values):
@@ -74,7 +86,7 @@ def test_empty_results_unknown_totals_and_detail_binding():
 
 
 def test_upstream_transport_closes_responses_and_never_places_key_in_query(monkeypatch):
-    response = SimpleNamespace(ok=True, json=lambda: {"results": []}, text="Not authenticated", close=lambda: calls.append("closed"))
+    response = SimpleNamespace(ok=True, headers={}, json=lambda: {"results": []}, text="Not authenticated", close=lambda: calls.append("closed"))
     calls = []
     def get(url, **kwargs):
         calls.append((url, kwargs))
@@ -111,7 +123,7 @@ def test_request_contract_keeps_host_auth_defaults_and_explicit_database(monkeyp
 
 def test_upstream_http_failure_keeps_status_and_logs_safe_request_context(monkeypatch, caplog):
     closed = []
-    response = SimpleNamespace(ok=False, status_code=500, text="Internal Server Error",
+    response = SimpleNamespace(ok=False, status_code=500, headers={}, text="Internal Server Error",
         json=lambda: json.loads("Internal Server Error"), close=lambda: closed.append(True))
     monkeypatch.setattr(backend.requests, "get", lambda *args, **kwargs: response)
     monkeypatch.setattr(backend, "_headers", lambda **kwargs: {"X-AK": "private-test-key"})
@@ -137,9 +149,141 @@ def test_real_mcp_schema_alias_and_normalized_result(monkeypatch):
     assert calls[0]["language"] == "ch" and calls[0]["userid"] == "1"
 
 
-def test_group_routing_binding_dedup_and_future_child_scope():
+@pytest.mark.parametrize("sdi,expected", [(None, {}), ("", {}), (" ACT ", {"sdi": "ACT"})])
+def test_database_index_transport_preserves_filters_cookies_and_raw_shape(monkeypatch, sdi, expected):
+    calls, closed = [], []
+    body = [{"sdi": "ACT", "index": "example-index"}]
+    response = SimpleNamespace(ok=True, json=lambda: body, close=lambda: closed.append(True))
+    monkeypatch.setattr(backend, "_base_url", lambda: "http://upstream.example")
+    monkeypatch.setattr(backend, "_headers", lambda: {"Host": "bdbe.cn", "X-AK": "private-test-key"})
+    monkeypatch.setattr(backend.requests, "get", lambda url, **kwargs: calls.append((url, kwargs)) or response)
+
     async def run():
-        gateway = MCPGateway({"piflow-corpus": Server(mcp)})
+        async with Client(mcp) as client:
+            result = await client.call_tool("get_bdbe_db_indexes", {"sdi": sdi, "sessionid": "private-test-session"})
+            assert not result.is_error
+    asyncio.run(run())
+    assert len(calls) == 1 and closed == [True]
+    url, arguments = calls[0]
+    assert url == "http://upstream.example/bioservice/meta/db_indexes"
+    assert arguments["params"] == expected
+    assert arguments["cookies"] == {"sessionid": "private-test-session"}
+    assert "private-test-session" not in str(arguments["params"])
+
+
+@pytest.mark.parametrize("tool_name,arguments", BDBE_CALLS)
+@pytest.mark.parametrize("status,code,header", [
+    (400, "invalid_parameters", None), (401, "authentication_required", None),
+    (403, "permission_denied", None), (429, "upstream_unavailable", "6"),
+    (500, "upstream_unavailable", None),
+    (503, "upstream_unavailable", "Wed, 21 Oct 2037 07:28:00 GMT"),
+])
+def test_mcp_http_errors_preserve_status_and_retry_header(files, monkeypatch, tool_name, arguments, status, code, header):
+    closed = []
+    response = requests.Response()
+    response.status_code, response._content = status, b'{"message":"controlled upstream failure"}'
+    if header is not None:
+        response.headers["Retry-After"] = header
+    monkeypatch.setattr(response, "close", lambda: closed.append(True))
+    monkeypatch.setattr(backend, "_headers", lambda **kwargs: {})
+    monkeypatch.setattr(backend.requests, "get", lambda *args, **kwargs: response)
+
+    async def run():
+        async with Client(mcp) as client:
+            result = await client.call_tool(tool_name, arguments, raise_on_error=False,
+                meta=execution_metadata("alice", "http-failure", arguments, 120, secret=SECRET))
+            assert result.is_error
+            expected = {"error_code": code, "http_status": status}
+            if header is not None:
+                expected["retry_after"] = header
+            assert result.meta["piflow"] == expected
+            error = tool_failure(result)
+            assert error.code == code and error.status == status
+            assert error.detail.get("retry_after") == header
+    asyncio.run(run())
+    assert closed == [True] and not files.writes
+
+
+@pytest.mark.parametrize("tool_name,arguments", BDBE_CALLS)
+@pytest.mark.parametrize("failure,code", [
+    (requests.ConnectTimeout, "upstream_unavailable"), (requests.ReadTimeout, "upstream_unavailable"),
+    (requests.ConnectionError, "upstream_unavailable"), (requests.exceptions.InvalidURL, "tool_failed"),
+])
+def test_mcp_transport_errors_use_the_typed_cause(files, monkeypatch, tool_name, arguments, failure, code):
+    def fail(*args, **kwargs):
+        raise failure("private diagnostic: HTTP 403 Retry-After: 60")
+    monkeypatch.setattr(backend, "_headers", lambda **kwargs: {})
+    monkeypatch.setattr(backend.requests, "get", fail)
+
+    async def run():
+        async with Client(mcp) as client:
+            result = await client.call_tool(tool_name, arguments, raise_on_error=False,
+                meta=execution_metadata("alice", "transport-failure", arguments, 120, secret=SECRET))
+            assert result.is_error
+            assert result.meta["piflow"] == {"error_code": code}
+            error = tool_failure(result)
+            assert error.code == code and error.detail == {"dispatched": True}
+            assert "private diagnostic" not in str(error)
+    asyncio.run(run())
+    assert not files.writes
+
+
+@pytest.mark.parametrize("failure,header,budget,recover,count,expected_wait", [
+    (401, None, 120, False, 1, []), (403, None, 120, False, 1, []),
+    (429, "6", 120, True, 2, [6]), (429, "60", 2, False, 1, []),
+    (503, None, 120, True, 2, []), (requests.ReadTimeout, None, 120, True, 2, []),
+    (requests.ReadTimeout, None, 120, False, 2, []),
+    (requests.exceptions.InvalidURL, None, 120, False, 1, []),
+])
+def test_index_http_to_runtime_retry_is_bounded_and_respects_wait(
+        monkeypatch, failure, header, budget, recover, count, expected_wait):
+    calls, waits, closed = [], [], []
+    def request(*args, **kwargs):
+        calls.append(kwargs)
+        success = recover and len(calls) > 1
+        if success:
+            assert [delay for delay in waits if delay] == expected_wait
+        elif not isinstance(failure, int):
+            raise failure("controlled transport failure")
+        response = requests.Response()
+        response.status_code = 200 if success else failure
+        response._content = b'{"ACT":"index-a"}' if success else b'{"message":"controlled HTTP failure"}'
+        if header is not None:
+            response.headers["Retry-After"] = header
+        response.close = lambda: closed.append(True)
+        return response
+    async def sleep(seconds):
+        waits.append(seconds)
+    monkeypatch.setattr(backend, "_headers", lambda **kwargs: {})
+    monkeypatch.setattr(backend.requests, "get", request)
+    monkeypatch.setattr(asyncio, "sleep", sleep)
+
+    async def run():
+        gateway = MCPGateway({"piflow-corpus": Server(mcp)}, agent_profile=BDBE_PROFILE,
+            limits=Limits(timeout=budget, retry_delay=0))
+        async with gateway.session() as tools:
+            await tools.load("piflow-corpus", group="bdbe")
+            tool = next(tool for tool in tools.loaded.values() if tool.name == "get_bdbe_db_indexes")
+            if recover:
+                _, result = await tools.call(tool.alias, {"sdi": "ACT"})
+                assert result.data == {"ACT": "index-a"}
+            else:
+                with pytest.raises(QAError) as caught:
+                    await tools.call(tool.alias, {"sdi": "ACT"})
+                expected = {401: "authentication_required", 403: "permission_denied",
+                    requests.exceptions.InvalidURL: "tool_failed"}.get(failure, "upstream_unavailable")
+                assert caught.value.code == expected
+            assert len(calls) == count
+            assert len(closed) == (count if isinstance(failure, int) else int(recover))
+            assert [delay for delay in waits if delay] == expected_wait
+            assert all(call["params"] == {"sdi": "ACT"} for call in calls)
+    asyncio.run(run())
+
+
+def test_raw_catalogue_contracts_and_scoped_agent_views():
+    async def run():
+        gateway = MCPGateway({"piflow-corpus": Server(mcp)},
+            agent_profile=AgentProfile("catalogue_audit", "Catalogue audit", tool_scope=None))
         async with gateway.session() as tools:
             all_tools = await tools.tools("piflow-corpus")
             for query, expected in [
@@ -165,7 +309,7 @@ def test_group_routing_binding_dedup_and_future_child_scope():
             assert all(profile(tool).routing.source in {"", "BDBE"} for tool in scoped)
             await tools.load("piflow-corpus", group="bdbe")
             loaded = {tool.name: tool for tool in tools.loaded.values()}
-            assert set(loaded) == {"search_bdbe_metadata", "get_bdbe_metadata_detail", "download_bdbe_genbank"}
+            assert set(loaded) == {"search_bdbe_metadata", "get_bdbe_metadata_detail", "get_bdbe_db_indexes", "download_bdbe_genbank"}
             detail, download = loaded["get_bdbe_metadata_detail"], loaded["download_bdbe_genbank"]
             assert request_identifiers(download, {"dataids": ["NC_1", "NC_2"]}, "下载 NC_1、NC_2") == {"dataids": ["NC_1", "NC_2"]}
             assert request_identifiers(download, {"dataids": ["NC_1", "invented"]}, "下载 NC_1、NC_2") == {}
@@ -184,8 +328,7 @@ def test_group_routing_binding_dedup_and_future_child_scope():
             assert search.view()["unique_count"] == 2
         for agent, expected in [
             (PUBCHEM, {"query_pubchem_compounds", "export_dataset"}),
-            (AgentProfile("example", "Scoped", tool_scope=(ToolScope("piflow-corpus", groups=("bdbe",)),)),
-                {"search_bdbe_metadata", "get_bdbe_metadata_detail", "download_bdbe_genbank"}),
+            (BDBE_PROFILE, {"search_bdbe_metadata", "get_bdbe_metadata_detail", "get_bdbe_db_indexes", "download_bdbe_genbank"}),
         ]:
             async with gateway.for_profile(agent).session() as tools:
                 assert {t.name for t in await tools.tools("piflow-corpus")} == expected
