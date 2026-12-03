@@ -3,11 +3,12 @@
 - **DC2_SpaceCleaning**: 字符串空格清理工具
 - **DC3_RoundOff**: 四舍五入数据处理工具
 - **document_deduplicator**: 文档去重工具
-- **ray_document_deduplicator**: Ray分布式文档去重工具
-- **video_deduplicator**: 视频去重工具
-- **ray_video_deduplicator**: Ray分布式视频去重工具
-- **ray_image_deduplicator**: Ray分布式图像去重工具
 - **image_deduplicator**: 图像去重工具
+- **ImageTextPairBaseFilter**: 图文对基础过滤
+- **ray_document_deduplicator**: Ray分布式文档去重工具
+- **ray_image_deduplicator**: Ray分布式图像去重工具
+- **ray_video_deduplicator**: Ray分布式视频去重工具
+- **video_deduplicator**: 视频去重工具
 
 ## 数据校验
 - **QC2_EnumerationFieldCheck**: 枚举校验工具
@@ -44,8 +45,10 @@
 - **docx_to_markdown**: DOCX文档转Markdown格式
 - **docx_unpack**: Word文档解包工具
 - **empty_formatter**: 空数据格式化器
+- **ImageTextPairBatchStore**: 图文对批量存储
 - **local_formatter**: 本地格式化器
 - **MdFigureTextPairBuilder**: MD论文图文对生产
+- **MdFigureTextPairExtractor**: MD图文对提取
 - **mixture_formatter**: 混合格式化器
 - **parquet_formatter**: Parquet格式化器
 - **pdf_create**: PDF文件创建工具

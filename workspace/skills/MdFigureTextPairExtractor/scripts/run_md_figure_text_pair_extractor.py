@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""MD 论文图文对生产：解压输入 ZIP，解析 Markdown 并输出 Parquet 结果 ZIP。"""
+"""MD图文对提取：解压 ZIP，解析 Markdown 的图片、图注与文内引用，输出 JSONL。"""
 
 import argparse
 import json
@@ -9,10 +9,7 @@ import shutil
 import sys
 import tempfile
 import zipfile
-from io import BytesIO
 
-import pyarrow as pa
-import pyarrow.parquet as pq
 from PIL import Image
 
 IMAGE_RE = re.compile(r"!\[[^\]]*\]\(\s*([^)\s]+)\s*\)")
@@ -23,40 +20,6 @@ CAPTION_PATTERNS = [
 
 MAX_ZIP_FILES = 50000
 MAX_UNCOMPRESSED_BYTES = 4 * 1024 ** 3
-
-SCHEMA = pa.schema(
-    [
-        ("paper_id", pa.string()),
-        ("pair_id", pa.string()),
-        ("graphic_ref", pa.string()),
-        ("fig_caption", pa.string()),
-        ("img_width", pa.int32()),
-        ("img_height", pa.int32()),
-        ("caption_tokens", pa.int32()),
-        ("inline_reference_num", pa.int32()),
-        ("inline_references", pa.string()),
-        ("subject", pa.string()),
-        ("batch_id", pa.string()),
-    ]
-)
-
-
-def _as_int(value, default=0):
-    try:
-        if value is None or str(value).strip() == "":
-            return default
-        return int(float(str(value).strip()))
-    except (TypeError, ValueError):
-        return default
-
-
-def _as_float(value, default=0.0):
-    try:
-        if value is None or str(value).strip() == "":
-            return default
-        return float(str(value).strip())
-    except (TypeError, ValueError):
-        return default
 
 
 def _caption_label(line):
@@ -195,7 +158,7 @@ def _build_paragraphs(lines, excluded_lines):
     return paragraphs
 
 
-def _extract_paper(md_path, paper_id, subject, zip_root, min_edge, max_aspect, min_caption_tokens, min_inline_refs):
+def _parse_markdown(md_path, paper_id, zip_root):
     with open(md_path, "r", encoding="utf-8", errors="replace") as handle:
         lines = handle.read().splitlines()
 
@@ -206,7 +169,7 @@ def _extract_paper(md_path, paper_id, subject, zip_root, min_edge, max_aspect, m
             images.append({"line_index": index, "ref": match.group(1)})
 
     caption_lines = set()
-    figures = []
+    resolved_figures = []
     for order, image in enumerate(images):
         line_index = image["line_index"]
         caption = ""
@@ -229,16 +192,18 @@ def _extract_paper(md_path, paper_id, subject, zip_root, min_edge, max_aspect, m
         if caption_index >= 0:
             caption_lines.add(caption_index)
 
-        figures.append({"order": order, "ref": image["ref"], "caption": caption, "label": label})
+        resolved_figures.append(
+            {"order": order, "ref": image["ref"], "caption": caption, "label": label}
+        )
 
     paragraphs = _build_paragraphs(lines, caption_lines)
-
-    kept = []
-    for figure in figures:
+    figures = []
+    records = []
+    for figure in resolved_figures:
         resolved = _resolve_image(figure["ref"], md_dir)
+        graphic_ref = _zip_relative(resolved, zip_root) if resolved else ""
         width, height = _image_size(resolved)
         caption_tokens = len(figure["caption"].split())
-
         inline_references = []
         if figure["label"]:
             pattern = _ref_pattern(figure["label"])
@@ -246,51 +211,47 @@ def _extract_paper(md_path, paper_id, subject, zip_root, min_edge, max_aspect, m
                 if pattern.search(paragraph) and paragraph not in inline_references:
                     inline_references.append(paragraph)
 
-        keep = caption_tokens >= min_caption_tokens or len(inline_references) >= min_inline_refs
-        keep = keep and width >= min_edge and height >= min_edge
-        if keep and width > 0 and height > 0:
-            keep = max(width, height) / min(width, height) <= max_aspect
-        if not keep:
-            continue
-
-        kept.append(
+        pair_id = f"{paper_id}_{figure['order']}"
+        figures.append(
+            {
+                "pair_id": pair_id,
+                "graphic_ref": graphic_ref,
+                "fig_label": figure["label"],
+                "fig_caption": figure["caption"],
+                "inline_references": [{"text": text} for text in inline_references],
+                "image_width": width,
+                "image_height": height,
+            }
+        )
+        records.append(
             {
                 "paper_id": paper_id,
-                "pair_id": f"{paper_id}_{figure['order']}",
-                "graphic_ref": _zip_relative(resolved, zip_root) if resolved else "",
+                "pair_id": pair_id,
+                "graphic_ref": graphic_ref,
                 "fig_caption": figure["caption"],
                 "img_width": width,
                 "img_height": height,
                 "caption_tokens": caption_tokens,
                 "inline_reference_num": len(inline_references),
                 "inline_references": json.dumps(inline_references, ensure_ascii=False),
-                "subject": subject,
+                "subject": "",
                 "batch_id": "",
             }
         )
-    return kept, len(figures)
+    return figures, records
 
 
-def run(
-    input_zip,
-    output_zip,
-    min_image_edge=200,
-    max_aspect_ratio=3.0,
-    min_caption_tokens=10,
-    min_inline_references=1,
-    min_rows_per_file=5000,
-    file_prefix="part",
-):
+def run(input_zip, output_jsonl):
     summary = {
         "status": "failed",
         "input_zip": input_zip,
-        "output_zip": output_zip,
+        "output_jsonl": output_jsonl,
         "md_count": 0,
-        "pair_count_before_filter": 0,
-        "pair_count": 0,
-        "files": [],
+        "figure_count": 0,
+        "record_count": 0,
+        "success_count": 0,
+        "failed_count": 0,
         "errors": [],
-        "skipped": [],
     }
 
     if not input_zip or not os.path.exists(input_zip):
@@ -300,17 +261,10 @@ def run(
         summary["errors"].append(f"输入文件不是合法 ZIP: {input_zip}")
         return summary, 1
 
-    min_edge = max(0, _as_int(min_image_edge, 200))
-    max_aspect = _as_float(max_aspect_ratio, 3.0)
-    min_caption = max(0, _as_int(min_caption_tokens, 10))
-    min_refs = max(0, _as_int(min_inline_references, 1))
-    min_rows = max(1, _as_int(min_rows_per_file, 5000))
-    prefix = str(file_prefix or "part").strip() or "part"
-
-    output_dir = os.path.dirname(os.path.abspath(output_zip))
+    output_dir = os.path.dirname(os.path.abspath(output_jsonl))
     os.makedirs(output_dir, exist_ok=True)
 
-    with tempfile.TemporaryDirectory(prefix="md_figure_pair_") as work_dir:
+    with tempfile.TemporaryDirectory(prefix="md_pair_extract_") as work_dir:
         try:
             _safe_extract(input_zip, work_dir)
         except Exception as exc:
@@ -323,93 +277,64 @@ def run(
             summary["errors"].append("压缩包内未找到 Markdown 文件")
             return summary, 1
 
-        buffer = []
-        file_index = 0
         used_paper_ids = set()
+        rows = []
+        for relative_path, md_path in markdown_files:
+            base_id = os.path.splitext(os.path.basename(md_path))[0]
+            paper_id = base_id
+            suffix = 2
+            while paper_id in used_paper_ids:
+                paper_id = f"{base_id}_{suffix}"
+                suffix += 1
+            used_paper_ids.add(paper_id)
 
-        with zipfile.ZipFile(output_zip, "w", compression=zipfile.ZIP_DEFLATED) as archive:
+            figures = []
+            records = []
+            success = True
+            error = ""
+            try:
+                figures, records = _parse_markdown(md_path, paper_id, work_dir)
+                if not figures:
+                    success = False
+                    error = "No figure"
+            except Exception as exc:
+                success = False
+                error = str(exc)
 
-            def write_batch():
-                nonlocal file_index
-                if not buffer:
-                    return
-                batch_id = f"{prefix}-{file_index:04d}"
-                for item in buffer:
-                    item["batch_id"] = batch_id
-                sink = BytesIO()
-                pq.write_table(pa.Table.from_pylist(buffer, schema=SCHEMA), sink, compression="snappy")
-                archive.writestr(f"{batch_id}.parquet", sink.getvalue())
-                summary["files"].append(f"{batch_id}.parquet")
-                summary["pair_count"] += len(buffer)
-                file_index += 1
-                buffer.clear()
+            summary["figure_count"] += len(figures)
+            summary["record_count"] += len(records)
+            if success:
+                summary["success_count"] += 1
+            else:
+                summary["failed_count"] += 1
 
-            for relative_path, md_path in markdown_files:
-                base_id = os.path.splitext(os.path.basename(md_path))[0]
-                paper_id = base_id
-                suffix = 2
-                while paper_id in used_paper_ids:
-                    paper_id = f"{base_id}_{suffix}"
-                    suffix += 1
-                used_paper_ids.add(paper_id)
+            rows.append(
+                {
+                    "paper_id": paper_id,
+                    "paper_info": json.dumps({"source_md": relative_path}, ensure_ascii=False),
+                    "location": relative_path,
+                    "figures": json.dumps(figures, ensure_ascii=False),
+                    "parquet_records": json.dumps(records, ensure_ascii=False),
+                    "processing_success": success,
+                    "processing_error": error,
+                }
+            )
 
-                try:
-                    pairs, total_figures = _extract_paper(
-                        md_path,
-                        paper_id,
-                        "",
-                        work_dir,
-                        min_edge,
-                        max_aspect,
-                        min_caption,
-                        min_refs,
-                    )
-                except Exception as exc:
-                    summary["errors"].append(f"{relative_path} 解析失败: {exc}")
-                    continue
+        with open(output_jsonl, "w", encoding="utf-8") as handle:
+            for row in rows:
+                handle.write(json.dumps(row, ensure_ascii=False) + "\n")
 
-                summary["pair_count_before_filter"] += total_figures
-                if not pairs:
-                    summary["skipped"].append(f"无有效图文对: {relative_path}")
-                    continue
-
-                if buffer and len(buffer) >= min_rows:
-                    write_batch()
-                buffer.extend(pairs)
-
-            write_batch()
-
-    if summary["pair_count"] <= 0:
-        if os.path.exists(output_zip):
-            os.remove(output_zip)
-        summary["status"] = "failed"
-        return summary, 1
-    summary["status"] = "partial" if summary["errors"] else "success"
+    summary["status"] = "partial" if summary["failed_count"] else "success"
     return summary, 0
 
 
 def main():
-    parser = argparse.ArgumentParser(description="MD 论文图文对生产：解压输入 ZIP 并输出 Parquet 结果 ZIP。")
+    parser = argparse.ArgumentParser(description="MD图文对提取：解压 ZIP 并输出 JSONL。")
     parser.add_argument("--input_zip", required=True, help="输入 ZIP（包含 md 与图片）")
-    parser.add_argument("--output_zip", required=True, help="输出 ZIP（包含 Parquet 文件）")
-    parser.add_argument("--min_image_edge", default="200", help="图像最小边长")
-    parser.add_argument("--max_aspect_ratio", default="3", help="图像最大纵横比")
-    parser.add_argument("--min_caption_tokens", default="10", help="图注最小单词数")
-    parser.add_argument("--min_inline_references", default="1", help="最少文内引用段落数")
-    parser.add_argument("--min_rows_per_file", default="5000", help="单个 Parquet 最少行数")
-    parser.add_argument("--file_prefix", default="part", help="产物文件名前缀与 batch_id 前缀")
+    parser.add_argument("--output_jsonl", required=True, help="输出 JSONL 路径")
     args = parser.parse_args()
 
-    summary, code = run(
-        input_zip=args.input_zip,
-        output_zip=args.output_zip,
-        min_image_edge=args.min_image_edge,
-        max_aspect_ratio=args.max_aspect_ratio,
-        min_caption_tokens=args.min_caption_tokens,
-        min_inline_references=args.min_inline_references,
-        min_rows_per_file=args.min_rows_per_file,
-        file_prefix=args.file_prefix,
-    )
+    summary, code = run(input_zip=args.input_zip, output_jsonl=args.output_jsonl)
     print(json.dumps(summary, ensure_ascii=False, indent=2, default=str))
     sys.exit(code)
 
