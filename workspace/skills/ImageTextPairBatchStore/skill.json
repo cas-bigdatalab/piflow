@@ -1,0 +1,68 @@
+{
+  "name": "ImageTextPairBatchStore",
+  "display_name_en": "ImageTextPairBatchStore",
+  "version": "1.0.0",
+  "description": "读取图文对 JSONL，按 paper_id 边界切分 Parquet 并附加 batch_id，最终把所有 Parquet 打包为输出 ZIP。当用户需要把图文对记录批量落成 Parquet 时使用此 skill。",
+  "language": "python",
+  "script_path": "scripts/run_image_text_pair_batch_store.py",
+  "entrypoint": "python scripts/run_image_text_pair_batch_store.py",
+  "input_params": [
+    {
+      "name": "input_jsonl",
+      "name_zh": "输入JSONL路径",
+      "role": "input_data",
+      "type": "jsonl_file",
+      "required": true,
+      "description": "图文对基础过滤输出的 JSONL"
+    },
+    {
+      "name": "output_zip",
+      "name_zh": "输出ZIP路径",
+      "role": "output_data",
+      "type": "file",
+      "required": true,
+      "description": "全部 Parquet 文件打包后的 ZIP 路径"
+    },
+    {
+      "name": "min_rows_per_file",
+      "name_zh": "单文件最少行数",
+      "role": "data",
+      "type": "integer",
+      "required": false,
+      "default": "5000",
+      "description": "Parquet 单文件的最少行数，仅按 paper_id 边界切分"
+    },
+    {
+      "name": "file_prefix",
+      "name_zh": "文件名前缀",
+      "role": "data",
+      "type": "string",
+      "required": false,
+      "default": "part",
+      "description": "产物文件名前缀，同时作为 batch_id 前缀"
+    }
+  ],
+  "output_params": [
+    {
+      "name": "output_zip",
+      "name_zh": "图文对Parquet结果ZIP",
+      "role": "output_data",
+      "type": "file",
+      "description": "包含 part-0000.parquet 等文件的 ZIP 压缩包"
+    }
+  ],
+  "name_zh": "图文对批量存储",
+  "command_template": [
+    "python",
+    "{script_path}",
+    "--input_jsonl",
+    "{input_jsonl}",
+    "--output_zip",
+    "{output_zip}",
+    "--min_rows_per_file",
+    "{min_rows_per_file}",
+    "--file_prefix",
+    "{file_prefix}"
+  ],
+  "tag": "格式转换"
+}

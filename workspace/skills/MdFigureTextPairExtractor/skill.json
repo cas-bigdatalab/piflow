@@ -1,0 +1,46 @@
+{
+  "name": "MdFigureTextPairExtractor",
+  "display_name_en": "MdFigureTextPairExtractor",
+  "version": "1.0.0",
+  "description": "解压输入 ZIP，解析 Markdown 论文中的图片引用、图注与文内引用，输出每篇论文一行的 JSONL。当用户需要从 Markdown 论文提取图文对、图注和文内引用时使用此 skill。",
+  "language": "python",
+  "script_path": "scripts/run_md_figure_text_pair_extractor.py",
+  "entrypoint": "python scripts/run_md_figure_text_pair_extractor.py",
+  "input_params": [
+    {
+      "name": "input_zip",
+      "name_zh": "输入ZIP路径",
+      "role": "input_data",
+      "type": "file",
+      "required": true,
+      "description": "包含 Markdown 论文与图片的 ZIP 包，图片相对路径与 md 中引用一致"
+    },
+    {
+      "name": "output_jsonl",
+      "name_zh": "输出JSONL路径",
+      "role": "output_data",
+      "type": "jsonl_file",
+      "required": true,
+      "description": "每篇论文一行的提取结果 JSONL，包含 figures 与 parquet_records"
+    }
+  ],
+  "output_params": [
+    {
+      "name": "output_jsonl",
+      "name_zh": "图文对提取结果JSONL",
+      "role": "output_data",
+      "type": "jsonl_file",
+      "description": "包含 paper_id、figures、parquet_records、processing_success 等字段"
+    }
+  ],
+  "name_zh": "MD图文对提取",
+  "command_template": [
+    "python",
+    "{script_path}",
+    "--input_zip",
+    "{input_zip}",
+    "--output_jsonl",
+    "{output_jsonl}"
+  ],
+  "tag": "数据抽取"
+}
