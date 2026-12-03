@@ -45,6 +45,7 @@
 - **docx_unpack**: Word文档解包工具
 - **empty_formatter**: 空数据格式化器
 - **local_formatter**: 本地格式化器
+- **MdFigureTextPairBuilder**: MD论文图文对生产
 - **mixture_formatter**: 混合格式化器
 - **parquet_formatter**: Parquet格式化器
 - **pdf_create**: PDF文件创建工具

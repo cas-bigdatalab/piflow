@@ -1,0 +1,112 @@
+{
+  "name": "MdFigureTextPairBuilder",
+  "display_name_en": "MdFigureTextPairBuilder",
+  "version": "1.0.0",
+  "description": "解析 ZIP 包内 Markdown 论文中的图片引用、图注与文内引用，按图片尺寸/图注/引用规则过滤后输出 Parquet 结果 ZIP。当用户需要从 Markdown 论文生产图文对、抽取图注与文内引用时使用此 skill。",
+  "language": "python",
+  "script_path": "scripts/run_md_figure_text_pair.py",
+  "entrypoint": "python scripts/run_md_figure_text_pair.py",
+  "input_params": [
+    {
+      "name": "input_zip",
+      "name_zh": "输入ZIP路径",
+      "role": "input_data",
+      "type": "file",
+      "required": true,
+      "description": "包含 Markdown 论文与图片的 ZIP 包，图片相对路径与 md 中引用一致"
+    },
+    {
+      "name": "output_zip",
+      "name_zh": "输出ZIP路径",
+      "role": "output_data",
+      "type": "file",
+      "required": true,
+      "description": "全部图文对 Parquet 文件打包后的 ZIP 路径"
+    },
+    {
+      "name": "min_image_edge",
+      "name_zh": "图像最小边长",
+      "role": "data",
+      "type": "integer",
+      "required": false,
+      "default": "200",
+      "description": "图片宽高都不得小于该值（像素）"
+    },
+    {
+      "name": "max_aspect_ratio",
+      "name_zh": "图像最大纵横比",
+      "role": "data",
+      "type": "number",
+      "required": false,
+      "default": "3",
+      "description": "允许的最大长宽比，用于过滤横幅、长条图"
+    },
+    {
+      "name": "min_caption_tokens",
+      "name_zh": "图注最小单词数",
+      "role": "data",
+      "type": "integer",
+      "required": false,
+      "default": "10",
+      "description": "图注单词数下限"
+    },
+    {
+      "name": "min_inline_references",
+      "name_zh": "最少文内引用段落数",
+      "role": "data",
+      "type": "integer",
+      "required": false,
+      "default": "1",
+      "description": "正文引用该图的段落数下限"
+    },
+    {
+      "name": "min_rows_per_file",
+      "name_zh": "单文件最少行数",
+      "role": "data",
+      "type": "integer",
+      "required": false,
+      "default": "5000",
+      "description": "Parquet 单文件的最少行数，仅按 paper_id 边界切分"
+    },
+    {
+      "name": "file_prefix",
+      "name_zh": "文件名前缀",
+      "role": "data",
+      "type": "string",
+      "required": false,
+      "default": "part",
+      "description": "产物文件名前缀，同时作为 batch_id 前缀"
+    }
+  ],
+  "output_params": [
+    {
+      "name": "output_zip",
+      "name_zh": "图文对结果ZIP",
+      "role": "output_data",
+      "type": "file",
+      "description": "包含 part-0000.parquet 等图文对文件的 ZIP 压缩包"
+    }
+  ],
+  "name_zh": "MD论文图文对生产",
+  "command_template": [
+    "python",
+    "{script_path}",
+    "--input_zip",
+    "{input_zip}",
+    "--output_zip",
+    "{output_zip}",
+    "--min_image_edge",
+    "{min_image_edge}",
+    "--max_aspect_ratio",
+    "{max_aspect_ratio}",
+    "--min_caption_tokens",
+    "{min_caption_tokens}",
+    "--min_inline_references",
+    "{min_inline_references}",
+    "--min_rows_per_file",
+    "{min_rows_per_file}",
+    "--file_prefix",
+    "{file_prefix}"
+  ],
+  "tag": "数据抽取"
+}
