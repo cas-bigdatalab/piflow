@@ -6,13 +6,16 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 import pytest
 
+from mcp_servers import bdbe_mcp
 from mcp_servers.corpus_mcp import mcp
 from ..bdbe.profile import PROFILE
-from ..dataset_qa.capabilities import TASK
+from ..dataset_qa.capabilities import SUPPORTING, TASK
 from ..dataset_qa.contracts import QAError, Server
 from ..dataset_qa.mcp import MCPGateway
+from ..dataset_qa.service import DatasetQA
+from ..dataset_qa.tests.assertions import assert_completed
 from ..dataset_qa.tests.test_bdbe_files import GBFF, upstream
-from ..dataset_qa.tests.test_dataset_qa import remote
+from ..dataset_qa.tests.test_dataset_qa import action, collect, engine, remote, result_cards, session
 from ..dataset_qa.tests.test_decisions import BareDialogue, text
 from ..dataset_qa.tests.test_file_pipeline import files
 from ..dataset_qa.tests.test_local_artifacts import download_client
@@ -21,10 +24,10 @@ from ..unified.schemas import PREFIX
 from .test_loading import identity, resources
 
 
-def test_scoped_mcp_discovery_and_dispatch_preserve_qa_catalogue(monkeypatch):
+def test_bdbe_tools_are_exclusive_to_specialist_in_discovery_and_dispatch(monkeypatch):
     parent = MCPGateway({"piflow-corpus": Server(mcp)})
     scoped = parent.for_profile(PROFILE)
-    expected = {"search_bdbe_metadata", "get_bdbe_metadata_detail", "download_bdbe_genbank"}
+    expected = {"search_bdbe_metadata", "get_bdbe_metadata_detail", "get_bdbe_db_indexes", "download_bdbe_genbank"}
 
     async def no_transport(*args, **kwargs):
         pytest.fail("An out-of-scope tool reached the MCP transport")
@@ -32,11 +35,14 @@ def test_scoped_mcp_discovery_and_dispatch_preserve_qa_catalogue(monkeypatch):
     async def run():
         async with parent.session() as tools:
             original = await tools.tools("piflow-corpus")
-        assert expected | {"search_corpus_datasets", "query_pubchem_compounds", "export_dataset"} <= {t.name for t in original}
+        assert {"search_corpus_datasets", "query_pubchem_compounds", "export_dataset"} <= {t.name for t in original}
+        assert not expected.intersection(t.name for t in original)
+        specialists = []
         for _ in range(2):  # Cold discovery and the populated profile cache.
             async with scoped.session() as tools:
                 await tools.load("piflow-corpus", group="bdbe")
                 assert {t.name for t in tools.loaded.values()} == expected
+                specialists = list(tools.loaded.values())
                 for group in ("corpus", "pubchem", "data_processing"):
                     assert (await tools.load("piflow-corpus", group=group))["items"] == []
                 monkeypatch.setattr(tools, "client", no_transport)
@@ -50,8 +56,71 @@ def test_scoped_mcp_discovery_and_dispatch_preserve_qa_catalogue(monkeypatch):
                         with pytest.raises(QAError, match="未开放"):
                             await call(tool.alias, {})
                     tools.loaded.pop(tool.alias)
-        async with parent.session() as tools:
-            assert {t.name for t in await tools.tools("piflow-corpus")} == {t.name for t in original}
+        for _ in range(2):
+            async with parent.session() as tools:
+                assert {t.name for t in await tools.tools("piflow-corpus")} == {t.name for t in original}
+                assert (await tools.load("piflow-corpus", group="bdbe"))["items"] == []
+                monkeypatch.setattr(tools, "client", no_transport)
+                for tool in specialists:
+                    assert tools.include([tool])["items"] == []
+                    tools.loaded[tool.alias] = tool
+                    assert all(d["function"]["name"] != tool.alias for d in tools.definitions())
+                    for call in (tools.call, tools.call_isolated):
+                        with pytest.raises(QAError, match="未开放"):
+                            await call(tool.alias, {})
+                    tools.loaded.pop(tool.alias)
+    asyncio.run(run())
+
+
+@pytest.mark.parametrize("result", [{"ACT": ["index-a"]}, [{"sdi": "ACT", "index": "index-a"}], [], {}])
+@pytest.mark.parametrize("sdi", [None, "ACT"])
+def test_new_index_tool_uses_existing_generic_execution_and_delivery(engine, monkeypatch, result, sdi):
+    calls = []
+    monkeypatch.setattr(bdbe_mcp, "get_db_indexes", lambda **kwargs: calls.append(kwargs) or result)
+
+    async def run():
+        dialogue = BareDialogue(remote("get_bdbe_db_indexes", **({"sdi": sdi} if sdi else {})), action("deliver_results"), text())
+        service = DatasetQA(engine, dialogue, MCPGateway({"piflow-corpus": Server(mcp)}), agent_profile=PROFILE)
+        try:
+            sid = session(service)
+            events = await collect(service, sid, "查看 BDBE 数据库索引" + ("，限定 ACT" if sdi else ""))
+            assert_completed(service, sid, events[-1])
+            card, = result_cards(events)
+            assert card["data"]["items"] == (result if isinstance(result, list) else [result])
+            assert card["view_type"] == "table"
+            assert calls == [{"sdi": sdi, "sessionid": None}]
+            assert len(dialogue.inputs) == 3
+        finally:
+            await service.close()
+    asyncio.run(run())
+
+
+def test_index_lookup_can_support_a_search_without_new_execution_mode(engine, monkeypatch):
+    calls = []
+    monkeypatch.setattr(bdbe_mcp, "get_db_indexes", lambda **kw: calls.append(("indexes", kw)) or {"ACT": "index-a"})
+    monkeypatch.setattr(bdbe_mcp, "query_metadata", lambda **kw: calls.append(("search", kw)) or {
+        "results": [{"db": "index-a", "SDI": "record-a", "Title": "Gene annotation"}], "total": 1})
+
+    async def run():
+        def query(messages, definitions):
+            evidence = json.loads(messages[-1].content)
+            assert evidence["data"]["ACT"] == "index-a"
+            return remote("search_bdbe_metadata", term="annotation", db=evidence["data"]["ACT"], **{
+                TASK: {"complete_request": True, "keywords": None, "original_keywords": None}})(messages, definitions)
+
+        dialogue = BareDialogue(remote("get_bdbe_db_indexes", sdi="ACT", **{SUPPORTING: True}), query, text())
+        service = DatasetQA(engine, dialogue, MCPGateway({"piflow-corpus": Server(mcp)}), agent_profile=PROFILE)
+        try:
+            sid = session(service)
+            events = await collect(service, sid, "先查询 ACT 对应的索引，再检索 annotation 元数据")
+            assert_completed(service, sid, events[-1])
+            assert [name for name, _ in calls] == ["indexes", "search"]
+            assert calls[1][1]["db"] == "index-a"
+            card, = result_cards(events)
+            assert card["data"]["items"][0]["sdi"] == "record-a"
+            assert len(dialogue.inputs) == 3
+        finally:
+            await service.close()
     asyncio.run(run())
 
 

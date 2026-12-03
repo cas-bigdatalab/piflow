@@ -46,6 +46,8 @@ def test_default_profile_uses_shared_prompt_and_preserves_storage_contract():
     {"agent_id": "../escape"}, {"namespace": "qa;delete"}, {"id_prefix": "bad-id"},
     {"features": {"directory_lookup"}}, {"features": frozenset({"unknown"})},
     {"tool_scope": [ToolScope("data", tools=("search",))]},
+    {"excluded_tool_scope": None}, {"excluded_tool_scope": [ToolScope("data", groups=("hidden",))]},
+    {"excluded_tool_scope": ("hidden",)},
     {"max_concurrency": True}, {"max_concurrency": 0}, {"instructions": []}, {"label": 1},
 ])
 def test_invalid_or_mutable_profile_is_rejected(change):
@@ -57,6 +59,41 @@ def test_invalid_or_mutable_profile_is_rejected(change):
 def test_invalid_tool_scope_is_rejected(change):
     with pytest.raises(ValueError):
         ToolScope(**{"server": "data", "tools": ("search",), **change})
+
+
+@pytest.mark.parametrize("allowed", [None, (ToolScope("data", groups=("inspection",)),)])
+def test_exclusions_narrow_existing_scope_and_invalidate_its_cache(allowed):
+    backend = Backend()
+    for item in backend.catalog["data"]:
+        item.meta = {"piflow": {"qa": {"routing": {"group": "inspection"}}}}
+    original = AgentProfile("inspector", "内容助手", tool_scope=allowed)
+    narrowed = replace(original, excluded_tool_scope=(ToolScope("data", tools=("inspect",)),))
+    gateway = backend.gateway(agent_profile=original)
+    assert original.allows_tool("data", "inspect", "inspection")
+    assert not narrowed.allows_tool("data", "inspect", "inspection")
+    assert narrowed.allows_tool("data", "preview", "inspection")
+    assert narrowed.allows_tool("compute", "multiply") is (allowed is None)
+
+    async def run():
+        async with gateway.session() as tools:
+            assert "inspect" in {tool.name for tool in await tools.tools("data")}
+        identity = gateway.identities["data"]
+        gateway.agent_profile = narrowed
+        async with gateway.session() as tools:
+            assert gateway.identities["data"] != identity
+            assert "inspect" not in {tool.name for tool in await tools.tools("data")}
+        assert backend.lists == ["data", "data"] and not backend.calls
+    asyncio.run(run())
+
+
+def test_main_qa_retains_unrelated_services_and_future_bdbe_tools_stay_scoped():
+    assert DATASET_QA_PROFILE.allows_server("other-provider")
+    assert DATASET_QA_PROFILE.allows_tool("other-provider", "future_tool", "future_group")
+    for group in ("corpus", "pubchem", "data_processing"):
+        assert DATASET_QA_PROFILE.allows_tool("piflow-corpus", "future_tool", group)
+    assert not DATASET_QA_PROFILE.allows_tool("piflow-corpus", "future_tool", "bdbe")
+    assert BDBE_PROFILE.allows_tool("piflow-corpus", "future_tool", "bdbe")
+    assert not PROFILE.allows_tool("piflow-corpus", "future_tool", "bdbe")
 
 
 def test_registry_rejects_cross_agent_storage_collisions(monkeypatch):

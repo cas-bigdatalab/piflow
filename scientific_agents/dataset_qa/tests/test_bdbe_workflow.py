@@ -6,7 +6,6 @@ import pytest
 from mcp_servers import bdbe_mcp
 from mcp_servers.corpus_mcp import mcp
 
-from ...agent_profiles import DATASET_QA_PROFILE
 from ...bdbe.profile import PROFILE as BDBE_PROFILE
 from ..capabilities import TASK
 from ..contracts import Server
@@ -20,8 +19,7 @@ from .test_file_pipeline import files
 from .test_local_artifacts import download_client
 
 
-@pytest.mark.parametrize("agent_profile", [DATASET_QA_PROFILE, BDBE_PROFILE], ids=lambda p: p.agent_id)
-def test_search_detail_download_followups_with_real_mcp(engine, files, upstream, download_client, monkeypatch, agent_profile):
+def test_search_detail_download_followups_with_real_mcp(engine, files, upstream, download_client, monkeypatch):
     calls = []
     def search(**kw):
         calls.append(("search", kw))
@@ -39,7 +37,7 @@ def test_search_detail_download_followups_with_real_mcp(engine, files, upstream,
             remote("get_bdbe_metadata_detail", **{TASK: {"complete_request": True}}), text("已取得详情。"),
             remote("download_bdbe_genbank", **{TASK: {"complete_request": True,
                 "operation": "download", "output_format": "gbff"}}), text("文件已准备好。"))
-        service = DatasetQA(engine, dialogue, MCPGateway({"piflow-corpus": Server(mcp)}), agent_profile=agent_profile)
+        service = DatasetQA(engine, dialogue, MCPGateway({"piflow-corpus": Server(mcp)}), agent_profile=BDBE_PROFILE)
         try:
             sid = session(service)
             first = await collect(service, sid, "在 BDBE 找 ngs 相关的数据", "search")
@@ -64,15 +62,14 @@ def test_search_detail_download_followups_with_real_mcp(engine, files, upstream,
     asyncio.run(run())
 
 
-@pytest.mark.parametrize("agent_profile", [DATASET_QA_PROFILE, BDBE_PROFILE], ids=lambda p: p.agent_id)
-def test_explicit_accession_batch_uses_one_download_call(engine, files, upstream, download_client, agent_profile):
+def test_explicit_accession_batch_uses_one_download_call(engine, files, upstream, download_client):
     upstream.body = GBFF + GBFF.replace(b"NC_000001", b"NC_000002")
     async def run():
         dialogue = BareDialogue(
             remote("download_bdbe_genbank", dataids=["NC_000001", "NC_000002"],
                 **{TASK: {"complete_request": True, "operation": "download", "output_format": "gbff"}}),
             text("已准备好 GenBank 文件。"))
-        service = DatasetQA(engine, dialogue, MCPGateway({"piflow-corpus": Server(mcp)}), agent_profile=agent_profile)
+        service = DatasetQA(engine, dialogue, MCPGateway({"piflow-corpus": Server(mcp)}), agent_profile=BDBE_PROFILE)
         try:
             values = await collect(service, session(service), "从 BDBE 下载 NC_000001、NC_000002 的 GenBank 文件")
             cards = result_cards(values)
@@ -93,8 +90,7 @@ def test_explicit_accession_batch_uses_one_download_call(engine, files, upstream
     (401, "authentication_required", "认证", 1), (403, "permission_denied", "权限", 1),
     (500, "upstream_unavailable", "暂时不可用", 2),
 ])
-@pytest.mark.parametrize("agent_profile", [DATASET_QA_PROFILE, BDBE_PROFILE], ids=lambda p: p.agent_id)
-def test_classified_failure_has_actionable_feedback_without_model_retry(engine, monkeypatch, agent_profile, status, expected, word, count):
+def test_classified_failure_has_actionable_feedback_without_model_retry(engine, monkeypatch, status, expected, word, count):
     from services.bdbe_service import BdbeUpstreamError
     from .test_decisions import payload
 
@@ -107,7 +103,7 @@ def test_classified_failure_has_actionable_feedback_without_model_retry(engine, 
     async def run():
         dialogue = BareDialogue(remote("search_bdbe_metadata", term="化工", **{TASK: {
             "complete_request": True, "keywords": ["化工"], "original_keywords": ["化工"]}}))
-        service = DatasetQA(engine, dialogue, MCPGateway({"piflow-corpus": Server(mcp)}), agent_profile=agent_profile)
+        service = DatasetQA(engine, dialogue, MCPGateway({"piflow-corpus": Server(mcp)}), agent_profile=BDBE_PROFILE)
         try:
             sid = session(service)
             events = await collect(service, sid, "在 BDBE 找化工数据")

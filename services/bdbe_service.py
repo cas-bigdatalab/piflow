@@ -27,9 +27,10 @@ log = logging.getLogger("flow.bdbe")
 class BdbeUpstreamError(RuntimeError):
     """An upstream BDBE request failed or returned an invalid response."""
 
-    def __init__(self, message: str, *, status_code: int | None = None):
+    def __init__(self, message: str, *, status_code: int | None = None, retry_after: str | None = None):
         super().__init__(message)
         self.status_code = status_code
+        self.retry_after = retry_after
 
 
 def _base_url() -> str:
@@ -100,6 +101,7 @@ def _request_error(response: requests.Response, operation: str) -> BdbeUpstreamE
     return BdbeUpstreamError(
         f"BDBE {operation} failed with status {response.status_code}{suffix}",
         status_code=response.status_code,
+        retry_after=response.headers.get("Retry-After"),
     )
 
 
