@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""按截图参数列表从 PDF 原页裁切图像并打包为 ZIP。"""
+"""按截图参数列表从指定 PDF 原页裁切图像并打包为 ZIP。"""
 
 import argparse
 import json
@@ -23,16 +23,6 @@ def _as_int(value, default=0):
         return int(float(str(value).strip()))
     except (TypeError, ValueError):
         return default
-
-
-def _resolve_pdf_path(pdf_path, pdf_root, jsonl_dir):
-    raw = str(pdf_path or "").strip()
-    if not raw:
-        return ""
-    if os.path.isabs(raw):
-        return raw
-    base = str(pdf_root or "").strip() or jsonl_dir
-    return os.path.normpath(os.path.join(base, raw))
 
 
 def _entry_name(graphic_ref, used_names):
@@ -81,9 +71,10 @@ def _crop_and_encode(page, ocr_width, ocr_height, bbox, padding):
     return buffer.getvalue(), (cropped.width, cropped.height)
 
 
-def run(input_jsonl, output_zip, padding=0, pdf_root=""):
+def run(pdf_path, input_jsonl, output_zip, padding=0):
     summary = {
         "status": "failed",
+        "pdf_path": pdf_path,
         "input_jsonl": input_jsonl,
         "output_zip": output_zip,
         "row_count": 0,
@@ -92,49 +83,51 @@ def run(input_jsonl, output_zip, padding=0, pdf_root=""):
         "skipped": [],
     }
 
+    if not pdf_path:
+        summary["errors"].append("PDF 文件路径为空")
+        return summary, 1
+    if not os.path.exists(pdf_path):
+        summary["errors"].append(f"PDF 文件不存在: {pdf_path}")
+        return summary, 1
+    if not str(pdf_path).lower().endswith(".pdf"):
+        summary["errors"].append(f"输入文件不是 PDF: {pdf_path}")
+        return summary, 1
     if not input_jsonl or not os.path.exists(input_jsonl):
         summary["errors"].append(f"输入 JSONL 不存在: {input_jsonl}")
         return summary, 1
 
     padding = max(0, _as_int(padding, 0))
-    jsonl_dir = os.path.dirname(os.path.abspath(input_jsonl))
     output_dir = os.path.dirname(os.path.abspath(output_zip))
     os.makedirs(output_dir, exist_ok=True)
+
+    try:
+        document = pymupdf.open(pdf_path)
+    except Exception as exc:
+        summary["errors"].append(f"PDF 打开失败: {exc}")
+        return summary, 1
 
     used_names = set()
     entries = []
 
-    with open(input_jsonl, "r", encoding="utf-8-sig") as handle:
-        for line_no, line in enumerate(handle, 1):
-            line = line.strip()
-            if not line:
-                continue
-            summary["row_count"] += 1
-            try:
-                record = json.loads(line)
-            except json.JSONDecodeError as exc:
-                summary["errors"].append(f"第 {line_no} 行 JSON 解析失败: {exc}")
-                continue
+    try:
+        with open(input_jsonl, "r", encoding="utf-8-sig") as handle:
+            for line_no, line in enumerate(handle, 1):
+                line = line.strip()
+                if not line:
+                    continue
+                summary["row_count"] += 1
+                try:
+                    record = json.loads(line)
+                except json.JSONDecodeError as exc:
+                    summary["errors"].append(f"第 {line_no} 行 JSON 解析失败: {exc}")
+                    continue
 
-            pdf_path = _resolve_pdf_path(record.get("pdf_path"), pdf_root, jsonl_dir)
-            if not pdf_path:
-                summary["skipped"].append(f"第 {line_no} 行 pdf_path 为空")
-                continue
-            if not pdf_path.lower().endswith(".pdf"):
-                summary["skipped"].append(f"第 {line_no} 行非 PDF，跳过: {pdf_path}")
-                continue
-            if not os.path.exists(pdf_path):
-                summary["errors"].append(f"第 {line_no} 行 PDF 不存在: {pdf_path}")
-                continue
+                pages = record.get("pages") or []
+                if not pages:
+                    summary["skipped"].append(f"第 {line_no} 行 pages 为空")
+                    continue
 
-            try:
-                document = pymupdf.open(pdf_path)
-            except Exception as exc:
-                summary["errors"].append(f"第 {line_no} 行 PDF 打开失败: {exc}")
-                continue
-
-            try:
-                for page_item in record.get("pages") or []:
+                for page_item in pages:
                     page_index = _as_int(page_item.get("page_index"), -1)
                     if page_index < 0 or page_index >= document.page_count:
                         summary["errors"].append(
@@ -172,8 +165,8 @@ def run(input_jsonl, output_zip, padding=0, pdf_root=""):
                         summary.setdefault("images", []).append(
                             {"name": name, "page_index": page_index, "size": size}
                         )
-            finally:
-                document.close()
+    finally:
+        document.close()
 
     if summary["image_count"] <= 0:
         return summary, 1
@@ -187,18 +180,18 @@ def run(input_jsonl, output_zip, padding=0, pdf_root=""):
 
 
 def main():
-    parser = argparse.ArgumentParser(description="按截图参数列表从 PDF 原页裁切图像并打包为 ZIP。")
+    parser = argparse.ArgumentParser(description="按截图参数列表从指定 PDF 原页裁切图像并打包为 ZIP。")
+    parser.add_argument("--pdf_path", required=True, help="输入 PDF 文件路径")
     parser.add_argument("--input_jsonl", required=True, help="截图参数列表 JSONL 路径")
     parser.add_argument("--output_zip", required=True, help="输出 ZIP 压缩包路径")
     parser.add_argument("--padding", default="0", help="裁切框向外扩展的像素数")
-    parser.add_argument("--pdf_root", default="", help="PDF 相对路径基准目录")
     args = parser.parse_args()
 
     summary, code = run(
+        pdf_path=args.pdf_path,
         input_jsonl=args.input_jsonl,
         output_zip=args.output_zip,
         padding=args.padding,
-        pdf_root=args.pdf_root,
     )
     print(json.dumps(summary, ensure_ascii=False, indent=2, default=str))
     sys.exit(code)

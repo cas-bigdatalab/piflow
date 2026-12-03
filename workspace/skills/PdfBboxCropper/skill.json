@@ -2,18 +2,26 @@
   "name": "PdfBboxCropper",
   "display_name_en": "PdfBboxCropper",
   "version": "1.0.0",
-  "description": "按截图参数列表（JSONL）从 PDF 原页渲染并按 bbox 裁切图像，最终打包为 ZIP。当用户需要根据 PDF 与 bbox 批量截图、为图文对补图或按新参数重裁图时使用此 skill。",
+  "description": "使用用户传入的 PDF 文件，按截图参数列表（JSONL）中的页码与 bbox 渲染并裁切图像，最终打包为 ZIP。当用户需要根据 PDF 与 bbox 批量截图、为图文对补图或按新参数重裁图时使用此 skill。",
   "language": "python",
   "script_path": "scripts/run_pdf_bbox_cropper.py",
   "entrypoint": "python scripts/run_pdf_bbox_cropper.py",
   "input_params": [
+    {
+      "name": "pdf_path",
+      "name_zh": "PDF文件路径",
+      "role": "input_data",
+      "type": "string",
+      "required": true,
+      "description": "需要截图的原 PDF 文件路径，通常由上游 source_stop 算子传入"
+    },
     {
       "name": "input_jsonl",
       "name_zh": "截图参数列表JSONL路径",
       "role": "input_data",
       "type": "jsonl_file",
       "required": true,
-      "description": "输入截图参数列表 JSONL 路径，每行包含 pdf_path 与 pages[].images[].bbox"
+      "description": "输入截图参数列表 JSONL 路径，每行包含 pages[].images[].bbox"
     },
     {
       "name": "output_zip",
@@ -31,15 +39,6 @@
       "required": false,
       "default": "0",
       "description": "裁切框四周向外扩展的像素数，默认 0"
-    },
-    {
-      "name": "pdf_root",
-      "name_zh": "PDF文件根目录",
-      "role": "data",
-      "type": "string",
-      "required": false,
-      "default": "",
-      "description": "pdf_path 为相对路径时的基准目录，默认取 JSONL 所在目录"
     }
   ],
   "output_params": [
@@ -55,14 +54,14 @@
   "command_template": [
     "python",
     "{script_path}",
+    "--pdf_path",
+    "{pdf_path}",
     "--input_jsonl",
     "{input_jsonl}",
     "--output_zip",
     "{output_zip}",
     "--padding",
-    "{padding}",
-    "--pdf_root",
-    "{pdf_root}"
+    "{padding}"
   ],
   "tag": "数据抽取"
 }
