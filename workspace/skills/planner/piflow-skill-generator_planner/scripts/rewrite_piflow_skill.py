@@ -100,6 +100,8 @@ def load_existing_skill_state(skill_dir: Path) -> dict:
             "output_params",
             "tag",
             "command_template",
+            "display_name_en",
+            "name_zh",
         ):
             if key in data and data[key]:
                 state[key] = data[key]

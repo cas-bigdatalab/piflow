@@ -67,5 +67,5 @@
     "{mark_field_name}"
   ],
   "tag": "数据校验",
-  "display_name_en": "BatchInputThresholdChecker"
+  "display_name_en": "MultiFieldThresholdChecker"
 }

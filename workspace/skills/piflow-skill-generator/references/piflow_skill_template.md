@@ -136,6 +136,7 @@ python scripts/<script>.py --input_path input.json --output_path output.json
 ```json
 {
   "name": "<skill_name>",
+  "display_name_en": "<SkillName>",
   "version": "1.0.0",
   "description": "<技能描述>",
   "language": "python",

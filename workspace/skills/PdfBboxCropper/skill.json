@@ -1,0 +1,67 @@
+{
+  "name": "PdfBboxCropper",
+  "display_name_en": "PdfBboxCropper",
+  "version": "1.0.0",
+  "description": "使用用户传入的 PDF 文件，按截图参数列表（JSONL）中的页码与 bbox 渲染并裁切图像，最终打包为 ZIP。当用户需要根据 PDF 与 bbox 批量截图、为图文对补图或按新参数重裁图时使用此 skill。",
+  "language": "python",
+  "script_path": "scripts/run_pdf_bbox_cropper.py",
+  "entrypoint": "python scripts/run_pdf_bbox_cropper.py",
+  "input_params": [
+    {
+      "name": "pdf_path",
+      "name_zh": "PDF文件路径",
+      "role": "input_data",
+      "type": "string",
+      "required": true,
+      "description": "需要截图的原 PDF 文件路径，通常由上游 source_stop 算子传入"
+    },
+    {
+      "name": "input_jsonl",
+      "name_zh": "截图参数列表JSONL路径",
+      "role": "input_data",
+      "type": "jsonl_file",
+      "required": true,
+      "description": "输入截图参数列表 JSONL 路径，每行包含 pages[].images[].bbox"
+    },
+    {
+      "name": "output_zip",
+      "name_zh": "输出截图压缩包路径",
+      "role": "output_data",
+      "type": "file",
+      "required": true,
+      "description": "裁切后 JPEG 图像打包的 ZIP 路径"
+    },
+    {
+      "name": "padding",
+      "name_zh": "图像边缘填充白边",
+      "role": "data",
+      "type": "integer",
+      "required": false,
+      "default": "0",
+      "description": "裁切框四周向外扩展的像素数，默认 0"
+    }
+  ],
+  "output_params": [
+    {
+      "name": "output_zip",
+      "name_zh": "截图压缩包",
+      "role": "output_data",
+      "type": "file",
+      "description": "包含所有裁切 JPEG 的 ZIP 压缩包"
+    }
+  ],
+  "name_zh": "图文对PDF截图",
+  "command_template": [
+    "python",
+    "{script_path}",
+    "--pdf_path",
+    "{pdf_path}",
+    "--input_jsonl",
+    "{input_jsonl}",
+    "--output_zip",
+    "{output_zip}",
+    "--padding",
+    "{padding}"
+  ],
+  "tag": "数据抽取"
+}

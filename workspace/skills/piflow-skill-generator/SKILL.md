@@ -243,6 +243,8 @@ skill-name/
 推荐使用 UTF-8 JSON spec：
 
 - `name`：必填，技能目录名和 frontmatter 名称，使用大驼峰命名（如 `MetaTagAggregator`）。
+- `display_name_en`：可选，`skill.json` 中的展示用英文名；缺省时自动取 `name` 的大驼峰形式（如 `add_mark_field` → `AddMarkField`），仅用于前端展示，不影响 skill 逻辑。
+- `name_zh`：必填，技能中文显示名，会写入 `SKILL.md` frontmatter 和 `skill.json`，并被注册到数据库；缺失时技能列表里的中文名为空。不要留空，也不要直接复用英文 `name`。
 - `title`：可选，正文标题和 UI 显示名的候选值。
 - `description`：必填，技能能力说明。仅在用户明确要求生成/保存 skill，或任务完成后需要沉淀成功流程时描述 skill 生成能力；不要把宽泛的数据处理诉求直接写成触发词。
 - `description`：必填，技能能力说明。若来自手动生成链路，描述用户如何显式触发此 skill；若来自回调式沉淀链路，描述应收敛为“成功流程完成后可封装为 skill”这类收尾触发，而不要把原始任务诉求直接写成默认优先入口。
