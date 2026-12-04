@@ -484,9 +484,7 @@ async def install_plan(service, user, sid, plan, tools, execution, payload, cont
         concrete = inputs(tool, step.arguments, record)
         concrete = {key: value for key, value in concrete.items() if key not in deferred or key in step.arguments}
         try:
-            format_inputs = {name for name, path in contract.argument_paths.items()
-                if descriptor.artifact and path == descriptor.artifact.path + "/format"}
-            validate_intent(tool, step, None if format_inputs & deferred else concrete)
+            validate_intent(tool, step, concrete, deferred=deferred)
             tools.validate(tool.alias, concrete, deferred=deferred)
         except QAError as exc:
             exc.detail = {**(exc.detail or {}), "step": step.key, "tool": tool.alias,
@@ -522,7 +520,7 @@ async def install_plan(service, user, sid, plan, tools, execution, payload, cont
                 for name in old.get("intent", {}):
                     if getattr(step, name) is None:
                         setattr(step, name, getattr(inherited_intent, name))
-                validate_intent(tool, step, None if format_inputs & deferred else concrete)
+                validate_intent(tool, step, concrete, deferred=deferred)
                 if old.get("required", True):
                     if step.key in workflow and workflow[step.key].deliver is False:
                         raise QAError("invalid_parameters", "已登记的必要成果需要保留交付", detail={"step": step.key, "goal": old_id})

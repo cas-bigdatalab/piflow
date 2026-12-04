@@ -1,26 +1,23 @@
-"""Scope review, cumulative search acceptance and streamed batch coverage."""
+"""Scope review, cumulative search acceptance and file/link delivery contracts."""
 import asyncio
 
 import pytest
 
 from mcp_servers.corpus_mcp import mcp
-from services.bdbe_service import download_genbank_file
 from ...bdbe.profile import PROFILE as BDBE_PROFILE
-from ..artifacts import execution_metadata
 from ..capabilities import OBJECT, TASK
 from ..contracts import Server
 from ..mcp import MCPGateway
 from ..operations import Operations
-from ..planning import outcome_status
+from ..planning import outcome_status, ResultContract, Check
 from ..search import SearchProfile, SearchRun
 from ..service import DatasetQA
 from .assertions import assert_completed
 from .test_dataset_qa import action, collect, engine, load, remote, result_cards, session
 from .test_decisions import BareDialogue, goals, payload, seed, text
 from .test_independent_outcomes import native, read_backend
-from .test_bdbe_files import upstream, GBFF
-from .test_file_pipeline import files, SECRET
-from .test_local_artifacts import download_client
+from .test_bdbe_files import upstream
+from .test_file_pipeline import files
 from .test_planning import approve
 from .test_bounded_discovery import SearchBackend, page
 
@@ -134,66 +131,46 @@ def test_direct_search_uses_declared_quantity_without_a_plan(engine):
     asyncio.run(run())
 
 
-@pytest.mark.parametrize("body,requested,state,matched", [
-    (GBFF, ["data-17"], "complete", 1),
-    (GBFF.replace(b"ACCESSION   NC_000001\n", b""), ["data-17"], "complete", 1),
-    (GBFF.replace(b"ORIGIN", b"VERSION     NC_000001.3\nORIGIN"), ["data.2"], "complete", 1),
-    (GBFF, ["data-17", "data-18"], "unknown", 0),
-    (GBFF + GBFF, ["data-17", "data-18"], "unknown", 0),
-    (GBFF + GBFF.replace(b"NC_000001", b"NC_000002"), ["data-17", "data-18"], "unknown", 0),
-    (GBFF + GBFF.replace(b"NC_000001", b"NC_000002"), ["NC_000001", "NC_000002"], "unknown", 0),
-])
-def test_file_coverage_does_not_equate_data_ids_with_accessions_or_record_count(files, upstream, body, requested, state, matched):
-    upstream.body = body
-    args = {"dataids": requested, "sessionid": None}
-    execution = execution_metadata("alice", "batch", args, 120, secret=SECRET)["piflow_execution"]
-    value = download_genbank_file(**args, execution=execution)
-    assert value["coverage"]["state"] == state and value["coverage"]["matched_count"] == matched
-    assert "missing" not in value["coverage"]
-    if state == "unknown":
-        assert value["coverage"]["unverified"] == requested
-    assert value["resource"]["size_bytes"] == len(body)
-    assert download_genbank_file(**args, execution=execution)["coverage"] == value["coverage"]
-    assert len(upstream.calls) == 1
+@pytest.mark.parametrize("state", ["complete", "partial", "unknown", None])
+def test_file_coverage_remains_required_for_actual_file_artifacts(state):
+    contract = ResultContract(kind="file_artifact", coverage="/coverage", requires=[Check(path="/downloadUrl")])
+    value = {"downloadUrl": "https://files.example/file", "record_count": 100,
+        "coverage": {"state": state, "requested_count": 2, "matched_count": 1}}
+    assert contract.assess(value) == ("accepted" if state == "complete" else "incomplete")
 
 
 @pytest.mark.parametrize("planned", [False, True])
 @pytest.mark.parametrize("requested", [["data-17"], ["data-17", "data-18"]])
-def test_direct_and_planned_downloads_share_coverage_and_deliver_usable_files(
-        engine, files, upstream, download_client, planned, requested):
+def test_direct_and_planned_download_entries_share_acceptance(engine, files, upstream, planned, requested):
     async def run():
         if planned:
-            spec = {"outcomes": [{"key": "file", "description": "Requested GenBank file", "kind": "file_artifact"}],
+            spec = {"outcomes": [{"key": "link", "description": "GenBank download entry", "kind": "download_link"}],
                 "steps": [{"key": "download", "tool": "download_bdbe_genbank", "arguments": {"dataids": requested},
-                    "operation": "download", "output_format": "gbff", "produces": ["file"]}]}
-            dialogue = BareDialogue(action("remember", plan=spec), approve, text())
+                    "operation": "download", "output_format": "gbff", "produces": ["link"]}]}
+            dialogue = BareDialogue(action("remember", plan=spec), approve, text("Download entry is available."))
         else:
             dialogue = BareDialogue(remote("download_bdbe_genbank", dataids=requested,
-                **{TASK: {"complete_request": True, "operation": "download", "output_format": "gbff"}}), text())
+                **{TASK: {"complete_request": True, "operation": "download", "output_format": "gbff"}}),
+                text("Download entry is available."))
         service = DatasetQA(engine, dialogue, MCPGateway({"piflow-corpus": Server(mcp)}), agent_profile=BDBE_PROFILE)
         try:
             sid = session(service)
-            events = await collect(service, sid, "从 BDBE 下载数据 ID " + "、".join(requested) + " 的 GenBank 文件")
-            assert events[-1]["status"] == "COMPLETED"
-            partial = len(requested) > 1
-            assert (events[-1].get("outcome") == "partial") is partial
-            if not partial:
-                assert_completed(service, sid, events[-1])
+            request = "Get GenBank download links for data IDs " + ", ".join(requested)
+            events = await collect(service, sid, request)
+            assert_completed(service, sid, events[-1])
             saved = payload(service, sid, events)
             receipt, = saved["operations"][0]["attempts"]
-            assert receipt["acceptance"] == ("incomplete" if partial else "accepted")
-            assert len(result_cards(events)) == 1
-            artifact, = service.artifacts.recent("alice")
-            manifest = service.artifacts.get("alice", artifact["handle"])
-            response = download_client.get(manifest["resource"]["downloadUrl"])
-            assert response.status_code == 200 and response.content == GBFF
-            coverage = manifest["provenance"]["coverage"]
-            assert coverage["state"] == ("unknown" if partial else "complete")
-            assert "missing" not in coverage and len(upstream.calls) == 1
-            assert upstream.calls[0]["dataids"] == ",".join(requested)
+            assert receipt["acceptance"] == "accepted"
+            card, = result_cards(events)
+            value = card["data"]["items"][0]
+            assert value["query"]["dataids"] == requested
+            assert value["download_url"] == value["downloadUrl"] == upstream.calls[0]["url"]
+            assert not {"resource", "coverage"} & value.keys()
+            assert not service.artifacts.recent("alice") and not files.writes
+            assert len(upstream.calls) == 1 and upstream.closed == [True]
             answer = "".join(event.get("text", "") for event in events)
-            if partial:
-                assert "是否包含在文件中暂时无法确认" in answer and "本次未返回" not in answer
+            assert answer.count(value["download_url"]) == 1
+            assert await collect(service, sid, request) == events and len(upstream.calls) == 1
         finally:
             await service.close()
     asyncio.run(run())

@@ -164,6 +164,7 @@ def test_final_multi_artifact_envelope_preserves_whole_identities_or_explicit_pa
     result = final_evidence_view(cards, cards[:2], Operations(), limit)
     assert len(encode(result))<=limit and cards==original
     manifest_ids = [entry["result_id"] for entry in result["delivery_manifest"]]
+    assert all(entry["view_type"] == "data" for entry in result["delivery_manifest"])
     assert manifest_ids==[card["result_id"] for card in cards[:len(manifest_ids)]]
     if len(manifest_ids)<len(cards):
         assert result["delivery_total"]==len(cards)

@@ -2,7 +2,8 @@
 
 The service owns upstream authentication and transport details. Callers should
 never pass an AccessKey; it is read from the configured environment variable
-and added as the ``X-AK`` header for upstream requests.
+and added as the ``X-AK`` header for metadata requests. GenBank links use the
+public browser endpoint without metadata API credentials.
 """
 
 from __future__ import annotations
@@ -11,11 +12,8 @@ import json
 import logging
 import os
 import re
-from email.message import Message
-from contextlib import contextmanager
-from typing import Any, Iterator
+from typing import Any
 from urllib.parse import urlencode
-from pathlib import PurePosixPath
 
 import requests
 
@@ -74,9 +72,8 @@ def _cookies(sessionid: str | None = None) -> dict[str, str] | None:
     return {"sessionid": normalized} if normalized else None
 
 
-def _timeout(*, download: bool = False) -> int:
-    config = get_settings().bdbe
-    value = config.download_timeout_seconds if download else config.timeout_seconds
+def _timeout() -> int:
+    value = get_settings().bdbe.timeout_seconds
     if value <= 0:
         raise ValueError("BDBE timeout must be positive")
     return value
@@ -227,31 +224,21 @@ def _normalize_dataids(dataids: str | list[str]) -> str:
     return ",".join(values)
 
 
-@contextmanager
-def stream_genbank(
-    *,
-    dataids: str | list[str],
-    sessionid: str | None = None,
-    chunk_size: int = 64 * 1024,
-) -> Iterator[tuple[requests.Response, Iterator[bytes]]]:
-    """Open a streaming GenBank response and close it after iteration.
+def build_genbank_url(*, dataids: str | list[str]) -> str:
+    """Public browser endpoint, independent of the authenticated metadata host."""
+    return "https://bdbe.cn/bioservice/nuc/genbank?" + urlencode({"dataids": _normalize_dataids(dataids)})
 
-    The response object is returned so the API layer can copy safe download
-    headers such as Content-Type and Content-Disposition.
-    """
 
-    if chunk_size <= 0:
-        raise ValueError("chunk_size must be positive")
-    normalized_dataids = _normalize_dataids(dataids)
-    params = {"dataids": normalized_dataids}
-    url = f"{_base_url()}/bioservice/nuc/genbank"
+def get_genbank_download_link(dataids: str | list[str], sessionid: str | None = None) -> dict[str, Any]:
+    """Check the public endpoint's status without reading or storing its body."""
+    normalized = _normalize_dataids(dataids)
+    url = build_genbank_url(dataids=normalized)
     try:
         response = requests.get(
             url,
-            params=params,
-            headers=_headers(accept="application/octet-stream, application/json"),
+            headers={"Accept": "application/octet-stream, application/json"},
             cookies=_cookies(sessionid),
-            timeout=_timeout(download=True),
+            timeout=_timeout(),
             stream=True,
         )
     except requests.RequestException as exc:
@@ -259,20 +246,13 @@ def stream_genbank(
         raise BdbeUpstreamError("BDBE GenBank request failed") from exc
 
     try:
-        if not response.ok:
-            raise _request_error(response, "/bioservice/nuc/genbank")
-        try:
-            yield response, response.iter_content(chunk_size=chunk_size)
-        except requests.RequestException as exc:
-            raise BdbeUpstreamError("BDBE GenBank stream interrupted") from exc
+        if not 200 <= response.status_code < 300:
+            raise BdbeUpstreamError(f"BDBE GenBank endpoint returned status {response.status_code}",
+                status_code=response.status_code, retry_after=response.headers.get("Retry-After"))
+        return {"status": "ready", "name": "BDBE GenBank 下载入口", "format": "gbff",
+            "download_url": url, "downloadUrl": url, "query": {"dataids": normalized.split(",")}}
     finally:
         response.close()
-
-
-def build_genbank_url(*, dataids: str | list[str]) -> str:
-    """Build a diagnostic upstream URL without embedding authentication."""
-
-    return f"{_base_url()}/bioservice/nuc/genbank?{urlencode({'dataids': _normalize_dataids(dataids)})}"
 
 
 def _checked_payload(value):
@@ -363,63 +343,3 @@ def metadata_detail(payload, *, db, sdi):
         raise BdbeUpstreamError("BDBE returned a different requested record")
     item["sdi"] = item["id"] = sdi
     return {"status": "ready", "item": item}
-
-
-def download_genbank_file(dataids, sessionid=None, *, execution=None):
-    """Publish only a complete GBFF stream, without loading it into memory."""
-    from scientific_agents.dataset_qa.file_publication import publish_file
-
-    normalized = _normalize_dataids(dataids)
-    arguments = {"dataids": dataids, "sessionid": sessionid}
-    def produce(path, checkpoint, max_bytes):
-        size, records, in_record, pending = 0, 0, False, b""
-
-        def consume(line):
-            nonlocal in_record, records
-            if not line.strip():
-                return
-            locus = line.startswith((b"LOCUS ", b"LOCUS\t"))
-            if not in_record:
-                if not locus:
-                    raise BdbeUpstreamError("BDBE returned non-GBFF content outside a record")
-                in_record = True
-            elif locus:
-                raise BdbeUpstreamError("BDBE returned an unterminated GBFF record")
-            elif line.strip() == b"//":
-                records += 1
-                in_record = False
-        with stream_genbank(dataids=normalized, sessionid=sessionid) as (response, chunks):
-            media = response.headers.get("content-type", "application/octet-stream").split(";", 1)[0].strip().lower()
-            if media in {"application/json", "text/html"}:
-                raise BdbeUpstreamError("BDBE did not return a GBFF file")
-            disposition = Message()
-            disposition["Content-Disposition"] = response.headers.get("content-disposition", "")
-            name = PurePosixPath((disposition.get_filename() or "genbank.gbff").replace("\\", "/")).name
-            with path.open("wb") as output:
-                for chunk in chunks:
-                    checkpoint()
-                    size += len(chunk)
-                    if size > max_bytes:
-                        raise ValueError("文件超过本次下载大小预算")
-                    output.write(chunk)
-                    lines = (pending+chunk).split(b"\n")
-                    pending = lines.pop()
-                    if len(pending)>1024*1024:
-                        raise BdbeUpstreamError("BDBE returned an invalid GBFF line")
-                    for line in lines:
-                        consume(line)
-                consume(pending)
-        if not records or in_record:
-            raise BdbeUpstreamError("BDBE did not return a complete GBFF file")
-        requested = normalized.split(",")
-        # A valid response to one data ID identifies its requested source. GBFF
-        # Accessions and record counts cannot establish coverage of opaque IDs
-        # in a batch, for which no per-ID completion evidence is available.
-        single = len(requested) == 1
-        coverage = {"state": "complete" if single else "unknown",
-            "requested_count": len(requested), "matched_count": 1 if single else 0}
-        if not single:
-            coverage["unverified"] = requested
-        return {"name": name, "format": "gbff", "media_type": media,
-            "record_count": records, "query": {"dataids": requested}, "coverage": coverage}
-    return publish_file(execution, arguments, "bdbe.genbank.v2", produce)

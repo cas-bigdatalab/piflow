@@ -2338,6 +2338,10 @@ class DatasetQA:
         # the execution trace; Dialogue.budget bounds all these evidence groups.
         final_messages = [messages[0].model_copy(update={"content": instructions}), HumanMessage(encode(context)),
             *history, *focused, HumanMessage(encode(delivery))]
+        fallback = delivery_summary(status) or (
+            "资料已取得，但本次正文未能完整生成。您可以让我按原要求继续整理。"
+            if any(card.get("view_type") == "data" for card in cards)
+            else "结果已整理在下方，您可以先查看，并指定下一步要了解或处理的内容。")
         if review_definitions is not None:
             # Reuse the ordinary answer round to review scope. No second judge
             # or semantic keyword parser; receipts remain the source of truth.
@@ -2368,10 +2372,10 @@ class DatasetQA:
             if not answer["text"].strip():
                 if not cards:
                     raise QAError("empty_response", "服务信息已取得，但正式答复未能生成", 502)
-                answer["text"] = delivery_summary(status) or "请查看下方结果。"
+                answer["text"] = fallback
                 await self._write(user, sid, tid, {"type": "message", "text": answer["text"]})
             elif answer.get("incomplete") and status:
-                summary = delivery_summary(status)
+                summary = fallback
                 if summary and summary not in answer["text"]:
                     await self._notice(user, sid, tid, answer, summary)
         except QAError as exc:
@@ -2382,8 +2386,7 @@ class DatasetQA:
                 raise
             log.warning("Final response degraded: task=%s code=%s", tid, exc.code)
             if reason is None:
-                await self._notice(user, sid, tid, answer, delivery_summary(status) or
-                    "结果已整理在下方，您可以先查看，并指定下一步要了解或处理的内容。")
+                await self._notice(user, sid, tid, answer, fallback)
 
     async def _run(self, user, sid, tid, payload, options):
         started = time.monotonic()
@@ -3013,7 +3016,10 @@ class DatasetQA:
                         except (QAError, ValidationError):
                             pass
                     if expired and payload.get("delivery") and execution.operations.required and self._delivery_error(payload, execution) is None:
-                        await self._notice(user, sid, tid, answer, "结果已整理在下方，您可以先查看，并指定下一步要了解或处理的内容。")
+                        message = ("资料已取得，但本次正文未能完整生成。您可以让我按原要求继续整理。"
+                            if any(card.get("view_type") == "data" for card in execution.cards.values())
+                            else "结果已整理在下方，您可以先查看，并指定下一步要了解或处理的内容。")
+                        await self._notice(user, sid, tid, answer, message)
                         await self._finish_task(user, sid, tid, payload, execution, answer)
                         return
                     await self._failure_reply(user, sid, tid, answer, failure, execution.operations, payload)

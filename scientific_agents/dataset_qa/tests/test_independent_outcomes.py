@@ -249,14 +249,15 @@ def test_real_corpus_mcp_contracts_preserve_two_cards_and_the_directory_view(eng
                 {"description": "数据集详情", "tool": "get_corpus_dataset_detail"},
                 {"description": "目录结构", "tool": "get_corpus_dataset_directory"},
                 calls=[native("get_corpus_dataset_detail"), native("get_corpus_dataset_directory")]),
-                text("详情和目录已整理好。" if nodes else "详情已整理好，本次目录返回的条目为 0。")]
+                text("该数据集记录站点观测数据，格式为 JSONL。" + ("目录已提供。" if nodes else "本次目录返回的条目为 0。"))]
             events = await collect(service, sid, "看下这个数据集的详情以及目录结构", "two-corpus-reads")
             assert_completed(service, sid, events[-1])
-            assert len(dialogue.inputs) - baseline == (1 if empty_directory else 2)
+            assert len(dialogue.inputs) - baseline == 2  # The data view needs a prose answer even when the directory is empty.
+            assert not dialogue.inputs[-1][1]
+            reply = "".join(event.get("text", "") for event in events if event["type"] == "message")
+            assert "站点观测数据" in reply
             if empty_directory:
-                assert dialogue.inputs[-1][1]  # No final model call for a factual empty-result acknowledgement.
-                reply = "".join(event.get("text", "") for event in events if event["type"] == "message")
-                assert reply == "已为您提供：数据集详情；目录结构。\n\n目录结构：本次查询未返回条目。"
+                assert "条目为 0" in reply
             assert len(calls) == 3
             assert {value[0] for value in calls} == {"search", "detail", "directory"}
             cards = result_cards(events)

@@ -394,6 +394,7 @@ def delivery_status(operations, ids, *, labels=None, request="", plan=None, card
 
     public = response_labels(operations, labels)
     delivered = set(ids)
+    text_results = {card["result_id"] for card in cards if card.get("view_type") == "data"}
     owned = {rid for item in public.required for rid in public.result_ids(item)}
     acceptance = {}
     if plan:
@@ -417,11 +418,12 @@ def delivery_status(operations, ids, *, labels=None, request="", plan=None, card
             continue
         receipts = [attempt for attempt in item["attempts"] if attempt["state"] == "succeeded" and attempt.get("result_id")]
         usable = {attempt["result_id"] for attempt in receipts if attempt.get("acceptance") != "unavailable"}
+        needs_answer = bool(usable & text_results)
         complete = (item.get("required", True) and public.assessment(item) == "accepted"
             and acceptance.get(item["id"], True))
         facts.append({"goal": item["id"], "description": label, "available": bool(usable), "requested": item.get("required", True),
-            "delivered": bool(delivered.intersection(usable)), "complete": complete,
-            "output": item["output"]})
+            "delivered": bool(delivered.intersection(usable)) and not needs_answer, "complete": complete,
+            "output": "answer" if needs_answer else item["output"]})
         search = item.get("search") or {}
         count = len(search["records"]) if "records" in search else item.get("collection_count")
         if count is not None:

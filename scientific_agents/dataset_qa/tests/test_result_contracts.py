@@ -80,14 +80,18 @@ class RenderingBackend:
 
 @pytest.mark.parametrize("mode", ["direct", "planned", "dependency"])
 @pytest.mark.parametrize("mismatch", [False, True])
-def test_direct_and_planned_calls_share_actual_output_validation(engine, mode, mismatch):
+@pytest.mark.parametrize("declared_format", [False, True])
+def test_direct_and_planned_calls_share_actual_output_validation(engine, mode, mismatch, declared_format):
     backend = RenderingBackend(mismatch)
+    intent = {"output_format": "compact"} if declared_format else {}
+    if declared_format:
+        backend.catalogue[1].meta["piflow"]["qa"]["result"]["format_path"] = "/output/dialect"
     steps = []
     if mode == "direct":
-        steps = [remote("render", **{TASK: {"complete_request": True}})]
+        steps = [remote("render", **{TASK: {"complete_request": True, **intent}})]
     else:
         plan = {"outcomes": [{"key": "result", "description": "Rendered records", "kind": "rendered"}],
-            "steps": [{"key": "render", "tool": "render", "produces": ["result"]}]}
+            "steps": [{"key": "render", "tool": "render", "produces": ["result"], **intent}]}
         if mode == "dependency":
             plan["steps"].insert(0, {"key": "options", "tool": "options"})
             plan["steps"][1]["inputs"] = {"dialect": {"step": "options", "path": "/dialect"}}

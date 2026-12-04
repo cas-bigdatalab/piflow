@@ -14,11 +14,10 @@ from ..dataset_qa.contracts import QAError, Server
 from ..dataset_qa.mcp import MCPGateway
 from ..dataset_qa.service import DatasetQA
 from ..dataset_qa.tests.assertions import assert_completed
-from ..dataset_qa.tests.test_bdbe_files import GBFF, upstream
+from ..dataset_qa.tests.test_bdbe_files import upstream
 from ..dataset_qa.tests.test_dataset_qa import action, collect, engine, remote, result_cards, session
 from ..dataset_qa.tests.test_decisions import BareDialogue, text
 from ..dataset_qa.tests.test_file_pipeline import files
-from ..dataset_qa.tests.test_local_artifacts import download_client
 from ..integration import install_scientific_agents
 from ..unified.schemas import PREFIX
 from .test_loading import identity, resources
@@ -87,7 +86,7 @@ def test_new_index_tool_uses_existing_generic_execution_and_delivery(engine, mon
             assert_completed(service, sid, events[-1])
             card, = result_cards(events)
             assert card["data"]["items"] == (result if isinstance(result, list) else [result])
-            assert card["view_type"] == "detail"
+            assert card["view_type"] == "table"
             assert calls == [{"sdi": sdi, "sessionid": None}]
             assert len(dialogue.inputs) == 3
         finally:
@@ -125,7 +124,7 @@ def test_index_lookup_can_support_a_search_without_new_execution_mode(engine, mo
 
 
 @pytest.mark.parametrize("companions", [[], ["dataset_qa", "pubchem"]], ids=["standalone", "alongside_qa_pubchem"])
-def test_unified_entry_download_history_and_agent_isolation(tmp_path, monkeypatch, identity, files, upstream, download_client, companions):
+def test_unified_entry_download_history_and_agent_isolation(tmp_path, monkeypatch, identity, files, upstream, companions):
     config = tmp_path / "mcp.yaml"
     config.write_text("{}", encoding="utf-8")
     monkeypatch.setenv("DATASET_QA_MCP_CONFIG", str(config))
@@ -152,7 +151,7 @@ def test_unified_entry_download_history_and_agent_isolation(tmp_path, monkeypatc
         service.dialogue = BareDialogue(
             remote("download_bdbe_genbank", dataids=["NC_000001"],
                 **{TASK: {"complete_request": True, "operation": "download", "output_format": "gbff"}}),
-            text("文件已准备好。"))
+            text("已提供下载入口。"))
         response = client.post(PREFIX + f"/sessions/{sid}/tasks/plan/pre-bind/stream",
             json={"user_request": "下载 NC_000001 的 GenBank 文件", "request_id": "first"})
         assert response.status_code == 200
@@ -165,9 +164,9 @@ def test_unified_entry_download_history_and_agent_isolation(tmp_path, monkeypatc
         assert tid.startswith("bdbe-task-")
         result = client.get(PREFIX + f"/tasks/{tid}/results").json()["result"]
         assert result["items"][0] == cards[0]["payload"]
-        artifact = service.artifacts.recent("alice")[0]
-        manifest = service.artifacts.get("alice", artifact["handle"])
-        assert download_client.get(manifest["resource"]["downloadUrl"]).content == GBFF
+        link = cards[0]["payload"]["data"]["items"][0]
+        assert link["download_url"] == link["downloadUrl"] == "https://bdbe.cn/bioservice/nuc/genbank?dataids=NC_000001"
+        assert not service.artifacts.recent("alice") and not files.writes
         assert len(upstream.calls) == 1 and len(service.dialogue.inputs) == 2
         assert service.resources.store is None and not service.resources.workers
         assert client.get(PREFIX + f"/sessions/{sid}", headers={"Authorization": "Bearer bob"}).status_code == 404
@@ -177,8 +176,6 @@ def test_unified_entry_download_history_and_agent_isolation(tmp_path, monkeypatc
             assert client.get(PREFIX + f"/sessions/{other['session_id']}").json()["result"]["items"] == []
             peer = app.state.scientific_agents.agent_states[name]
             assert not peer.artifacts.recent("alice")
-            with pytest.raises(QAError):
-                peer.artifacts.get("alice", artifact["handle"])
 
     with TestClient(app_for(companions), headers=headers) as client:
         assert "bdbe" not in client.app.state.scientific_agents.agent_states
@@ -189,6 +186,6 @@ def test_unified_entry_download_history_and_agent_isolation(tmp_path, monkeypatc
         restored = client.get(PREFIX + f"/sessions/{sid}").json()["result"]
         assert restored["items"] == history["items"]
         restored_service = client.app.state.scientific_agents.agent_states["bdbe"]
-        assert restored_service.artifacts.get("alice", artifact["handle"])["resource"] == manifest["resource"]
+        assert not restored_service.artifacts.recent("alice")
         assert client.delete(PREFIX + f"/sessions/{sid}").status_code == 200
         assert client.get(PREFIX + f"/sessions/{sid}").status_code == 404

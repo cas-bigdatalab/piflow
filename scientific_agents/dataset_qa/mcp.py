@@ -186,6 +186,9 @@ class Tool:
         # Lookup hints govern user-input interpretation and discovery, not the
         # MCP schema or source bindings of an already accepted plan.
         descriptor = profile(self).model_dump(exclude={"label", "name_paths", "identifier_lookup", "selection_paths"})
+        if descriptor.get("result") and descriptor["result"].get("format_path") is None:
+            # An unused optional declaration leaves existing contracts intact.
+            descriptor["result"].pop("format_path", None)
         if descriptor.get("artifact") and descriptor["artifact"].get("kind") == "record_resource":
             # The original resource kind was implicit. An additive file kind
             # must not invalidate saved plans for unchanged record tools.

@@ -122,7 +122,8 @@ def profile(tool):
         if result.result:
             if any(key not in properties for key in result.result.argument_paths):
                 raise QAError("invalid_schema", "结果校验的参数不在工具定义中", 502)
-            for path in [*result.result.target_paths, *result.result.argument_paths.values()]:
+            for path in [*result.result.target_paths, *result.result.argument_paths.values(),
+                    *([result.result.format_path] if result.result.format_path is not None else [])]:
                 pointer_tokens(path)
         for path in [result.collection, result.object, *result.name_paths, *result.identity_paths, *(result.selection_paths or []),
                 *(check.path for check in result.input_checks),
@@ -219,7 +220,7 @@ def export_operation(descriptor, intent=None):
         and (intent.get("operation") == "export" or descriptor.routing.operations == ["export"]))
 
 
-def validate_intent(tool, intent, arguments=None):
+def validate_intent(tool, intent, arguments=None, *, deferred=()):
     """Check a declared operation against its adapter, independent of tool names.
 
     Routing operations describe semantics, not incidental output formats. In
@@ -247,14 +248,16 @@ def validate_intent(tool, intent, arguments=None):
 
     spec, contract = descriptor.artifact, descriptor.result
     path = spec.path + "/format" if spec else None
-    parameters = [key for key, value in contract.argument_paths.items() if value == path] if contract and path else []
+    if contract and contract.format_path is not None:
+        path = contract.format_path
+    parameters = [key for key, value in contract.argument_paths.items() if value == path] if contract and path is not None else []
     fixed = [check.value for check in contract.requires
-        if check.path == path and check.test == "equals" and not check.optional] if contract and path else []
+        if check.path == path and check.test == "equals" and not check.optional] if contract and path is not None else []
     if (not parameters and not any(map(matches_format, fixed))) or (
             routing and routing.outputs and not any(map(matches_format, routing.outputs))):
         raise QAError("invalid_parameters", "所选能力未声明所需输出格式，请选择兼容能力", detail={
-            "output_format": fmt, "guidance": "Use a declared artifact format contract; a format mentioned only in prose is insufficient."})
-    if arguments is not None and any(not matches_format(arguments.get(key)) for key in parameters):
+            "output_format": fmt, "guidance": "Use a declared result format contract; a format mentioned only in prose is insufficient."})
+    if arguments is not None and any(key not in deferred and not matches_format(arguments.get(key)) for key in parameters):
         raise QAError("invalid_parameters", "导出参数与本轮要求的格式不一致，尚未执行", detail={
             "output_format": fmt, "parameters": parameters,
             "guidance": "Preserve the requested output_format and set the actual format parameter accordingly."})

@@ -125,6 +125,8 @@ class ResultContract(Contract):
         description="Adapter-declared quantities whose shortfall is reported without blocking usable results.")
     argument_paths: dict[str, str] = Field(default_factory=dict, max_length=8,
         description="Result fields that must equal actual tool input values, e.g. an output format.")
+    format_path: str | None = Field(default=None, max_length=1000,
+        description="Optional JSON Pointer to the declared output format, independent of file storage. Must be constrained by requires or argument_paths.")
     coverage: str | None = Field(default=None, max_length=1000,
         description="Optional pointer to adapter-verified coverage with state complete, partial or unknown.")
 

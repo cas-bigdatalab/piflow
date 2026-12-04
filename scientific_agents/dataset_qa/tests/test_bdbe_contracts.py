@@ -168,7 +168,7 @@ def test_database_search_optional_keywords_reach_http_without_invented_filters(m
             tool = next(tool for tool in await client.list_tools() if tool.name == "search_bdbe_metadata")
             assert tool.inputSchema["required"] == ["db"]
             assert "default" not in tool.inputSchema["properties"]["db"]
-            assert tool.meta["piflow"]["view_type"] == "detail"
+            assert tool.meta["piflow"]["view_type"] == "table"
             result = await client.call_tool(tool.name, {**arguments, "page": 2, "pagesize": 3})
             assert result.data["items"][0]["db"] == filters["db"]
             assert result.data["pagination"] == {"page": 2, "page_size": 3, "total": 1}
@@ -271,6 +271,9 @@ def test_mcp_transport_errors_use_the_typed_cause(files, monkeypatch, tool_name,
     assert not files.writes
 
 
+@pytest.mark.parametrize("tool_name,arguments", [
+    ("get_bdbe_db_indexes", {"sdi": "ACT"}), ("download_bdbe_genbank", {"dataids": "record-1"}),
+])
 @pytest.mark.parametrize("failure,header,budget,recover,count,expected_wait", [
     (401, None, 120, False, 1, []), (403, None, 120, False, 1, []),
     (429, "6", 120, True, 2, [6]), (429, "60", 2, False, 1, []),
@@ -278,8 +281,8 @@ def test_mcp_transport_errors_use_the_typed_cause(files, monkeypatch, tool_name,
     (requests.ReadTimeout, None, 120, False, 2, []),
     (requests.exceptions.InvalidURL, None, 120, False, 1, []),
 ])
-def test_index_http_to_runtime_retry_is_bounded_and_respects_wait(
-        monkeypatch, failure, header, budget, recover, count, expected_wait):
+def test_http_to_runtime_retry_is_bounded_and_respects_wait(
+        monkeypatch, tool_name, arguments, failure, header, budget, recover, count, expected_wait):
     calls, waits, closed = [], [], []
     def request(*args, **kwargs):
         calls.append(kwargs)
@@ -306,20 +309,26 @@ def test_index_http_to_runtime_retry_is_bounded_and_respects_wait(
             limits=Limits(timeout=budget, retry_delay=0))
         async with gateway.session() as tools:
             await tools.load("piflow-corpus", group="bdbe")
-            tool = next(tool for tool in tools.loaded.values() if tool.name == "get_bdbe_db_indexes")
+            tool = next(tool for tool in tools.loaded.values() if tool.name == tool_name)
             if recover:
-                _, result = await tools.call(tool.alias, {"sdi": "ACT"})
-                assert result.data == {"ACT": "index-a"}
+                _, result = await tools.call(tool.alias, arguments)
+                if tool_name == "get_bdbe_db_indexes":
+                    assert result.data == {"ACT": "index-a"}
+                else:
+                    assert result.data["download_url"] == "https://bdbe.cn/bioservice/nuc/genbank?dataids=record-1"
             else:
                 with pytest.raises(QAError) as caught:
-                    await tools.call(tool.alias, {"sdi": "ACT"})
+                    await tools.call(tool.alias, arguments)
                 expected = {401: "authentication_required", 403: "permission_denied",
                     requests.exceptions.InvalidURL: "tool_failed"}.get(failure, "upstream_unavailable")
                 assert caught.value.code == expected
             assert len(calls) == count
             assert len(closed) == (count if isinstance(failure, int) else int(recover))
             assert [delay for delay in waits if delay] == expected_wait
-            assert all(call["params"] == {"sdi": "ACT"} for call in calls)
+            if tool_name == "get_bdbe_db_indexes":
+                assert all(call["params"] == arguments for call in calls)
+            else:
+                assert all(call["stream"] is True for call in calls)
     asyncio.run(run())
 
 
@@ -343,6 +352,7 @@ def test_raw_catalogue_contracts_and_scoped_agent_views():
                     continue
                 legacy = profile(tool).model_dump(exclude={"label", "name_paths", "identifier_lookup", "selection_paths"})
                 legacy["artifact"].pop("kind")
+                legacy["result"].pop("format_path")
                 body = {"schema": tool.schema, "annotations": {key: tool.annotations.get(key) for key in
                     ("readOnlyHint", "destructiveHint", "idempotentHint", "openWorldHint")}, "qa": legacy}
                 expected = hashlib.sha256(json.dumps(body, sort_keys=True, ensure_ascii=False,

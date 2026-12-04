@@ -178,7 +178,7 @@ def final_evidence_view(cards, answer_cards, operations, limit, *, stop_reason=N
         return {}
     reserve = min(256, max(0, limit//4))
     for card in cards:
-        entry = {"result_id": card["result_id"]}
+        entry = {"result_id": card["result_id"], "view_type": card.get("view_type", "tool_result")}
         candidate = {**result, "delivery_manifest": [*result["delivery_manifest"], entry]}
         if len(encode(candidate))+reserve+96>limit:
             break
@@ -188,7 +188,7 @@ def final_evidence_view(cards, answer_cards, operations, limit, *, stop_reason=N
     # Names stay whole, just like IDs. A bounded manifest may omit a large
     # label; the corresponding evidence view can still expose it.
     for entry, card in zip(result["delivery_manifest"], cards):
-        metadata = {key: card[key] for key in ("title", "view_type") if key in card}
+        metadata = {"title": card["title"]} if "title" in card else {}
         if len(encode(result))+len(encode(metadata))+4<=limit//3:
             entry.update(metadata)
     remaining = max(0, limit-len(encode(result))-128)
