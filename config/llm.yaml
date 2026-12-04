@@ -8,9 +8,14 @@
 #  model: gpt-5.4
 #  temperature: 0
 
+# llm:
+#   provider: dashscope
+#   model: qwen3.5-plus
+#   temperature: 0
+
 llm:
-  provider: dashscope
-  model: qwen3.5-plus
+  provider: tiantoken
+  model: gpt-6.1-sol
   temperature: 0
 
 #llm:
@@ -38,6 +43,10 @@ providers:
   dashscope:
     base_url: https://dashscope.aliyuncs.com/compatible-mode/v1
     api_key_env: DASHSCOPE_API_KEY
+
+  tiantoken:
+    base_url: https://api.tiantoken.com/v1
+    api_key_env: TIAN_TOKEN_API_KEY
 
   cstcloud:
     base_url: https://uni-api.cstcloud.cn/v1
