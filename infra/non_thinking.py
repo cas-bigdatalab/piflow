@@ -1,4 +1,4 @@
-"""Non-thinking request options, explicitly used by forecast and cross_dag only.
+"""Non-thinking options shared by agents, with explicit low-effort exceptions.
 
 Service protocols take precedence over model-family defaults. These are request
 switches, not instructions to hide reasoning text or silently change models.
@@ -37,11 +37,18 @@ def non_thinking_options(*, provider: str, model: str, base_url: str) -> dict:
             or (name.startswith("qwen") and re.search(r"(?:^|-)thinking(?:-|$)", name))):
         raise ValueError(f"模型 {model} 不支持关闭思考；预测和 cross_dag 请使用支持非思考模式的型号。")
 
+    # GPT-6.1 Sol cannot disable reasoning; low is its minimum supported effort.
+    # https://developers.openai.com/api/docs/models/gpt-6.1-sol
+    minimum_effort = "low" if name == "gpt-6.1-sol" else None
+
     # Gateway protocols override the underlying model's native API protocol.
     if platform == "openrouter":
-        return {"extra_body": {"reasoning": {"enabled": False}}}
+        reasoning = {"effort": minimum_effort} if minimum_effort else {"enabled": False}
+        return {"extra_body": {"reasoning": reasoning}}
     if platform == "dashscope":
         return {"extra_body": {"enable_thinking": False}}
+    if minimum_effort:
+        return {"reasoning_effort": minimum_effort}
 
     # Native switches, also used by transparent OpenAI-compatible relays.
     # https://api-docs.deepseek.com/guides/thinking_mode/

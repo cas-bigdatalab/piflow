@@ -1,22 +1,26 @@
 """Shared QA runtime integration: source-backed follow-ups, no custom planner."""
 import asyncio
+from types import SimpleNamespace
 
 import pytest
 
 from mcp_servers import bdbe_mcp
 from mcp_servers.corpus_mcp import mcp
+from services import bdbe_service as backend
 
 from ...bdbe.profile import PROFILE as BDBE_PROFILE
 from ..capabilities import TASK
 from ..contracts import Server
 from ..mcp import MCPGateway
 from ..service import DatasetQA
+from .assertions import assert_completed
 from .test_bdbe_contracts import row
 from .test_bdbe_files import upstream, GBFF
-from .test_dataset_qa import collect, engine, remote, result_cards, session
-from .test_decisions import BareDialogue, text
+from .test_dataset_qa import action, collect, engine, remote, result_cards, session
+from .test_decisions import BareDialogue, payload, text
 from .test_file_pipeline import files
 from .test_local_artifacts import download_client
+from .test_planning import approve
 
 
 def test_search_detail_download_followups_with_real_mcp(engine, files, upstream, download_client, monkeypatch):
@@ -31,7 +35,7 @@ def test_search_detail_download_followups_with_real_mcp(engine, files, upstream,
     monkeypatch.setattr(bdbe_mcp, "get_metadata_detail", detail)
     async def run():
         dialogue = BareDialogue(
-            remote("search_bdbe_metadata", term="ngs", **{TASK: {"complete_request": True,
+            remote("search_bdbe_metadata", db="BIE", term="ngs", **{TASK: {"complete_request": True,
                 "keywords": ["ngs", "genome sequencing", "next generation sequencing", "sequencing metadata"],
                 "original_keywords": ["ngs"]}}), text("找到一个候选。"),
             remote("get_bdbe_metadata_detail", **{TASK: {"complete_request": True}}), text("已取得详情。"),
@@ -40,7 +44,7 @@ def test_search_detail_download_followups_with_real_mcp(engine, files, upstream,
         service = DatasetQA(engine, dialogue, MCPGateway({"piflow-corpus": Server(mcp)}), agent_profile=BDBE_PROFILE)
         try:
             sid = session(service)
-            first = await collect(service, sid, "在 BDBE 找 ngs 相关的数据", "search")
+            first = await collect(service, sid, "在 BDBE 的 BIE 数据库找 ngs 相关的数据", "search")
             cards = result_cards(first)
             assert len(cards) == 1
             assert cards[0]["data"]["items"][0]["source"] == "BDBE"
@@ -86,13 +90,44 @@ def test_explicit_accession_batch_uses_one_download_call(engine, files, upstream
     asyncio.run(run())
 
 
+@pytest.mark.parametrize("planned", [False, True])
+def test_database_browse_uses_existing_direct_and_planned_execution(engine, monkeypatch, planned):
+    calls = []
+    response = SimpleNamespace(ok=True, json=lambda: {"results": [row()], "total": 100}, close=lambda: None)
+    monkeypatch.setattr(backend, "_headers", lambda **kwargs: {})
+    monkeypatch.setattr(backend.requests, "get", lambda url, **kwargs: calls.append(kwargs["params"]) or response)
+
+    async def run():
+        arguments = {"db": "BIE", TASK: {"complete_request": not planned,
+            "keywords": None, "original_keywords": None}}
+        if planned:
+            spec = {"outcomes": [{"key": "records", "description": "数据库当前页记录", "kind": "metadata_candidates"}],
+                "steps": [{"key": "browse", "tool": "search_bdbe_metadata", "arguments": arguments, "produces": ["records"]}]}
+            dialogue = BareDialogue(action("remember", plan=spec), approve, text())
+        else:
+            dialogue = BareDialogue(remote("search_bdbe_metadata", **arguments), text())
+        service = DatasetQA(engine, dialogue, MCPGateway({"piflow-corpus": Server(mcp)}), agent_profile=BDBE_PROFILE)
+        try:
+            sid = session(service)
+            events = await collect(service, sid, "查看 BDBE 的 BIE 数据库当前页有哪些数据，不限定关键词")
+            assert_completed(service, sid, events[-1])
+            card, = result_cards(events)
+            assert card["view_type"] == "table" and card["data"]["items"][0]["sdi"] == "BIE-1"
+            assert calls == [{"db": "BIE", "page": 1, "pagesize": 5, "language": "ch", "userid": "1"}]
+            saved = payload(service, sid, events)
+            assert all(not item.get("search") for item in saved["operations"])
+            assert len(dialogue.inputs) == (3 if planned else 2)
+        finally:
+            await service.close()
+    asyncio.run(run())
+
+
 @pytest.mark.parametrize("status,expected,word,count", [
     (401, "authentication_required", "认证", 1), (403, "permission_denied", "权限", 1),
     (500, "upstream_unavailable", "暂时不可用", 2),
 ])
 def test_classified_failure_has_actionable_feedback_without_model_retry(engine, monkeypatch, status, expected, word, count):
     from services.bdbe_service import BdbeUpstreamError
-    from .test_decisions import payload
 
     calls = []
     def fail(**arguments):
@@ -101,12 +136,12 @@ def test_classified_failure_has_actionable_feedback_without_model_retry(engine, 
     monkeypatch.setattr(bdbe_mcp, "query_metadata", fail)
 
     async def run():
-        dialogue = BareDialogue(remote("search_bdbe_metadata", term="化工", **{TASK: {
+        dialogue = BareDialogue(remote("search_bdbe_metadata", db="BIE", term="化工", **{TASK: {
             "complete_request": True, "keywords": ["化工"], "original_keywords": ["化工"]}}))
         service = DatasetQA(engine, dialogue, MCPGateway({"piflow-corpus": Server(mcp)}), agent_profile=BDBE_PROFILE)
         try:
             sid = session(service)
-            events = await collect(service, sid, "在 BDBE 找化工数据")
+            events = await collect(service, sid, "在 BDBE 的 BIE 数据库找化工数据")
             assert len(calls) == count and len(dialogue.inputs) == 1
             assert payload(service, sid, events)["error"]["error_code"] == expected
             answer = "".join(event.get("text", "") for event in events if event["type"] == "message")

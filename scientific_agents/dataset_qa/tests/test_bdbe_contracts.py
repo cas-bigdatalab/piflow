@@ -25,7 +25,7 @@ from .test_file_pipeline import files, SECRET
 
 
 BDBE_CALLS = [
-    ("search_bdbe_metadata", {"term": "ngs"}),
+    ("search_bdbe_metadata", {"db": "BIE", "term": "ngs"}),
     ("get_bdbe_metadata_detail", {"db": "BIE", "sdi": "BIE-1"}),
     ("get_bdbe_db_indexes", {}),
     ("download_bdbe_genbank", {"dataids": ["NC_000001"], "sessionid": None}),
@@ -100,11 +100,11 @@ def test_upstream_transport_closes_responses_and_never_places_key_in_query(monke
     assert "private-test-key" not in str(calls[0][1]["params"])
     response.ok, response.status_code = False, 401
     with pytest.raises(backend.BdbeUpstreamError) as caught:
-        backend.query_metadata(term="ngs")
+        backend.query_metadata(db="BIE", term="ngs")
     assert caught.value.status_code == 401 and calls[-1] == "closed"
 
 
-@pytest.mark.parametrize("db", [None, "BIE", "AnotherDatabase"])
+@pytest.mark.parametrize("db", ["BIE", "AnotherDatabase"])
 def test_request_contract_keeps_host_auth_defaults_and_explicit_database(monkeypatch, db):
     calls = []
     config = SimpleNamespace(base_url="http://upstream.example:8003", host_header="bdbe.cn",
@@ -117,7 +117,7 @@ def test_request_contract_keeps_host_auth_defaults_and_explicit_database(monkeyp
     assert url == "http://upstream.example:8003/bioservice/meta/query"
     assert request["headers"] == {"Accept": "application/json", "Host": "bdbe.cn", "X-AK": "private-test-key"}
     expected = {"term": "ngs", "page": 1, "pagesize": 5, "language": "ch", "userid": "1"}
-    assert request["params"] == (expected if db is None else {**expected, "db": db})
+    assert request["params"] == {**expected, "db": db}
     assert request["cookies"] is None and request["timeout"] == 30
 
 
@@ -142,11 +142,54 @@ def test_real_mcp_schema_alias_and_normalized_result(monkeypatch):
     monkeypatch.setattr(bdbe_mcp, "query_metadata", lambda **kw: calls.append(kw) or {"results": [row()], "total": 1})
     async def run():
         async with Client(mcp) as client:
-            value = await client.call_tool("search_bdbe_metadata", {"term": "ngs", "genomeNext": "token"})
+            value = await client.call_tool("search_bdbe_metadata", {"db": "BIE", "term": "ngs", "genomeNext": "token"})
             assert value.data["items"][0]["sdi"] == "BIE-1"
     asyncio.run(run())
     assert calls[0]["genome_next"] == "token" and calls[0]["pagesize"] == 5
     assert calls[0]["language"] == "ch" and calls[0]["userid"] == "1"
+
+
+@pytest.mark.parametrize("arguments,filters", [
+    ({"db": "BIE"}, {"db": "BIE"}),
+    ({"db": "BIE", "term": None}, {"db": "BIE"}),
+    ({"db": "BIE", "term": ""}, {"db": "BIE"}),
+    ({"db": " BIE ", "term": " \t "}, {"db": "BIE"}),
+    ({"db": "BIE", "term": " ngs "}, {"db": "BIE", "term": "ngs"}),
+])
+def test_database_search_optional_keywords_reach_http_without_invented_filters(monkeypatch, arguments, filters):
+    calls, closed = [], []
+    response = SimpleNamespace(ok=True, json=lambda: {"results": [{"SDI": "record-1", "Title": "Example"}], "total": 1},
+        close=lambda: closed.append(True))
+    monkeypatch.setattr(backend, "_headers", lambda **kwargs: {})
+    monkeypatch.setattr(backend.requests, "get", lambda url, **kwargs: calls.append(kwargs) or response)
+
+    async def run():
+        async with Client(mcp) as client:
+            tool = next(tool for tool in await client.list_tools() if tool.name == "search_bdbe_metadata")
+            assert tool.inputSchema["required"] == ["db"]
+            assert "default" not in tool.inputSchema["properties"]["db"]
+            assert tool.meta["piflow"]["view_type"] == "table"
+            result = await client.call_tool(tool.name, {**arguments, "page": 2, "pagesize": 3})
+            assert result.data["items"][0]["db"] == filters["db"]
+            assert result.data["pagination"] == {"page": 2, "page_size": 3, "total": 1}
+    asyncio.run(run())
+    assert len(calls) == 1 and closed == [True]
+    assert calls[0]["params"] == {**filters, "page": 2, "pagesize": 3, "language": "ch", "userid": "1"}
+
+
+@pytest.mark.parametrize("arguments", [{}, {"term": "ngs"}, {"db": None}, {"db": ""}, {"db": " \t "}])
+def test_search_requires_a_database_before_http_dispatch(monkeypatch, arguments):
+    calls = []
+    monkeypatch.setattr(backend.requests, "get", lambda *args, **kwargs: calls.append(kwargs))
+
+    async def run():
+        async with Client(mcp) as client:
+            result = await client.call_tool("search_bdbe_metadata", arguments, raise_on_error=False)
+            assert result.is_error
+    asyncio.run(run())
+    with pytest.raises((ValueError, TypeError)):
+        backend.query_metadata(**arguments)
+    assert calls == []
 
 
 @pytest.mark.parametrize("sdi,expected", [(None, {}), ("", {}), (" ACT ", {"sdi": "ACT"})])
@@ -323,7 +366,7 @@ def test_raw_catalogue_contracts_and_scoped_agent_views():
             selected = backend.metadata_page({"results": [row(Accession="NC_000001.11")]})["items"][0]
             assert inputs(download, {}, selected)["dataids"] == ["NC_000001.11"]
             desc = profile(loaded["search_bdbe_metadata"])
-            search = SearchRun.create(desc.search, {"term": "ngs", "page": 1, "pagesize": 20}, ["ngs"])
+            search = SearchRun.create(desc.search, {"db": "BIE", "term": "ngs", "page": 1, "pagesize": 20}, ["ngs"])
             search.record({"items": records, "pagination": {"total": 2}}, desc.collection, "receipt")
             assert search.view()["unique_count"] == 2
         for agent, expected in [
