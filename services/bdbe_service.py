@@ -144,8 +144,8 @@ def _get_json(
 
 def query_metadata(
     *,
-    term: str,
-    db: str | None = None,
+    db: str,
+    term: str | None = None,
     page: int = 1,
     pagesize: int = 5,
     genome_next: str | None = None,
@@ -153,23 +153,24 @@ def query_metadata(
     userid: str = "1",
     sessionid: str | None = None,
 ) -> Any:
+    normalized_db = str(db or "").strip()
     normalized_term = str(term or "").strip()
-    if not normalized_term:
-        raise ValueError("term is required")
+    if not normalized_db:
+        raise ValueError("db is required")
     if page < 1:
         raise ValueError("page must be greater than or equal to 1")
     if not 1 <= pagesize <= 1000:
         raise ValueError("pagesize must be between 1 and 1000")
 
     params: dict[str, Any] = {
-        "term": normalized_term,
+        "db": normalized_db,
         "page": page,
         "pagesize": pagesize,
         "language": str(language or "ch").strip() or "ch",
         "userid": str(userid or "1").strip() or "1",
     }
-    if db:
-        params["db"] = db
+    if normalized_term:
+        params["term"] = normalized_term
     if genome_next:
         params["genomeNext"] = genome_next
     return _get_json("/bioservice/meta/query", params=params, sessionid=sessionid)

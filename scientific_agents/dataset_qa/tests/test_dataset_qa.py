@@ -720,8 +720,11 @@ def test_old_empty_events_are_skipped_without_stalling_replay(engine):
     ("deepseek", "deepseek-v4-flash", "https://api.deepseek.com/v1", {"thinking": {"type": "disabled"}}),
     ("openai", "glm-4.7", "https://open.bigmodel.cn/api/paas/v4", {"thinking": {"type": "disabled"}}),
     ("custom", "qwen/qwen3-32b", "https://openrouter.ai/api/v1", {"reasoning": {"enabled": False}}),
+    ("tiantoken", "gpt-6.1-sol", "https://api.tiantoken.com/v1", {"reasoning_effort": "low"}),
+    ("custom", "OpenAI/GPT-6.1-SOL", "https://relay.example/v1", {"reasoning_effort": "low"}),
+    ("custom", "openai/gpt-6.1-sol", "https://openrouter.ai/api/v1", {"reasoning": {"effort": "low"}}),
 ])
-def test_real_sdk_disables_thinking_in_stream_and_summary_requests(monkeypatch, provider, model, url, expected):
+def test_real_sdk_applies_reasoning_policy_in_stream_and_summary_requests(monkeypatch, provider, model, url, expected):
     from langchain_openai import ChatOpenAI
     requests = []
 
@@ -759,7 +762,8 @@ def test_real_sdk_disables_thinking_in_stream_and_summary_requests(monkeypatch, 
     assert len(requests[0]["tools"])==len(BUILTINS)
     assert requests[1]["stream"] and "tools" not in requests[1]
     assert "tool_choice" not in requests[1] and "tool_choice" not in requests[2]
-    assert all({k: body[k] for k in ("enable_thinking", "thinking", "reasoning", "extra_body") if k in body}==expected for body in requests)
+    assert all({k: body[k] for k in ("enable_thinking", "thinking", "reasoning", "reasoning_effort", "extra_body") if k in body}==expected for body in requests)
+    assert all(body["model"] == model for body in requests)
 
 
 def test_all_task_results_returned_even_when_more_than_recent_evidence(engine):

@@ -47,8 +47,8 @@ _SOURCE = [{"path": "/source", "test": "equals", "value": "BDBE"}]
         result={"kind": "metadata_candidates", "requires": [{"path": "/items"}]}),
 )
 async def search_bdbe_metadata(
-    term: Annotated[str, Field(min_length=1, max_length=500, description="在 BDBE 上查找生物信息元数据的关键词；先保留用户原词")],
-    db: Annotated[str, Field(max_length=200, description="BDBE 数据库标识，默认使用 BIE")] = "BIE",
+    db: Annotated[str, Field(min_length=1, max_length=200, description="必填的 BDBE 数据库标识；使用用户指定或数据库索引工具确认的值，不自行默认数据库")],
+    term: Annotated[str | None, Field(max_length=500, description="可选关键词；用户仅浏览指定数据库时省略，有关键词条件时保留用户原词")] = None,
     page: Annotated[int, Field(ge=1, description="页码，从 1 开始")] = 1,
     pagesize: Annotated[int, Field(ge=1, le=1000, description="每页数量，默认 5；按需分页，避免一次获取大量长文本")] = 5,
     genome_next: Annotated[str | None, Field(alias="genomeNext", max_length=200, description="上游明确提供的 Genome 聚合分页参数；通常省略，不自行生成")] = None,
@@ -58,11 +58,15 @@ async def search_bdbe_metadata(
 ) -> dict[str, Any]:
     """在 BDBE 检索元数据候选，返回 items 和 pagination，不读取实体文件。
 
+    db 必填；仅浏览数据库有哪些数据时，只传 db 并按需分页，不补造关键词。
+    同时提供 db 和 term 时，在指定数据库内按关键词检索。term 为空时不发送关键词条件。
+    数据库未明确时，先通过数据库索引信息定位；仍不能确定时请用户选择，不默认使用 BIE。
     items 保留 source、db、sdi、id、title、description、raw；存在真实 Accession 时才有 accessions。
     BDBE 记录可能是项目、序列或其他元数据，不一定是可下载数据集。total=null 表示总量未知。
     详情使用记录的 db 与 sdi；GenBank 下载使用真实 accessions，不能用 UID/SDI/CSTR 替代。
     本工具不执行分子结构相似度计算、性质区间筛选或文件格式导出。
     """
+    db = db.strip()
     log.info(
         "search_bdbe_metadata params=%s",
         {

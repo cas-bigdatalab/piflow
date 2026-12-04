@@ -15,7 +15,7 @@
 
 llm:
   provider: tiantoken
-  model: qwen3.5-plus
+  model: gpt-6.1-sol
   temperature: 0
 
 #llm:
