@@ -41,7 +41,7 @@ _SOURCE = [{"path": "/source", "test": "equals", "value": "BDBE"}]
 @mcp.tool(
     annotations={"title": "BDBE 数据检索", "readOnlyHint": True, "destructiveHint": False,
         "idempotentHint": True, "openWorldHint": True},
-    meta=_metadata("BDBE 数据检索", "search", "table", collection="/items", name_paths=["/title"],
+    meta=_metadata("BDBE 数据检索", "search", "detail", collection="/items", name_paths=["/title"],
         search={"query": "term", "page": "page", "page_size": "pagesize", "total": "/pagination/total",
             "identity": ["/source", "/db", "/id"], "identity_mode": "composite"},
         result={"kind": "metadata_candidates", "requires": [{"path": "/items"}]}),
@@ -63,7 +63,7 @@ async def search_bdbe_metadata(
     数据库未明确时，先通过数据库索引信息定位；仍不能确定时请用户选择，不默认使用 BIE。
     items 保留 source、db、sdi、id、title、description、raw；存在真实 Accession 时才有 accessions。
     BDBE 记录可能是项目、序列或其他元数据，不一定是可下载数据集。total=null 表示总量未知。
-    详情使用记录的 db 与 sdi；GenBank 下载使用真实 accessions，不能用 UID/SDI/CSTR 替代。
+    详情使用记录的 db 与 sdi；GenBank 下载把工具结果中的记录 id 传入 dataids，不另取其他标识替代。
     本工具不执行分子结构相似度计算、性质区间筛选或文件格式导出。
     """
     db = db.strip()
@@ -95,7 +95,7 @@ async def search_bdbe_metadata(
 @mcp.tool(
     annotations={"title": "BDBE 数据详情", "readOnlyHint": True, "destructiveHint": False,
         "idempotentHint": True, "openWorldHint": True},
-    meta=_metadata("BDBE 数据详情", "detail", "detail", atomic=True, object="/item", name_paths=["/title"],
+    meta=_metadata("BDBE 数据详情", "detail", "data", atomic=True, object="/item", name_paths=["/title"],
         bind={"db": ["/db"], "sdi": ["/sdi"]}, identity_paths=["/source", "/db"], input_checks=_SOURCE,
         result={"kind": "metadata_detail", "requires": [{"path": "/item"}],
             "unavailable_when": [{"path": "/item", "test": "equals", "value": None}],
@@ -127,7 +127,7 @@ async def get_bdbe_metadata_detail(
 @mcp.tool(
     annotations={"title": "BDBE 数据库索引信息", "readOnlyHint": True, "destructiveHint": False,
         "idempotentHint": True, "openWorldHint": True},
-    meta=_metadata("BDBE 数据库索引信息", "db_indexes", "table"),
+    meta=_metadata("BDBE 数据库索引信息", "db_indexes", "detail"),
 )
 async def get_bdbe_db_indexes(
     sdi: Annotated[str | None, Field(max_length=200, description="可选的数据库/SDI 标识；传入后仅查询该 SDI 对应的 Elasticsearch index，例如 ACT")] = None,
@@ -150,7 +150,7 @@ async def get_bdbe_db_indexes(
     annotations={"title": "BDBE GenBank 下载", "readOnlyHint": False, "destructiveHint": False,
         "idempotentHint": True, "openWorldHint": True},
     meta=_metadata("BDBE GenBank 下载", "download", "url", atomic=True, object="/resource", name_paths=["/name"],
-        bind={"dataids": ["/accessions"]}, input_checks=_SOURCE,
+        bind={"dataids": ["/id"]}, input_checks=_SOURCE,
         artifact={"path": "/resource", "kind": "file", "execution_context": True, "replay_safe": True},
         result={"kind": "file_artifact", "coverage": "/coverage", "requires": [{"path": "/resource/source_ref"},
             {"path": "/downloadUrl"}, {"path": "/resource/format", "test": "equals", "value": "gbff"},
@@ -160,15 +160,17 @@ async def download_bdbe_genbank(
     dataids: Annotated[
         Annotated[str, Field(min_length=1, max_length=10000)] |
         Annotated[list[Annotated[str, Field(min_length=1, max_length=500)]], Field(min_length=1, max_length=1000)],
-        Field(description="真实核酸序列 Accession，优先传字符串列表，也兼容英文逗号分隔；来自用户或 BDBE 记录 accessions，不用项目号/SDI/UID 代替")],
+        Field(description="BDBE 数据记录的 id；单条使用已选工具结果中的记录 id 原值，多个 ID 可传字符串列表，也兼容英文逗号分隔；也可使用用户明确提供的数据 ID，不另取 sdi、UID、CSTR 或 Accession 替代")],
     sessionid: Annotated[str | None, Field(max_length=500, description="上游明确提供的会话标识；通常省略")] = None,
     ctx: Context = None,
 ) -> dict[str, Any]:
-    """下载指定 Accession 的 GBFF 文件，返回 resource 和可直接访问的 downloadUrl。
+    """按 BDBE 工具结果中的记录 id 下载 GBFF 文件，返回 resource 和可直接访问的 downloadUrl。
 
     仅用于核酸序列 GenBank 下载，不是通用元数据导出或任意数据集下载。
     文件由服务端保存与校验，模型不处理文件内容或拼接地址。相同执行请求复用已完成文件。
     resource.kind=file；record_count 为实际完成的 GBFF 记录数，不以请求编号数量冒充。
+    status=ready 表示文件可下载；请求对象是否全部取得以 coverage 为准。
+    批量响应没有逐项覆盖证明时，coverage 为 unknown；仍交付文件并说明未确认范围，不宣称对象缺失或全部取得。
     """
     try:
         with _artifact_download_context():

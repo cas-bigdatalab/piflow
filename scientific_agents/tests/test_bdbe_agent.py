@@ -87,7 +87,7 @@ def test_new_index_tool_uses_existing_generic_execution_and_delivery(engine, mon
             assert_completed(service, sid, events[-1])
             card, = result_cards(events)
             assert card["data"]["items"] == (result if isinstance(result, list) else [result])
-            assert card["view_type"] == "table"
+            assert card["view_type"] == "detail"
             assert calls == [{"sdi": sdi, "sessionid": None}]
             assert len(dialogue.inputs) == 3
         finally:

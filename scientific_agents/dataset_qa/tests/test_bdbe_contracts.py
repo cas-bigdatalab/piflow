@@ -28,7 +28,7 @@ BDBE_CALLS = [
     ("search_bdbe_metadata", {"db": "BIE", "term": "ngs"}),
     ("get_bdbe_metadata_detail", {"db": "BIE", "sdi": "BIE-1"}),
     ("get_bdbe_db_indexes", {}),
-    ("download_bdbe_genbank", {"dataids": ["NC_000001"], "sessionid": None}),
+    ("download_bdbe_genbank", {"dataids": ["BIE-1"], "sessionid": None}),
 ]
 
 
@@ -168,7 +168,7 @@ def test_database_search_optional_keywords_reach_http_without_invented_filters(m
             tool = next(tool for tool in await client.list_tools() if tool.name == "search_bdbe_metadata")
             assert tool.inputSchema["required"] == ["db"]
             assert "default" not in tool.inputSchema["properties"]["db"]
-            assert tool.meta["piflow"]["view_type"] == "table"
+            assert tool.meta["piflow"]["view_type"] == "detail"
             result = await client.call_tool(tool.name, {**arguments, "page": 2, "pagesize": 3})
             assert result.data["items"][0]["db"] == filters["db"]
             assert result.data["pagination"] == {"page": 2, "page_size": 3, "total": 1}
@@ -361,10 +361,14 @@ def test_raw_catalogue_contracts_and_scoped_agent_views():
             assert not same_object_identity(detail, *records)
             with pytest.raises(QAError):
                 inputs(detail, {}, {**records[0], "source": "corpus"})
-            with pytest.raises(QAError):
-                inputs(download, {}, records[0])
-            selected = backend.metadata_page({"results": [row(Accession="NC_000001.11")]})["items"][0]
-            assert inputs(download, {}, selected)["dataids"] == ["NC_000001.11"]
+            assert inputs(download, {}, records[0])["dataids"] == "BIE-1"
+            selected = backend.metadata_page({"results": [row(UID=44, Accession="NC_000001.11")]})["items"][0]
+            assert inputs(download, {}, selected)["dataids"] == selected["id"] == "BIE-1"
+            # The output record ID is authoritative even when other fields differ.
+            assert inputs(download, {}, {**selected, "id": "data-17"})["dataids"] == "data-17"
+            for missing in ({**selected, "id": None}, {**selected, "source": "corpus"}):
+                with pytest.raises(QAError):
+                    inputs(download, {}, missing)
             desc = profile(loaded["search_bdbe_metadata"])
             search = SearchRun.create(desc.search, {"db": "BIE", "term": "ngs", "page": 1, "pagesize": 20}, ["ngs"])
             search.record({"items": records, "pagination": {"total": 2}}, desc.collection, "receipt")

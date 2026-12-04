@@ -45,7 +45,7 @@ def upstream(monkeypatch):
 
 
 def args():
-    return {"dataids": ["NC_000001"], "sessionid": None}
+    return {"dataids": ["data-17"], "sessionid": None}
 
 
 def download(*, user="alice", request="one"):
@@ -55,6 +55,8 @@ def download(*, user="alice", request="one"):
 
 def test_genbank_download_replay_range_and_links(files, upstream, download_client):
     first = download()
+    assert upstream.calls[0]["dataids"] == "data-17"
+    assert first["coverage"] == {"state": "complete", "requested_count": 1, "matched_count": 1}
     assert first["resource"]["kind"] == "file"
     assert first["resource"]["record_count"] == 1
     assert first["resource"]["size_bytes"] == len(GBFF)
@@ -80,6 +82,20 @@ def test_concurrent_same_operation_is_downloaded_once_and_users_are_isolated(fil
     assert len(upstream.calls) == 2
 
 
+def test_new_download_does_not_replay_old_accession_coverage(files, upstream, download_client):
+    def previous(path, checkpoint, limit):
+        path.write_bytes(GBFF)
+        return {"name": "previous.gbff", "format": "gbff",
+            "coverage": {"state": "partial", "requested_count": 1, "matched_count": 0, "missing": ["data-17"]}}
+    execution = execution_metadata("alice", "one", args(), 120, secret=SECRET)["piflow_execution"]
+    old = publish_file(execution, args(), "bdbe.genbank", previous)
+    current = download()
+    assert current["coverage"]["state"] == "complete" and len(upstream.calls) == 1
+    assert current["resource"]["source_ref"] != old["resource"]["source_ref"]
+    assert download_client.get(old["downloadUrl"]).content == GBFF
+    assert download()["resource"] == current["resource"] and len(upstream.calls) == 1
+
+
 @pytest.mark.parametrize("body,media", [(b"", "text/plain"), (b"<html>login</html>", "text/html"),
     (b'{"error":"not available"}', "application/json"), (GBFF[:-4], "text/plain"),
     (GBFF+b"LOCUS next", "application/octet-stream"),
@@ -94,7 +110,24 @@ def test_incomplete_or_non_file_results_are_not_published(files, upstream, body,
 
 def test_record_count_is_measured_not_number_requested(files, upstream):
     upstream.body = GBFF+GBFF.replace(b"EXAMPLE", b"SECOND").replace(b"ORIGIN", b"            LOCUS in a description\nORIGIN")
-    assert download()["resource"]["record_count"] == 2
+    value = download()
+    assert value["resource"]["record_count"] == 2
+    assert value["coverage"] == {"state": "complete", "requested_count": 1, "matched_count": 1}
+
+
+@pytest.mark.parametrize("dataids,expected", [
+    (" 00017 ", "00017"), (["data-A", "data-a", "data-A"], "data-A,data-a"),
+    (" data.2, data.3, data.2 ", "data.2,data.3"), ([" data-17 ", ""], "data-17"),
+])
+def test_download_ids_keep_opaque_values_at_http_boundary(monkeypatch, dataids, expected):
+    calls, closed = [], []
+    response = SimpleNamespace(ok=True, iter_content=lambda **kwargs: iter([GBFF]), close=lambda: closed.append(True))
+    monkeypatch.setattr(backend, "_headers", lambda **kwargs: {})
+    monkeypatch.setattr(backend.requests, "get", lambda url, **kwargs: calls.append(kwargs) or response)
+    with backend.stream_genbank(dataids=dataids) as (_, chunks):
+        assert b"".join(chunks) == GBFF
+    assert len(calls) == 1 and calls[0]["params"] == {"dataids": expected}
+    assert closed == [True]
 
 
 def test_untrusted_execution_cannot_download_or_publish(files, upstream):

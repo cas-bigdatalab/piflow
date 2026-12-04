@@ -213,17 +213,17 @@ def _normalize_dataids(dataids: str | list[str]) -> str:
     elif isinstance(dataids, list) and all(isinstance(item, str) for item in dataids):
         values = [item.strip() for item in dataids]
     else:
-        raise ValueError("dataids must contain Accession strings")
+        raise ValueError("dataids must contain BDBE data ID strings")
     values = list(dict.fromkeys(item for item in values if item))
     if any(len(item)>500 or "," in item or any(c.isspace() for c in item) for item in values):
-        raise ValueError("dataids must contain separate Accession identifiers")
+        raise ValueError("dataids must contain separate BDBE data IDs")
     max_ids = get_settings().bdbe.max_download_ids
     if not values:
         raise ValueError("dataids is required")
     if max_ids <= 0:
         raise ValueError("settings.bdbe.max_download_ids must be positive")
     if len(values) > max_ids:
-        raise ValueError(f"dataids cannot contain more than {max_ids} accessions")
+        raise ValueError(f"dataids cannot contain more than {max_ids} data IDs")
     return ",".join(values)
 
 
@@ -373,29 +373,9 @@ def download_genbank_file(dataids, sessionid=None, *, execution=None):
     arguments = {"dataids": dataids, "sessionid": sessionid}
     def produce(path, checkpoint, max_bytes):
         size, records, in_record, pending = 0, 0, False, b""
-        requested = {value.casefold(): value for value in normalized.split(",")}
-        versioned_bases = {key.rsplit(".", 1)[0] for key in requested
-            if "." in key and key.rsplit(".", 1)[1].isdigit()}
-        matched, record_ids, uncertain = set(), set(), False
-        header, identified, version, needs_version, accession_line = False, False, False, False, False
-
-        def identities(values, *, versioned=False):
-            nonlocal identified, version, needs_version
-            identified = identified or bool(values)
-            version = version or (versioned and bool(values))
-            for value in values:
-                key = value.decode("ascii", errors="replace").casefold()
-                needs_version |= key in versioned_bases
-                base, sep, suffix = key.rpartition(".")
-                if key in requested and (versioned or not (sep and suffix.isdigit())):
-                    record_ids.add(key)
-                # An unversioned accession accepts a proven version of itself;
-                # a requested version requires its exact VERSION header.
-                if versioned and sep and suffix.isdigit() and base in requested:
-                    record_ids.add(base)
 
         def consume(line):
-            nonlocal in_record, records, uncertain, header, identified, version, needs_version, accession_line
+            nonlocal in_record, records
             if not line.strip():
                 return
             locus = line.startswith((b"LOCUS ", b"LOCUS\t"))
@@ -403,28 +383,11 @@ def download_genbank_file(dataids, sessionid=None, *, execution=None):
                 if not locus:
                     raise BdbeUpstreamError("BDBE returned non-GBFF content outside a record")
                 in_record = True
-                header, identified, version = True, False, False
-                needs_version, accession_line = False, False
-                record_ids.clear()
             elif locus:
                 raise BdbeUpstreamError("BDBE returned an unterminated GBFF record")
             elif line.strip() == b"//":
                 records += 1
-                matched.update(record_ids)
-                uncertain |= not identified or (needs_version and not version)
                 in_record = False
-            elif header:
-                field = line[:12].strip()
-                if field == b"ACCESSION" or (not field and accession_line):
-                    identities(line[12:].split())
-                    accession_line = True
-                elif field == b"VERSION":
-                    identities(line[12:].split()[:1], versioned=True)
-                    accession_line = False
-                elif field in {b"FEATURES", b"ORIGIN", b"CONTIG"}:
-                    header = False
-                else:
-                    accession_line = False
         with stream_genbank(dataids=normalized, sessionid=sessionid) as (response, chunks):
             media = response.headers.get("content-type", "application/octet-stream").split(";", 1)[0].strip().lower()
             if media in {"application/json", "text/html"}:
@@ -448,11 +411,15 @@ def download_genbank_file(dataids, sessionid=None, *, execution=None):
                 consume(pending)
         if not records or in_record:
             raise BdbeUpstreamError("BDBE did not return a complete GBFF file")
-        unmatched = [value for key, value in requested.items() if key not in matched]
-        coverage = {"state": "complete" if not unmatched else "unknown" if uncertain else "partial",
-            "requested_count": len(requested), "matched_count": len(matched)}
-        if unmatched:
-            coverage["unverified" if uncertain else "missing"] = unmatched
+        requested = normalized.split(",")
+        # A valid response to one data ID identifies its requested source. GBFF
+        # Accessions and record counts cannot establish coverage of opaque IDs
+        # in a batch, for which no per-ID completion evidence is available.
+        single = len(requested) == 1
+        coverage = {"state": "complete" if single else "unknown",
+            "requested_count": len(requested), "matched_count": 1 if single else 0}
+        if not single:
+            coverage["unverified"] = requested
         return {"name": name, "format": "gbff", "media_type": media,
-            "record_count": records, "query": {"dataids": normalized.split(",")}, "coverage": coverage}
-    return publish_file(execution, arguments, "bdbe.genbank", produce)
+            "record_count": records, "query": {"dataids": requested}, "coverage": coverage}
+    return publish_file(execution, arguments, "bdbe.genbank.v2", produce)

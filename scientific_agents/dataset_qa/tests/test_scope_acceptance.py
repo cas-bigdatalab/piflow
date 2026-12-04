@@ -14,6 +14,7 @@ from ..operations import Operations
 from ..planning import outcome_status
 from ..search import SearchProfile, SearchRun
 from ..service import DatasetQA
+from .assertions import assert_completed
 from .test_dataset_qa import action, collect, engine, load, remote, result_cards, session
 from .test_decisions import BareDialogue, goals, payload, seed, text
 from .test_independent_outcomes import native, read_backend
@@ -134,42 +135,65 @@ def test_direct_search_uses_declared_quantity_without_a_plan(engine):
 
 
 @pytest.mark.parametrize("body,requested,state,matched", [
-    (GBFF, ["NC_000001", "NC_000002"], "partial", 1),
-    (GBFF + GBFF, ["NC_000001", "NC_000002"], "partial", 1),
-    (GBFF + GBFF.replace(b"NC_000001", b"NC_000002"), ["NC_000001", "NC_000002"], "complete", 2),
-    (GBFF.replace(b"ACCESSION   NC_000001\n", b""), ["NC_000001"], "unknown", 0),
-    (GBFF, ["NC_000001.2"], "unknown", 0),
-    (GBFF.replace(b"ORIGIN", b"VERSION\nORIGIN"), ["NC_000001.2"], "unknown", 0),
-    (GBFF.replace(b"ORIGIN", b"VERSION     NC_000001.2\nORIGIN"), ["NC_000001.2"], "complete", 1),
-    (GBFF.replace(b"ORIGIN", b"VERSION     NC_000001.3\nORIGIN"), ["NC_000001.2"], "partial", 0),
-    (GBFF.replace(b"ORIGIN", b"            NC_000002\nORIGIN"), ["NC_000002"], "complete", 1),
+    (GBFF, ["data-17"], "complete", 1),
+    (GBFF.replace(b"ACCESSION   NC_000001\n", b""), ["data-17"], "complete", 1),
+    (GBFF.replace(b"ORIGIN", b"VERSION     NC_000001.3\nORIGIN"), ["data.2"], "complete", 1),
+    (GBFF, ["data-17", "data-18"], "unknown", 0),
+    (GBFF + GBFF, ["data-17", "data-18"], "unknown", 0),
+    (GBFF + GBFF.replace(b"NC_000001", b"NC_000002"), ["data-17", "data-18"], "unknown", 0),
+    (GBFF + GBFF.replace(b"NC_000001", b"NC_000002"), ["NC_000001", "NC_000002"], "unknown", 0),
 ])
-def test_file_coverage_uses_identities_not_record_count(files, upstream, body, requested, state, matched):
+def test_file_coverage_does_not_equate_data_ids_with_accessions_or_record_count(files, upstream, body, requested, state, matched):
     upstream.body = body
     args = {"dataids": requested, "sessionid": None}
     execution = execution_metadata("alice", "batch", args, 120, secret=SECRET)["piflow_execution"]
     value = download_genbank_file(**args, execution=execution)
     assert value["coverage"]["state"] == state and value["coverage"]["matched_count"] == matched
+    assert "missing" not in value["coverage"]
+    if state == "unknown":
+        assert value["coverage"]["unverified"] == requested
     assert value["resource"]["size_bytes"] == len(body)
     assert download_genbank_file(**args, execution=execution)["coverage"] == value["coverage"]
     assert len(upstream.calls) == 1
 
 
-def test_partial_batch_remains_downloadable_without_full_success(engine, files, upstream, download_client):
+@pytest.mark.parametrize("planned", [False, True])
+@pytest.mark.parametrize("requested", [["data-17"], ["data-17", "data-18"]])
+def test_direct_and_planned_downloads_share_coverage_and_deliver_usable_files(
+        engine, files, upstream, download_client, planned, requested):
     async def run():
-        dialogue = BareDialogue(remote("download_bdbe_genbank", dataids=["NC_000001", "NC_000002"],
-            **{TASK: {"complete_request": True, "operation": "download", "output_format": "gbff"}}), text())
+        if planned:
+            spec = {"outcomes": [{"key": "file", "description": "Requested GenBank file", "kind": "file_artifact"}],
+                "steps": [{"key": "download", "tool": "download_bdbe_genbank", "arguments": {"dataids": requested},
+                    "operation": "download", "output_format": "gbff", "produces": ["file"]}]}
+            dialogue = BareDialogue(action("remember", plan=spec), approve, text())
+        else:
+            dialogue = BareDialogue(remote("download_bdbe_genbank", dataids=requested,
+                **{TASK: {"complete_request": True, "operation": "download", "output_format": "gbff"}}), text())
         service = DatasetQA(engine, dialogue, MCPGateway({"piflow-corpus": Server(mcp)}), agent_profile=BDBE_PROFILE)
         try:
-            events = await collect(service, session(service), "从 BDBE 下载 NC_000001、NC_000002 的 GenBank 文件")
-            assert events[-1]["status"] == "COMPLETED" and events[-1]["outcome"] == "partial"
+            sid = session(service)
+            events = await collect(service, sid, "从 BDBE 下载数据 ID " + "、".join(requested) + " 的 GenBank 文件")
+            assert events[-1]["status"] == "COMPLETED"
+            partial = len(requested) > 1
+            assert (events[-1].get("outcome") == "partial") is partial
+            if not partial:
+                assert_completed(service, sid, events[-1])
+            saved = payload(service, sid, events)
+            receipt, = saved["operations"][0]["attempts"]
+            assert receipt["acceptance"] == ("incomplete" if partial else "accepted")
+            assert len(result_cards(events)) == 1
             artifact, = service.artifacts.recent("alice")
             manifest = service.artifacts.get("alice", artifact["handle"])
             response = download_client.get(manifest["resource"]["downloadUrl"])
             assert response.status_code == 200 and response.content == GBFF
-            assert manifest["provenance"]["coverage"]["missing"] == ["NC_000002"] and len(upstream.calls) == 1
+            coverage = manifest["provenance"]["coverage"]
+            assert coverage["state"] == ("unknown" if partial else "complete")
+            assert "missing" not in coverage and len(upstream.calls) == 1
+            assert upstream.calls[0]["dataids"] == ",".join(requested)
             answer = "".join(event.get("text", "") for event in events)
-            assert "已确认包含 1 个" in answer and "NC_000002" in answer
+            if partial:
+                assert "是否包含在文件中暂时无法确认" in answer and "本次未返回" not in answer
         finally:
             await service.close()
     asyncio.run(run())
