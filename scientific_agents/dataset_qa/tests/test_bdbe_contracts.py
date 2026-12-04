@@ -24,11 +24,10 @@ from ..search import SearchRun
 from .test_file_pipeline import files, SECRET
 
 
-BDBE_CALLS = [
+BDBE_HTTP_CALLS = [
     ("search_bdbe_metadata", {"db": "BIE", "term": "ngs"}),
     ("get_bdbe_metadata_detail", {"db": "BIE", "sdi": "BIE-1"}),
     ("get_bdbe_db_indexes", {}),
-    ("download_bdbe_genbank", {"dataids": ["BIE-1"], "sessionid": None}),
 ]
 
 
@@ -214,7 +213,7 @@ def test_database_index_transport_preserves_filters_cookies_and_raw_shape(monkey
     assert "private-test-session" not in str(arguments["params"])
 
 
-@pytest.mark.parametrize("tool_name,arguments", BDBE_CALLS)
+@pytest.mark.parametrize("tool_name,arguments", BDBE_HTTP_CALLS)
 @pytest.mark.parametrize("status,code,header", [
     (400, "invalid_parameters", None), (401, "authentication_required", None),
     (403, "permission_denied", None), (429, "upstream_unavailable", "6"),
@@ -247,7 +246,7 @@ def test_mcp_http_errors_preserve_status_and_retry_header(files, monkeypatch, to
     assert closed == [True] and not files.writes
 
 
-@pytest.mark.parametrize("tool_name,arguments", BDBE_CALLS)
+@pytest.mark.parametrize("tool_name,arguments", BDBE_HTTP_CALLS)
 @pytest.mark.parametrize("failure,code", [
     (requests.ConnectTimeout, "upstream_unavailable"), (requests.ReadTimeout, "upstream_unavailable"),
     (requests.ConnectionError, "upstream_unavailable"), (requests.exceptions.InvalidURL, "tool_failed"),
@@ -271,9 +270,6 @@ def test_mcp_transport_errors_use_the_typed_cause(files, monkeypatch, tool_name,
     assert not files.writes
 
 
-@pytest.mark.parametrize("tool_name,arguments", [
-    ("get_bdbe_db_indexes", {"sdi": "ACT"}), ("download_bdbe_genbank", {"dataids": "record-1"}),
-])
 @pytest.mark.parametrize("failure,header,budget,recover,count,expected_wait", [
     (401, None, 120, False, 1, []), (403, None, 120, False, 1, []),
     (429, "6", 120, True, 2, [6]), (429, "60", 2, False, 1, []),
@@ -281,8 +277,9 @@ def test_mcp_transport_errors_use_the_typed_cause(files, monkeypatch, tool_name,
     (requests.ReadTimeout, None, 120, False, 2, []),
     (requests.exceptions.InvalidURL, None, 120, False, 1, []),
 ])
-def test_http_to_runtime_retry_is_bounded_and_respects_wait(
-        monkeypatch, tool_name, arguments, failure, header, budget, recover, count, expected_wait):
+def test_index_http_to_runtime_retry_is_bounded_and_respects_wait(
+        monkeypatch, failure, header, budget, recover, count, expected_wait):
+    arguments = {"sdi": "ACT"}
     calls, waits, closed = [], [], []
     def request(*args, **kwargs):
         calls.append(kwargs)
@@ -309,13 +306,10 @@ def test_http_to_runtime_retry_is_bounded_and_respects_wait(
             limits=Limits(timeout=budget, retry_delay=0))
         async with gateway.session() as tools:
             await tools.load("piflow-corpus", group="bdbe")
-            tool = next(tool for tool in tools.loaded.values() if tool.name == tool_name)
+            tool = next(tool for tool in tools.loaded.values() if tool.name == "get_bdbe_db_indexes")
             if recover:
                 _, result = await tools.call(tool.alias, arguments)
-                if tool_name == "get_bdbe_db_indexes":
-                    assert result.data == {"ACT": "index-a"}
-                else:
-                    assert result.data["download_url"] == "https://bdbe.cn/bioservice/nuc/genbank?dataids=record-1"
+                assert result.data == {"ACT": "index-a"}
             else:
                 with pytest.raises(QAError) as caught:
                     await tools.call(tool.alias, arguments)
@@ -325,10 +319,7 @@ def test_http_to_runtime_retry_is_bounded_and_respects_wait(
             assert len(calls) == count
             assert len(closed) == (count if isinstance(failure, int) else int(recover))
             assert [delay for delay in waits if delay] == expected_wait
-            if tool_name == "get_bdbe_db_indexes":
-                assert all(call["params"] == arguments for call in calls)
-            else:
-                assert all(call["stream"] is True for call in calls)
+            assert all(call["params"] == arguments for call in calls)
     asyncio.run(run())
 
 

@@ -2,8 +2,8 @@
 
 The service owns upstream authentication and transport details. Callers should
 never pass an AccessKey; it is read from the configured environment variable
-and added as the ``X-AK`` header for metadata requests. GenBank links use the
-public browser endpoint without metadata API credentials.
+and added as the ``X-AK`` header for metadata requests. GenBank links are built
+locally for the public browser endpoint, without an upstream request.
 """
 
 from __future__ import annotations
@@ -229,30 +229,12 @@ def build_genbank_url(*, dataids: str | list[str]) -> str:
     return "https://bdbe.cn/bioservice/nuc/genbank?" + urlencode({"dataids": _normalize_dataids(dataids)})
 
 
-def get_genbank_download_link(dataids: str | list[str], sessionid: str | None = None) -> dict[str, Any]:
-    """Check the public endpoint's status without reading or storing its body."""
+def get_genbank_download_link(dataids: str | list[str]) -> dict[str, Any]:
+    """Build a download entry locally; ready means generated, not verified."""
     normalized = _normalize_dataids(dataids)
     url = build_genbank_url(dataids=normalized)
-    try:
-        response = requests.get(
-            url,
-            headers={"Accept": "application/octet-stream, application/json"},
-            cookies=_cookies(sessionid),
-            timeout=_timeout(),
-            stream=True,
-        )
-    except requests.RequestException as exc:
-        log.warning("BDBE GenBank request failed error=%s", exc)
-        raise BdbeUpstreamError("BDBE GenBank request failed") from exc
-
-    try:
-        if not 200 <= response.status_code < 300:
-            raise BdbeUpstreamError(f"BDBE GenBank endpoint returned status {response.status_code}",
-                status_code=response.status_code, retry_after=response.headers.get("Retry-After"))
-        return {"status": "ready", "name": "BDBE GenBank 下载入口", "format": "gbff",
-            "download_url": url, "downloadUrl": url, "query": {"dataids": normalized.split(",")}}
-    finally:
-        response.close()
+    return {"status": "ready", "name": "BDBE GenBank 下载入口", "format": "gbff",
+        "download_url": url, "downloadUrl": url, "query": {"dataids": normalized.split(",")}}
 
 
 def _checked_payload(value):

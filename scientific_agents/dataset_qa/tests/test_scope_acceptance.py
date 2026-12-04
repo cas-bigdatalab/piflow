@@ -164,13 +164,13 @@ def test_direct_and_planned_download_entries_share_acceptance(engine, files, ups
             card, = result_cards(events)
             value = card["data"]["items"][0]
             assert value["query"]["dataids"] == requested
-            assert value["download_url"] == value["downloadUrl"] == upstream.calls[0]["url"]
+            assert value["download_url"] == value["downloadUrl"]
             assert not {"resource", "coverage"} & value.keys()
             assert not service.artifacts.recent("alice") and not files.writes
-            assert len(upstream.calls) == 1 and upstream.closed == [True]
+            assert not upstream.calls
             answer = "".join(event.get("text", "") for event in events)
             assert answer.count(value["download_url"]) == 1
-            assert await collect(service, sid, request) == events and len(upstream.calls) == 1
+            assert await collect(service, sid, request) == events and not upstream.calls
         finally:
             await service.close()
     asyncio.run(run())

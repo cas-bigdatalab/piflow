@@ -160,17 +160,16 @@ async def download_bdbe_genbank(
         Field(description="BDBE 数据记录的 id；单条使用已选工具结果中的记录 id 原值，多个 ID 可传字符串列表，也兼容英文逗号分隔；也可使用用户明确提供的数据 ID，不另取 sdi、UID、CSTR 或 Accession 替代")],
     sessionid: Annotated[str | None, Field(max_length=500, description="上游明确提供的会话标识；通常省略")] = None,
 ) -> dict[str, Any]:
-    """按 BDBE 工具结果中的记录 id 检查 GenBank 下载接口，返回源站下载链接。
+    """按 BDBE 工具结果中的记录 id 在本地生成并返回源站 GenBank 下载链接。
 
     仅用于核酸序列 GenBank 下载，不是通用元数据导出或任意数据集下载。
-    程序编码 id 并检查源站接口；HTTP 2xx 即返回 download_url，downloadUrl 为同一链接的兼容字段。
-    不读取、校验或保存文件正文，空响应也可返回链接；不需要平台文件存储配置。
-    status=ready 仅表示接口检查通过并已提供链接；format 描述下载入口的目标格式。
-    向用户说明已提供下载入口，不宣称文件已下载、保存、验证或批量对象已全部取得。
+    程序编码 id 后直接返回 download_url，downloadUrl 为同一链接的兼容字段，不请求源站接口。
+    不检查网络连通性、不读取或保存文件；实际下载由用户浏览器访问源站完成。
+    sessionid 仅保留输入兼容，不用于生成链接，也不会放入 URL。
+    status=ready 仅表示下载链接已生成；format 描述下载入口的目标格式。
+    向用户说明已生成下载链接，不宣称接口检查通过、文件已下载保存或批量对象已全部取得。
     """
     try:
-        return await anyio.to_thread.run_sync(partial(get_genbank_download_link, dataids, sessionid))
-    except BdbeUpstreamError as exc:
-        return _upstream_tool_error(exc)
+        return get_genbank_download_link(dataids)
     except ValueError as exc:
         raise ToolError(str(exc)) from exc
