@@ -6,14 +6,17 @@ import logging
 from typing import Annotated, Any
 
 import anyio
+from fastmcp import Context
 from fastmcp.exceptions import ToolError
 from pydantic import Field
 
-from services.bdbe_service import (BdbeUpstreamError, get_genbank_download_link,
-    get_db_indexes, get_metadata_detail, metadata_detail, metadata_page,
-    query_metadata)
-from mcp_servers.corpus_mcp import mcp
+from services.bdbe_service import (BdbeEmptyResult, BdbeUpstreamError,
+    download_genbank_file, get_db_indexes, get_metadata_detail, metadata_detail,
+    metadata_page, query_metadata)
+from mcp_servers.corpus_mcp import (_artifact_download_context, _artifact_error,
+    _execution_context, mcp)
 from mcp_servers.errors import http_error, upstream_error
+from scientific_agents.dataset_qa.artifact_storage import ArtifactStorageError
 
 
 log = logging.getLogger("flow.bdbe_mcp")
@@ -145,32 +148,50 @@ async def get_bdbe_db_indexes(
 
 
 @mcp.tool(
-    annotations={"title": "BDBE GenBank 下载", "readOnlyHint": True, "destructiveHint": False,
+    annotations={"title": "BDBE GenBank 下载", "readOnlyHint": False, "destructiveHint": False,
         "idempotentHint": True, "openWorldHint": True},
     meta=_metadata("BDBE GenBank 下载", "download", "url", atomic=True,
         bind={"dataids": ["/id"]}, input_checks=_SOURCE,
-        result={"kind": "download_link", "format_path": "/format", "requires": [
-            {"path": "/status", "test": "equals", "value": "ready"}, {"path": "/download_url"},
-            {"path": "/format", "test": "equals", "value": "gbff"}]}),
+        artifact={"path": "/resource", "kind": "file", "execution_context": True, "replay_safe": True},
+        result={"kind": "file_artifact", "requires": [
+            {"path": "/resource/source_ref"}, {"path": "/downloadUrl"},
+            {"path": "/resource/format", "test": "equals", "value": "gbff"}],
+            "unavailable_when": [{"path": "/status", "test": "equals", "value": "empty"}]}),
 )
 async def download_bdbe_genbank(
+    ctx: Context,
     dataids: Annotated[
         Annotated[str, Field(min_length=1, max_length=10000)] |
         Annotated[list[Annotated[str, Field(min_length=1, max_length=500)]], Field(min_length=1, max_length=1000)],
         Field(description="BDBE 数据记录的 id；单条使用已选工具结果中的记录 id 原值，多个 ID 可传字符串列表，也兼容英文逗号分隔；也可使用用户明确提供的数据 ID，不另取 sdi、UID、CSTR 或 Accession 替代")],
     sessionid: Annotated[str | None, Field(max_length=500, description="上游明确提供的会话标识；通常省略")] = None,
 ) -> dict[str, Any]:
-    """按 BDBE 工具结果中的记录 id 检查 GenBank 下载接口，返回源站下载链接。
+    """下载并保存 BDBE GenBank 文件，返回 MCP artifact 下载链接。
 
     仅用于核酸序列 GenBank 下载，不是通用元数据导出或任意数据集下载。
-    程序编码 id 并检查源站接口；HTTP 2xx 即返回 download_url，downloadUrl 为同一链接的兼容字段。
-    不读取、校验或保存文件正文，空响应也可返回链接；不需要平台文件存储配置。
-    status=ready 仅表示接口检查通过并已提供链接；format 描述下载入口的目标格式。
-    向用户说明已提供下载入口，不宣称文件已下载、保存、验证或批量对象已全部取得。
+    文件由服务端流式下载并保存到受保护的 artifact 存储，返回本服务生成的 downloadUrl。
+    同一执行请求可复用已发布文件；不向调用方暴露 BDBE 源站的会话信息。
     """
     try:
-        return await anyio.to_thread.run_sync(partial(get_genbank_download_link, dataids, sessionid))
+        with _artifact_download_context():
+            return await anyio.to_thread.run_sync(partial(
+                download_genbank_file,
+                dataids,
+                sessionid,
+                execution=_execution_context(ctx),
+            ))
+    except BdbeEmptyResult as exc:
+        return {
+            "status": "empty",
+            "name": "BDBE GenBank 下载结果",
+            "format": "gbff",
+            "message": "上游未返回文件内容，未生成下载链接。",
+            "query": {"dataids": exc.dataids},
+        }
     except BdbeUpstreamError as exc:
         return _upstream_tool_error(exc)
+    except (ArtifactStorageError, OSError) as exc:
+        log.warning("BDBE GenBank artifact unavailable", exc_info=True)
+        return _artifact_error(exc)
     except ValueError as exc:
         raise ToolError(str(exc)) from exc

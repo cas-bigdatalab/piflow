@@ -12,7 +12,8 @@ import json
 import logging
 import os
 import re
-from typing import Any
+from pathlib import Path
+from typing import Any, Callable
 from urllib.parse import urlencode
 
 import requests
@@ -29,6 +30,14 @@ class BdbeUpstreamError(RuntimeError):
         super().__init__(message)
         self.status_code = status_code
         self.retry_after = retry_after
+
+
+class BdbeEmptyResult(BdbeUpstreamError):
+    """The upstream request succeeded but returned no file bytes."""
+
+    def __init__(self, dataids: list[str]):
+        super().__init__("BDBE GenBank endpoint returned an empty file")
+        self.dataids = dataids
 
 
 def _base_url() -> str:
@@ -253,6 +262,60 @@ def get_genbank_download_link(dataids: str | list[str], sessionid: str | None = 
             "download_url": url, "downloadUrl": url, "query": {"dataids": normalized.split(",")}}
     finally:
         response.close()
+
+
+def download_genbank_file(dataids: str | list[str], sessionid: str | None = None, *, execution=None) -> dict[str, Any]:
+    """Download and publish the BDBE GBFF response as a local artifact."""
+    from scientific_agents.dataset_qa.file_publication import publish_file
+
+    normalized = _normalize_dataids(dataids)
+    arguments = {"dataids": dataids, "sessionid": sessionid}
+
+    def produce(path: Path, checkpoint: Callable[[], None], max_bytes: int) -> dict[str, Any]:
+        url = build_genbank_url(dataids=normalized)
+        try:
+            response = requests.get(
+                url,
+                headers={"Accept": "application/octet-stream, application/json"},
+                cookies=_cookies(sessionid),
+                timeout=_timeout(download=True),
+                stream=True,
+            )
+        except requests.RequestException as exc:
+            log.warning("BDBE GenBank download failed error=%s", exc)
+            raise BdbeUpstreamError("BDBE GenBank download failed") from exc
+
+        try:
+            if not 200 <= response.status_code < 300:
+                raise BdbeUpstreamError(
+                    f"BDBE GenBank endpoint returned status {response.status_code}",
+                    status_code=response.status_code,
+                    retry_after=response.headers.get("Retry-After"),
+                )
+            size = 0
+            with path.open("wb") as output:
+                for chunk in response.iter_content(chunk_size=1024 * 1024):
+                    checkpoint()
+                    if not chunk:
+                        continue
+                    size += len(chunk)
+                    if size > max_bytes:
+                        raise ValueError("BDBE GenBank file exceeds the artifact size limit")
+                    output.write(chunk)
+            if size == 0:
+                raise BdbeEmptyResult(normalized.split(","))
+            return {
+                "name": "nuccore_result.gbff",
+                "format": "gbff",
+                "media_type": "application/octet-stream",
+                "query": {"dataids": normalized.split(",")},
+            }
+        except requests.RequestException as exc:
+            raise BdbeUpstreamError("BDBE GenBank stream interrupted") from exc
+        finally:
+            response.close()
+
+    return publish_file(execution, arguments, "bdbe.genbank", produce)
 
 
 def _checked_payload(value):
