@@ -1,7 +1,9 @@
 """Shared QA runtime integration: source-backed follow-ups, no custom planner."""
 import asyncio
 from types import SimpleNamespace
+from urllib.parse import parse_qs, urlsplit
 
+import httpx
 import pytest
 
 from mcp_servers import bdbe_mcp
@@ -12,8 +14,10 @@ from ...bdbe.profile import PROFILE as BDBE_PROFILE
 from ..capabilities import TASK
 from ..contracts import Server
 from ..mcp import MCPGateway
+from ..responses import delivery_links
 from ..service import DatasetQA
 from .assertions import assert_completed
+from .test_artifact_download_origin import http_mcp
 from .test_bdbe_contracts import row
 from .test_bdbe_files import upstream
 from .test_dataset_qa import action, collect, engine, remote, result_cards, session
@@ -55,12 +59,14 @@ def test_search_detail_download_followups_with_real_mcp(engine, files, upstream,
             assert_completed(service, sid, third[-1])
             assert result_cards(third)
             link = result_cards(third)[0]["data"]["items"][0]
-            assert link["download_url"] == "https://bdbe.cn/bioservice/nuc/genbank?dataids=BIE-1"
-            assert not service.artifacts.recent("alice") and not files.writes
+            assert link["downloadUrl"].startswith("https://testserver/api/piflow/v1/mcp/artifacts/")
+            assert link["resource"]["kind"] == "file"
+            assert len(service.artifacts.recent("alice")) == 1 and len(files.writes) == 2
             assert len(dialogue.inputs) == 6
             assert [kind for kind, _ in calls] == ["search"]*4+["detail"]
             assert calls[-1][1]["db"] == "BIE" and calls[-1][1]["sdi"] == "BIE-1"
-            assert not upstream.calls
+            call, = upstream.calls
+            assert parse_qs(urlsplit(call["url"]).query) == {"dataids": ["BIE-1"]}
             assert details[0]["data"]["items"][0]["item"]["id"] == "BIE-1"
         finally:
             await service.close()
@@ -84,7 +90,7 @@ def test_plan_binds_download_from_record_id_without_accession(
             source = {"step": "detail", "path": "/item"}
         steps.append({"key": "download", "tool": "download_bdbe_genbank", "object": source,
             "operation": "download", "output_format": "gbff", "produces": ["file"]})
-        plan = {"outcomes": [{"key": "file", "description": "First record's GenBank download entry", "kind": "download_link"}],
+        plan = {"outcomes": [{"key": "file", "description": "First record's GenBank file", "kind": "file_artifact"}],
             "steps": steps}
         dialogue = BareDialogue(action("remember", plan=plan), approve, text())
         service = DatasetQA(engine, dialogue, MCPGateway({"piflow-corpus": Server(mcp)}), agent_profile=BDBE_PROFILE)
@@ -95,9 +101,11 @@ def test_plan_binds_download_from_record_id_without_accession(
             assert [name for name, _ in calls] == (["search", "detail"] if include_detail else ["search"])
             if include_detail:
                 assert calls[-1][1]["db"] == "BIE" and calls[-1][1]["sdi"] == "BIE-1"
-            assert result_cards(events)[0]["data"]["items"][0]["download_url"] == "https://bdbe.cn/bioservice/nuc/genbank?dataids=BIE-1"
-            assert not upstream.calls
-            assert not service.artifacts.recent("alice") and not files.writes
+            value = result_cards(events)[0]["data"]["items"][0]
+            assert value["downloadUrl"].startswith("https://testserver/api/piflow/v1/mcp/artifacts/")
+            call, = upstream.calls
+            assert parse_qs(urlsplit(call["url"]).query) == {"dataids": ["BIE-1"]}
+            assert len(service.artifacts.recent("alice")) == 1 and len(files.writes) == 2
             saved = payload(service, sid, events)
             assert saved["plan"]["acceptance"]["file"]["state"] == "accepted"
         finally:
@@ -116,13 +124,58 @@ def test_explicit_data_id_batch_uses_one_download_call(engine, files, upstream):
             values = await collect(service, session(service), "从 BDBE 下载数据 ID BIE-1、BIE-2 的 GenBank 文件")
             cards = result_cards(values)
             assert len(cards) == 1
-            assert not upstream.calls
-            assert cards[0]["data"]["items"][0]["download_url"] == "https://bdbe.cn/bioservice/nuc/genbank?dataids=BIE-1%2CBIE-2"
+            call, = upstream.calls
+            assert parse_qs(urlsplit(call["url"]).query) == {"dataids": ["BIE-1,BIE-2"]}
+            assert cards[0]["data"]["items"][0]["downloadUrl"].startswith("https://testserver/api/piflow/v1/mcp/artifacts/")
             assert_completed(service, None, values[-1])
-            assert not service.artifacts.recent("alice") and not files.writes
+            assert len(service.artifacts.recent("alice")) == 1 and len(files.writes) == 2
             assert len(dialogue.inputs) == 2
         finally:
             await service.close()
+    asyncio.run(run())
+
+
+@pytest.mark.parametrize("planned", [False, True])
+@pytest.mark.parametrize("empty", [False, True])
+def test_http_mcp_download_and_empty_result_use_shared_qa(engine, files, upstream, monkeypatch, planned, empty):
+    monkeypatch.delenv("DATASET_QA_ARTIFACT_BASE_URL")
+    if empty:
+        upstream.body = b""
+    async def run():
+        async with http_mcp("/api/piflow/v1/mcp") as base:
+            args = {"dataids": "record-1"}
+            if planned:
+                spec = {"outcomes": [{"key": "file", "description": "GenBank file", "kind": "file_artifact"}],
+                    "steps": [{"key": "download", "tool": "download_bdbe_genbank", "arguments": args,
+                        "operation": "download", "output_format": "gbff", "produces": ["file"]}]}
+                dialogue = BareDialogue(action("remember", plan=spec), approve, text())
+            else:
+                dialogue = BareDialogue(remote("download_bdbe_genbank", **args,
+                    **{TASK: {"complete_request": True, "operation": "download", "output_format": "gbff"}}), text())
+            service = DatasetQA(engine, dialogue, MCPGateway({"piflow-corpus": Server(base+"/")}), agent_profile=BDBE_PROFILE)
+            try:
+                sid = session(service)
+                events = await collect(service, sid, "从 BDBE 下载数据 ID record-1 的 GenBank 文件")
+                saved = payload(service, sid, events)
+                assert "error" not in saved
+                receipt, = saved["operations"][0]["attempts"]
+                assert receipt["acceptance"] == ("unavailable" if empty else "accepted")
+                if planned:
+                    assert saved["plan"]["acceptance"]["file"]["state"] == receipt["acceptance"]
+                links = delivery_links(result_cards(events))
+                assert len(upstream.calls) == 1 and upstream.closed == 1
+                if empty:
+                    assert not links and not files.writes and not service.artifacts.recent("alice")
+                else:
+                    assert_completed(service, sid, events[-1])
+                    link, = links
+                    assert link["url"].startswith(base+"/artifacts/")
+                    async with httpx.AsyncClient() as client:
+                        response = await client.get(link["url"])
+                    assert response.status_code == 200 and response.content == upstream.body
+                    assert len(service.artifacts.recent("alice")) == 1
+            finally:
+                await service.close()
     asyncio.run(run())
 
 

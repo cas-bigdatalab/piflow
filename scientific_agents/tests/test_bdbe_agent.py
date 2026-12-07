@@ -165,9 +165,10 @@ def test_unified_entry_download_history_and_agent_isolation(tmp_path, monkeypatc
         result = client.get(PREFIX + f"/tasks/{tid}/results").json()["result"]
         assert result["items"][0] == cards[0]["payload"]
         link = cards[0]["payload"]["data"]["items"][0]
-        assert link["download_url"] == link["downloadUrl"] == "https://bdbe.cn/bioservice/nuc/genbank?dataids=NC_000001"
-        assert not service.artifacts.recent("alice") and not files.writes
-        assert not upstream.calls and len(service.dialogue.inputs) == 2
+        assert link["downloadUrl"].startswith("https://testserver/api/piflow/v1/mcp/artifacts/")
+        assert link["query"]["dataids"] == ["NC_000001"] and link["resource"]["kind"] == "file"
+        assert len(service.artifacts.recent("alice")) == 1 and len(files.writes) == 2
+        assert len(upstream.calls) == 1 and len(service.dialogue.inputs) == 2
         assert service.resources.store is None and not service.resources.workers
         assert client.get(PREFIX + f"/sessions/{sid}", headers={"Authorization": "Bearer bob"}).status_code == 404
         for name in companions:
@@ -186,6 +187,6 @@ def test_unified_entry_download_history_and_agent_isolation(tmp_path, monkeypatc
         restored = client.get(PREFIX + f"/sessions/{sid}").json()["result"]
         assert restored["items"] == history["items"]
         restored_service = client.app.state.scientific_agents.agent_states["bdbe"]
-        assert not restored_service.artifacts.recent("alice")
+        assert len(restored_service.artifacts.recent("alice")) == 1
         assert client.delete(PREFIX + f"/sessions/{sid}").status_code == 200
         assert client.get(PREFIX + f"/sessions/{sid}").status_code == 404

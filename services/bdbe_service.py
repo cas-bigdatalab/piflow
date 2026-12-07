@@ -2,8 +2,8 @@
 
 The service owns upstream authentication and transport details. Callers should
 never pass an AccessKey; it is read from the configured environment variable
-and added as the ``X-AK`` header for metadata requests. GenBank links are built
-locally for the public browser endpoint, without an upstream request.
+and added as the ``X-AK`` header for metadata requests. GenBank responses are
+streamed from the public endpoint and published through shared file storage.
 """
 
 from __future__ import annotations
@@ -81,11 +81,13 @@ def _cookies(sessionid: str | None = None) -> dict[str, str] | None:
     return {"sessionid": normalized} if normalized else None
 
 
-def _timeout() -> int:
-    value = get_settings().bdbe.timeout_seconds
-    if value <= 0:
+def _timeout(*, download: bool = False) -> int | tuple[int, int]:
+    config = get_settings().bdbe
+    connect = config.timeout_seconds
+    read = config.download_timeout_seconds if download else connect
+    if connect <= 0 or read <= 0:
         raise ValueError("BDBE timeout must be positive")
-    return value
+    return (connect, read) if download else connect
 
 
 def _request_error(response: requests.Response, operation: str) -> BdbeUpstreamError:
@@ -233,19 +235,6 @@ def _normalize_dataids(dataids: str | list[str]) -> str:
     return ",".join(values)
 
 
-def build_genbank_url(*, dataids: str | list[str]) -> str:
-    """Public browser endpoint, independent of the authenticated metadata host."""
-    return "https://bdbe.cn/bioservice/nuc/genbank?" + urlencode({"dataids": _normalize_dataids(dataids)})
-
-
-def get_genbank_download_link(dataids: str | list[str]) -> dict[str, Any]:
-    """Build a download entry locally; ready means generated, not verified."""
-    normalized = _normalize_dataids(dataids)
-    url = build_genbank_url(dataids=normalized)
-    return {"status": "ready", "name": "BDBE GenBank 下载入口", "format": "gbff",
-        "download_url": url, "downloadUrl": url, "query": {"dataids": normalized.split(",")}}
-
-
 def download_genbank_file(dataids: str | list[str], sessionid: str | None = None, *, execution=None) -> dict[str, Any]:
     """Download and publish the BDBE GBFF response as a local artifact."""
     from scientific_agents.dataset_qa.file_publication import publish_file
@@ -254,7 +243,7 @@ def download_genbank_file(dataids: str | list[str], sessionid: str | None = None
     arguments = {"dataids": dataids, "sessionid": sessionid}
 
     def produce(path: Path, checkpoint: Callable[[], None], max_bytes: int) -> dict[str, Any]:
-        url = build_genbank_url(dataids=normalized)
+        url = "https://bdbe.cn/bioservice/nuc/genbank?" + urlencode({"dataids": normalized})
         try:
             response = requests.get(
                 url,
@@ -274,7 +263,7 @@ def download_genbank_file(dataids: str | list[str], sessionid: str | None = None
                     status_code=response.status_code,
                     retry_after=response.headers.get("Retry-After"),
                 )
-            size = 0
+            size, prefix = 0, bytearray()
             with path.open("wb") as output:
                 for chunk in response.iter_content(chunk_size=1024 * 1024):
                     checkpoint()
@@ -283,9 +272,15 @@ def download_genbank_file(dataids: str | list[str], sessionid: str | None = None
                     size += len(chunk)
                     if size > max_bytes:
                         raise ValueError("BDBE GenBank file exceeds the artifact size limit")
+                    prefix.extend(chunk[:max(0, 4096 - len(prefix))])
                     output.write(chunk)
             if size == 0:
                 raise BdbeEmptyResult(normalized.split(","))
+            # Reject recognizable response envelopes/pages, without requiring
+            # a particular MIME label or parsing the complete GenBank format.
+            sample = prefix.decode("utf-8-sig", errors="replace").lstrip()
+            if sample.startswith(("{", "[")) or re.match(r"<(?:!doctype\s+html|html|head|body)\b", sample, re.I):
+                raise BdbeUpstreamError("BDBE GenBank endpoint returned JSON or HTML instead of a file")
             return {
                 "name": "nuccore_result.gbff",
                 "format": "gbff",

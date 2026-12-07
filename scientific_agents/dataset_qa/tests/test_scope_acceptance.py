@@ -141,21 +141,21 @@ def test_file_coverage_remains_required_for_actual_file_artifacts(state):
 
 @pytest.mark.parametrize("planned", [False, True])
 @pytest.mark.parametrize("requested", [["data-17"], ["data-17", "data-18"]])
-def test_direct_and_planned_download_entries_share_acceptance(engine, files, upstream, planned, requested):
+def test_direct_and_planned_download_files_share_acceptance(engine, files, upstream, planned, requested):
     async def run():
         if planned:
-            spec = {"outcomes": [{"key": "link", "description": "GenBank download entry", "kind": "download_link"}],
+            spec = {"outcomes": [{"key": "file", "description": "GenBank file", "kind": "file_artifact"}],
                 "steps": [{"key": "download", "tool": "download_bdbe_genbank", "arguments": {"dataids": requested},
-                    "operation": "download", "output_format": "gbff", "produces": ["link"]}]}
-            dialogue = BareDialogue(action("remember", plan=spec), approve, text("Download entry is available."))
+                    "operation": "download", "output_format": "gbff", "produces": ["file"]}]}
+            dialogue = BareDialogue(action("remember", plan=spec), approve, text("File is available."))
         else:
             dialogue = BareDialogue(remote("download_bdbe_genbank", dataids=requested,
                 **{TASK: {"complete_request": True, "operation": "download", "output_format": "gbff"}}),
-                text("Download entry is available."))
+                text("File is available."))
         service = DatasetQA(engine, dialogue, MCPGateway({"piflow-corpus": Server(mcp)}), agent_profile=BDBE_PROFILE)
         try:
             sid = session(service)
-            request = "Get GenBank download links for data IDs " + ", ".join(requested)
+            request = "Download GenBank files for data IDs " + ", ".join(requested)
             events = await collect(service, sid, request)
             assert_completed(service, sid, events[-1])
             saved = payload(service, sid, events)
@@ -164,13 +164,13 @@ def test_direct_and_planned_download_entries_share_acceptance(engine, files, ups
             card, = result_cards(events)
             value = card["data"]["items"][0]
             assert value["query"]["dataids"] == requested
-            assert value["download_url"] == value["downloadUrl"]
-            assert not {"resource", "coverage"} & value.keys()
-            assert not service.artifacts.recent("alice") and not files.writes
-            assert not upstream.calls
+            assert value["downloadUrl"] == value["resource"]["downloadUrl"]
+            assert value["resource"]["kind"] == "file" and "coverage" not in value
+            assert len(service.artifacts.recent("alice")) == 1 and len(files.writes) == 2
+            assert len(upstream.calls) == 1
             answer = "".join(event.get("text", "") for event in events)
-            assert answer.count(value["download_url"]) == 1
-            assert await collect(service, sid, request) == events and not upstream.calls
+            assert answer.count(value["downloadUrl"]) == 1
+            assert await collect(service, sid, request) == events and len(upstream.calls) == 1
         finally:
             await service.close()
     asyncio.run(run())
