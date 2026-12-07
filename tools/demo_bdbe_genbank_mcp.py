@@ -1,11 +1,11 @@
 """Call the BDBE GenBank MCP tool with three data IDs.
 
 Usage:
-    python3 tools/demo_bdbe_genbank_mcp.py
+    PYTHONPATH=. python3 tools/demo_bdbe_genbank_mcp.py
 
 Override the MCP endpoint when the service is deployed elsewhere:
     MCP_ENDPOINT=https://example.com/api/piflow/v1/mcp/ \
-        python3 tools/demo_bdbe_genbank_mcp.py
+        PYTHONPATH=. python3 tools/demo_bdbe_genbank_mcp.py
 """
 
 from __future__ import annotations
