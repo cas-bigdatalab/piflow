@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from functools import partial
+import json
 import logging
 from typing import Annotated, Any
 
@@ -37,6 +38,15 @@ def _upstream_tool_error(exc):
 
 
 _SOURCE = [{"path": "/source", "test": "equals", "value": "BDBE"}]
+
+
+def _log_genbank_result(result: dict[str, Any]) -> dict[str, Any]:
+    """Log the complete tool result before returning it to the MCP caller."""
+    log.info(
+        "download_bdbe_genbank result=%s",
+        json.dumps(result, ensure_ascii=False, sort_keys=True, default=str),
+    )
+    return result
 
 
 @mcp.tool(
@@ -174,20 +184,21 @@ async def download_bdbe_genbank(
     """
     try:
         with _artifact_download_context():
-            return await anyio.to_thread.run_sync(partial(
+            result = await anyio.to_thread.run_sync(partial(
                 download_genbank_file,
                 dataids,
                 sessionid,
                 execution=_execution_context(ctx),
             ))
+        return _log_genbank_result(result)
     except BdbeEmptyResult as exc:
-        return {
+        return _log_genbank_result({
             "status": "empty",
             "name": "BDBE GenBank 下载结果",
             "format": "gbff",
             "message": "上游未返回文件内容，未生成下载链接。",
             "query": {"dataids": exc.dataids},
-        }
+        })
     except BdbeUpstreamError as exc:
         return _upstream_tool_error(exc)
     except (ArtifactStorageError, OSError) as exc:

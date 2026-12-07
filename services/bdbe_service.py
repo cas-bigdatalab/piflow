@@ -2,7 +2,7 @@
 
 The service owns upstream authentication and transport details. Callers should
 never pass an AccessKey; it is read from the configured environment variable
-and added as the ``X-AK`` header for metadata requests. GenBank responses are
+and added as the ``X-AK`` header for upstream requests. GenBank responses are
 streamed from the public endpoint and published through shared file storage.
 """
 
@@ -247,7 +247,7 @@ def download_genbank_file(dataids: str | list[str], sessionid: str | None = None
         try:
             response = requests.get(
                 url,
-                headers={"Accept": "application/octet-stream, application/json"},
+                headers=_headers(accept="application/octet-stream, application/json"),
                 cookies=_cookies(sessionid),
                 timeout=_timeout(download=True),
                 stream=True,
