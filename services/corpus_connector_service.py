@@ -475,6 +475,16 @@ def get_dataset_directory(cstr: str, *, file_id: str | None = None) -> dict[str,
     return _request_corpus_route("GET", "/metacat.file.dir.query", params=params)
 
 
+def get_dataset_files_by_cstr(cstr: str) -> dict[str, Any]:
+    """Return the upstream file records for a dataset cstr."""
+    normalized_cstr = _normalize_required_text(cstr, field_name="cstr")
+    return _request_corpus_route(
+        "GET",
+        "/dataset.files.queryByCstr",
+        params={"cstr": normalized_cstr},
+    )
+
+
 def get_dataset_schema_and_sample(cstr: str, *, size: int = 5) -> dict[str, Any]:
     """Return schemas and bounded samples from the first directory level.
 

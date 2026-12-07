@@ -1,11 +1,11 @@
 from __future__ import annotations
 
+from pathlib import Path
 from typing import Any
 
 from services.corpus_connector_service import (
     get_dataset_detail_by_cstr,
-    get_dataset_directory,
-    should_query_dataset_directory,
+    get_dataset_files_by_cstr,
 )
 
 
@@ -38,16 +38,15 @@ def build_dataseek_submission(*, cstr: str, token: str) -> dict[str, Any]:
     if not keywords:
         raise ValueError("dataset keywords and field are both empty")
 
-    if not should_query_dataset_directory(normalized_cstr):
-        raise ValueError(
-            f"dataset cstr={normalized_cstr} is preview-only and has no directory to use as storage_directory"
-        )
-
-    directory = get_dataset_directory(normalized_cstr)
-    storage_directory = _first_parent_id(directory)
+    file_records = get_dataset_files_by_cstr(normalized_cstr)
+    storage_directory = _first_path(file_records)
     if not storage_directory:
         raise ValueError(
-            f"dataset cstr={normalized_cstr} directory listing has no first-level parentId"
+            f"数据集 {normalized_cstr} 未返回有效目录，无法提交 Dataseek"
+        )
+    if Path(storage_directory).is_file():
+        raise ValueError(
+            f"数据集 {normalized_cstr} 的路径指向文件而非目录，无法提交 Dataseek"
         )
 
     submission = {
@@ -68,7 +67,7 @@ def _normalize_values(value: Any) -> list[str]:
     return [normalized] if normalized else []
 
 
-def _first_parent_id(payload: Any) -> str:
+def _first_path(payload: Any) -> str:
     if not isinstance(payload, dict):
         return ""
     nodes = payload.get("data")
@@ -76,7 +75,7 @@ def _first_parent_id(payload: Any) -> str:
         return ""
     for node in nodes:
         if isinstance(node, dict):
-            parent_id = str(node.get("parentId") or "").strip()
-            if parent_id:
-                return parent_id
+            path = str(node.get("path") or "").strip()
+            if path:
+                return path
     return ""

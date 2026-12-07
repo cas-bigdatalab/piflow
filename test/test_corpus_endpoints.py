@@ -111,12 +111,8 @@ def test_submit_corpus_dataset_to_dataseek_endpoint(monkeypatch):
         },
     )
     monkeypatch.setattr(
-        "services.dataseek_service.should_query_dataset_directory",
-        lambda cstr: True,
-    )
-    monkeypatch.setattr(
-        "services.dataseek_service.get_dataset_directory",
-        lambda cstr: {"data": [{"parentId": "/mnt/corpus/corpus/ST001-CAMPBELL-B001"}]},
+        "services.dataseek_service.get_dataset_files_by_cstr",
+        lambda cstr: {"code": 200, "data": [{"path": "/mnt/corpus/corpus/ST001-CAMPBELL-B001"}]},
     )
 
     with _build_dataseek_client() as client:
@@ -137,7 +133,7 @@ def test_submit_corpus_dataset_to_dataseek_endpoint(monkeypatch):
     }
 
 
-def test_submit_corpus_dataset_does_not_submit_without_parent_id(monkeypatch):
+def test_submit_corpus_dataset_does_not_submit_without_path(monkeypatch):
     monkeypatch.setattr(
         "services.dataseek_service.get_dataset_detail_by_cstr",
         lambda cstr: {
@@ -145,8 +141,7 @@ def test_submit_corpus_dataset_does_not_submit_without_parent_id(monkeypatch):
             "raw": {"description": "description", "keywords": ["地球科学"]},
         },
     )
-    monkeypatch.setattr("services.dataseek_service.should_query_dataset_directory", lambda cstr: True)
-    monkeypatch.setattr("services.dataseek_service.get_dataset_directory", lambda cstr: {"data": []})
+    monkeypatch.setattr("services.dataseek_service.get_dataset_files_by_cstr", lambda cstr: {"data": []})
 
     with _build_dataseek_client() as client:
         response = client.post(
@@ -156,7 +151,47 @@ def test_submit_corpus_dataset_does_not_submit_without_parent_id(monkeypatch):
 
     assert response.status_code == 400
     assert response.json()["code"] == 400
-    assert "parentId" in response.json()["message"]
+    assert "未返回有效目录" in response.json()["message"]
+
+
+def test_submit_corpus_dataset_uses_first_file_record_path(monkeypatch):
+    monkeypatch.setattr(
+        "services.dataseek_service.get_dataset_detail_by_cstr",
+        lambda cstr: {"title": "dataset", "description": "description", "keywords": ["地球科学"]},
+    )
+    monkeypatch.setattr(
+        "services.dataseek_service.get_dataset_files_by_cstr",
+        lambda cstr: {"code": 200, "data": [
+            {"path": "/mnt/corpus/first"},
+            {"path": "/mnt/corpus/second"},
+        ]},
+    )
+
+    with _build_dataseek_client() as client:
+        response = client.post("/corpus/dataset/dataseek-submit", json={"cstr": "dataset-001"})
+
+    assert response.status_code == 200
+    assert response.json()["result"]["storage_directory"] == "/mnt/corpus/first"
+
+
+def test_submit_corpus_dataset_rejects_file_path(monkeypatch, tmp_path):
+    file_path = tmp_path / "sample.txt"
+    file_path.write_text("sample", encoding="utf-8")
+    monkeypatch.setattr(
+        "services.dataseek_service.get_dataset_detail_by_cstr",
+        lambda cstr: {"title": "dataset", "description": "description", "keywords": ["地球科学"]},
+    )
+    monkeypatch.setattr(
+        "services.dataseek_service.get_dataset_files_by_cstr",
+        lambda cstr: {"code": 200, "data": [{"path": str(file_path)}]},
+    )
+
+    with _build_dataseek_client() as client:
+        response = client.post("/corpus/dataset/dataseek-submit", json={"cstr": "dataset-001"})
+
+    assert response.status_code == 400
+    assert response.json()["code"] == 400
+    assert "路径指向文件而非目录" in response.json()["message"]
 
 
 def test_list_corpus_connectors_endpoint_passes_keyword(monkeypatch):
