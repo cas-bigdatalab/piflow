@@ -167,7 +167,7 @@ def test_unified_entry_download_history_and_agent_isolation(tmp_path, monkeypatc
         link = cards[0]["payload"]["data"]["items"][0]
         assert link["download_url"] == link["downloadUrl"] == "https://bdbe.cn/bioservice/nuc/genbank?dataids=NC_000001"
         assert not service.artifacts.recent("alice") and not files.writes
-        assert len(upstream.calls) == 1 and len(service.dialogue.inputs) == 2
+        assert not upstream.calls and len(service.dialogue.inputs) == 2
         assert service.resources.store is None and not service.resources.workers
         assert client.get(PREFIX + f"/sessions/{sid}", headers={"Authorization": "Bearer bob"}).status_code == 404
         for name in companions:

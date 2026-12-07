@@ -60,8 +60,7 @@ def test_search_detail_download_followups_with_real_mcp(engine, files, upstream,
             assert len(dialogue.inputs) == 6
             assert [kind for kind, _ in calls] == ["search"]*4+["detail"]
             assert calls[-1][1]["db"] == "BIE" and calls[-1][1]["sdi"] == "BIE-1"
-            assert len(upstream.calls) == 1
-            assert upstream.calls[0]["url"] == link["download_url"]
+            assert not upstream.calls
             assert details[0]["data"]["items"][0]["item"]["id"] == "BIE-1"
         finally:
             await service.close()
@@ -96,7 +95,8 @@ def test_plan_binds_download_from_record_id_without_accession(
             assert [name for name, _ in calls] == (["search", "detail"] if include_detail else ["search"])
             if include_detail:
                 assert calls[-1][1]["db"] == "BIE" and calls[-1][1]["sdi"] == "BIE-1"
-            assert len(upstream.calls) == 1 and upstream.calls[0]["url"] == "https://bdbe.cn/bioservice/nuc/genbank?dataids=BIE-1"
+            assert result_cards(events)[0]["data"]["items"][0]["download_url"] == "https://bdbe.cn/bioservice/nuc/genbank?dataids=BIE-1"
+            assert not upstream.calls
             assert not service.artifacts.recent("alice") and not files.writes
             saved = payload(service, sid, events)
             assert saved["plan"]["acceptance"]["file"]["state"] == "accepted"
@@ -116,8 +116,8 @@ def test_explicit_data_id_batch_uses_one_download_call(engine, files, upstream):
             values = await collect(service, session(service), "从 BDBE 下载数据 ID BIE-1、BIE-2 的 GenBank 文件")
             cards = result_cards(values)
             assert len(cards) == 1
-            assert len(upstream.calls) == 1
-            assert upstream.calls[0]["url"] == "https://bdbe.cn/bioservice/nuc/genbank?dataids=BIE-1%2CBIE-2"
+            assert not upstream.calls
+            assert cards[0]["data"]["items"][0]["download_url"] == "https://bdbe.cn/bioservice/nuc/genbank?dataids=BIE-1%2CBIE-2"
             assert_completed(service, None, values[-1])
             assert not service.artifacts.recent("alice") and not files.writes
             assert len(dialogue.inputs) == 2
