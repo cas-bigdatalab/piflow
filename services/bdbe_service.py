@@ -243,7 +243,10 @@ def download_genbank_file(dataids: str | list[str], sessionid: str | None = None
     arguments = {"dataids": dataids, "sessionid": sessionid}
 
     def produce(path: Path, checkpoint: Callable[[], None], max_bytes: int) -> dict[str, Any]:
-        url = "https://bdbe.cn/bioservice/nuc/genbank?" + urlencode({"dataids": normalized})
+        # Use the same deployment-aware proxy and Host header as the metadata
+        # MCP tools.  Do not bypass bdbe.base_url with the public domain here:
+        # some deployments can resolve/reach the proxy IP but not bdbe.cn.
+        url = f"{_base_url()}/bioservice/nuc/genbank?" + urlencode({"dataids": normalized})
         try:
             response = requests.get(
                 url,
