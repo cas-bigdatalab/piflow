@@ -263,7 +263,7 @@ def list_workflow_template_by_condition(
                         for field, templates in group.items()
                     ],
                     key=lambda g: len(g["templateList"]),
-                    reverse=True
+                    reverse=False
                 )
 
                 result = {

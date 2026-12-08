@@ -16,12 +16,11 @@ import json
 from pathlib import Path
 from typing import Any
 
-from chemical import ChemicalConfig, schedule_chemical_dag_file
-from runtime.piflow_adapter import submit_frontend_dag
+from chemical import ChemicalConfig, schedule_chemical_dag_file, submit_chemical_dag
 
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
-DEFAULT_CONFIG_PATH = PROJECT_ROOT / "chemical" / "config.example.yaml"
+DEFAULT_CONFIG_PATH = PROJECT_ROOT / "chemical" / "config.yaml"
 DEFAULT_DAG_PATH = PROJECT_ROOT / "chemical" / "乙酸分子量子化学计算与波函数分析流水线.json"
 DEFAULT_SCHEDULED_DAG_PATH = PROJECT_ROOT / "workspace" / "chemical_scheduled_dag.json"
 DEFAULT_WORKSPACE_ROOT = PROJECT_ROOT / "workspace"
@@ -29,12 +28,14 @@ DEFAULT_WORKSPACE_ROOT = PROJECT_ROOT / "workspace"
 def submit_scheduled_dag(
     dag_definition: dict,
     *,
+    config: ChemicalConfig,
     workspace_root: str | Path,
 ) -> Any:
-    """Submit a scheduled frontend DAG to the local PiFlow runner."""
+    """Submit the original DAG through the chemical tracking entry point."""
 
-    return submit_frontend_dag(
+    return submit_chemical_dag(
         definition_json=dag_definition,
+        config=config,
         workspace_root=workspace_root,
     )
 
@@ -83,6 +84,9 @@ def main() -> int:
     workspace_root = args.workspace_root.expanduser().resolve()
 
     config = ChemicalConfig.from_file(config_path)
+    definition_json = json.loads(dag_path.read_text(encoding="utf-8"))
+    if not isinstance(definition_json, dict):
+        raise ValueError(f"chemical DAG JSON must decode to an object: {dag_path}")
     plan = schedule_chemical_dag_file(dag_path, config=config)
 
     scheduled_dag_path.parent.mkdir(parents=True, exist_ok=True)
@@ -92,7 +96,8 @@ def main() -> int:
     )
 
     process = submit_scheduled_dag(
-        plan.dag_definition,
+        definition_json,
+        config=config,
         workspace_root=workspace_root,
     )
 
