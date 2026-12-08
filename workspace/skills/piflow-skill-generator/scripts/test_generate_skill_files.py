@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+import json
 import shutil
 import tempfile
 import unittest
@@ -77,7 +78,7 @@ class GenerateSkillFilesTests(unittest.TestCase):
         self.assertEqual(result["skill_md"], "skills/generated/UnitTestPublicPath/SKILL.md")
         self.assertEqual(result["skill_json"], "skills/generated/UnitTestPublicPath/skill.json")
 
-    def test_explicit_command_template_must_match_input_params(self):
+    def test_explicit_command_template_is_repaired_to_match_input_params(self):
         output_root = self.temp_dir / "skills" / "generated"
         spec = {
             "name": "bad_font_converter",
@@ -103,10 +104,31 @@ class GenerateSkillFilesTests(unittest.TestCase):
             ],
         }
 
-        with self.assertRaisesRegex(
-            ValueError,
-            "parameter 'file_path' must match command_template tokens '--file_path' and '{file_path}'",
-        ):
+        generate_skill_files(spec, output_root, overwrite=False)
+
+        skill_json = json.loads(
+            (output_root / "BadFontConverter" / "skill.json").read_text(encoding="utf-8")
+        )
+        self.assertIn("--file_path", skill_json["command_template"])
+        self.assertIn("{file_path}", skill_json["command_template"])
+
+    def test_explicit_command_template_reports_flag_spelling_mismatch(self):
+        output_root = self.temp_dir / "skills" / "generated"
+        spec = {
+            "name": "camel_case_converter",
+            "description": "入口脚本使用 camelCase 参数名，用于验证拼写不一致会被拦截。",
+            "input_params": [
+                {"name": "work_dir", "type": "string", "description": "工作目录", "required": True},
+            ],
+            "output_params": [],
+            "script": {
+                "path": "scripts/run_camel_case_converter.py",
+                "content": "#!/usr/bin/env python3\nimport argparse\np=argparse.ArgumentParser()\np.add_argument('--workDir')\n",
+            },
+            "command_template": ["python", "{script_path}"],
+        }
+
+        with self.assertRaisesRegex(ValueError, "different spelling from the entry script flag"):
             generate_skill_files(spec, output_root, overwrite=False)
 
     def test_runtime_command_contract_uses_real_piflow_parser(self):

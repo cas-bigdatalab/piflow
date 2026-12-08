@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 import argparse
+import ast
 import json
 import re
 import shutil
@@ -638,22 +639,104 @@ def command_template(spec: dict) -> list[str]:
     explicit = spec.get("command_template")
     if isinstance(explicit, list) and explicit:
         tokens = [str(item) for item in explicit]
-        validate_command_template_contract(
-            tokens,
-            spec.get("input_params", []),
-            spec.get("output_params", []),
-        )
-        return tokens
-    tokens = []
-    if spec.get("script_path"):
-        tokens = ["python", "{script_path}"]
-    for param in spec.get("input_params", []):
-        tokens.extend([f"--{param['name']}", f"{{{param['name']}}}"])
-    for param in spec.get("output_params", []):
-        if str(param.get("role", "")).strip().lower() != "output_data":
-            continue
-        tokens.extend([f"--{param['name']}", f"{{{param['name']}}}"])
+    else:
+        tokens = ["python", "{script_path}"] if spec.get("script_path") else []
+
+    input_params = spec.get("input_params", [])
+    output_params = spec.get("output_params", [])
+    script_flags = script_cli_flags(spec)
+    tokens = repair_command_template(tokens, input_params, script_flags)
+    tokens = repair_command_template(tokens, output_data_params(output_params), script_flags, enforce_script=False)
+    validate_command_template_contract(tokens, input_params, output_params)
     return tokens
+
+
+def output_data_params(params: list[dict]) -> list[dict]:
+    return [
+        param
+        for param in params or []
+        if str(param.get("role", "")).strip().lower() == "output_data"
+    ]
+
+
+def script_cli_flags(spec: dict) -> set[str] | None:
+    """Return flags declared by the entry script's argparse, or None when unknown.
+
+    None means the entry script is generated from the template, which always
+    declares every input parameter, so the contract can be repaired safely.
+    """
+    script = spec.get("script")
+    if not isinstance(script, dict):
+        return None
+    content = script.get("content")
+    if not content and script.get("source"):
+        try:
+            source = resolve_source_path(script["source"])
+            if source.is_file():
+                content = read_text(source)
+        except Exception:
+            content = None
+    if not content:
+        return None
+    try:
+        tree = ast.parse(str(content))
+    except SyntaxError:
+        return None
+
+    flags: set[str] = set()
+    for node in ast.walk(tree):
+        if (
+            isinstance(node, ast.Call)
+            and isinstance(node.func, ast.Attribute)
+            and node.func.attr == "add_argument"
+        ):
+            for arg in node.args:
+                if isinstance(arg, ast.Constant) and isinstance(arg.value, str):
+                    if arg.value.startswith("-"):
+                        flags.add(arg.value.lstrip("-"))
+    return flags
+
+
+def _flag_key(name: str) -> str:
+    return name.replace("_", "").replace("-", "").lower()
+
+
+def repair_command_template(
+    tokens: list[str],
+    params: list[dict],
+    script_flags: set[str] | None,
+    *,
+    enforce_script: bool = True,
+) -> list[str]:
+    """Make command_template agree with the declared parameters.
+
+    Missing ``--name`` / ``{name}`` tokens are appended (or inserted) instead of
+    aborting the whole generation. When the entry script declares the same flag
+    with a different spelling (camelCase vs snake_case), that is a real
+    inconsistency and is reported so the planner can repair its spec.
+    """
+    flags = script_flags or set()
+    flags_by_key = {_flag_key(flag): flag for flag in flags}
+    repaired = list(tokens)
+    for param in params or []:
+        name = str(param.get("name", "")).strip()
+        if not name:
+            continue
+        option = f"--{name}"
+        placeholder = f"{{{name}}}"
+        if option not in repaired:
+            if enforce_script and script_flags is not None:
+                near_match = flags_by_key.get(_flag_key(name))
+                if near_match and near_match != name:
+                    raise ValueError(
+                        f"parameter '{name}' uses a different spelling from the entry script flag "
+                        f"'--{near_match}'; keep name, command_template and script argparse consistent"
+                    )
+            repaired.extend([option, placeholder])
+            continue
+        if placeholder not in repaired:
+            repaired.insert(repaired.index(option) + 1, placeholder)
+    return repaired
 
 
 def validate_command_template_contract(
@@ -1288,6 +1371,53 @@ def validate_generated_skill(skill_dir: Path) -> None:
         raise RuntimeError(f"skill validation failed: {message}")
 
 
+def build_usage(spec: dict) -> dict:
+    """Build a user-facing invocation summary for the success receipt."""
+    inputs = spec.get("input_params", [])
+    by_name = {param["name"]: param for param in [*inputs, *spec.get("output_params", [])]}
+    example_tokens: list[str] = []
+    for token in command_template(spec):
+        if token.startswith("{") and token.endswith("}"):
+            key = token[1:-1]
+            if key == "script_path":
+                example_tokens.append(str(spec.get("script_path") or ""))
+                continue
+            param = by_name.get(key, {})
+            default = param.get("default")
+            if default not in (None, ""):
+                example_tokens.append(str(default))
+            else:
+                example_tokens.append(f"<{param.get('name_zh') or key}>")
+            continue
+        example_tokens.append(token)
+
+    def summarize(params: list[dict], *, is_input: bool) -> list[dict]:
+        rows = []
+        for param in params:
+            row = {
+                "name": param.get("name", ""),
+                "name_zh": param.get("name_zh", ""),
+                "type": param.get("type", ""),
+                "description": param.get("description", ""),
+            }
+            if is_input:
+                row["required"] = bool(param.get("required", False))
+                row["default"] = param.get("default", "")
+            rows.append(row)
+        return rows
+
+    return {
+        "name": str(spec.get("name") or ""),
+        "name_zh": str(spec.get("name_zh") or ""),
+        "description": str(spec.get("description") or ""),
+        "command_example": " ".join(example_tokens),
+        "entrypoint": str(spec.get("entrypoint") or spec.get("script_path") or ""),
+        "input_params": summarize(inputs, is_input=True),
+        "output_params": summarize(spec.get("output_params", []), is_input=False),
+        "required_software": str(spec.get("required_software") or ""),
+    }
+
+
 def generate(spec: dict, output_root: Path, overwrite: bool, thread_id: str | None = None) -> dict:
     spec = normalize_spec(spec)
 
@@ -1335,6 +1465,7 @@ def generate(spec: dict, output_root: Path, overwrite: bool, thread_id: str | No
         **dag_skill_result,
         "generating_skill": generating_skill,
         "rewrite_followup_suggestion": followup,
+        "usage": build_usage(spec),
     }
 
 

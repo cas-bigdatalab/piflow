@@ -280,6 +280,13 @@ JSON 必须是完整、可解析的 spec，至少包含：
 
 按已确认规格补全 `version`、`tag`、`skill_json`、`language: "python"`、`script_path` 和 `command_template` 等工程字段。每个 skill 都必须配套一个可执行 Python 脚本；不要生成只包含 `SKILL.md` 和 `skill.json` 的 skill。不要编造未确认的业务规则或依赖。
 
+输出 spec 前必须自检参数契约：
+
+- `input_params` 里的每个参数，都必须在 `command_template` 中同时出现 `--<name>` 与 `{<name>}` 两个命令项；
+- 参数名统一使用 snake_case，并且参数声明、`command_template`、入口脚本 argparse 三处拼写完全一致，不要混用 `work_dir` 与 `workDir`；
+- 平台会自动注入、入口脚本不会作为命令行参数接收的参数（例如工作目录），不要写进 `input_params`；如果确实要由命令模板传入，就必须同时写入 `command_template` 并让入口脚本接收；
+- 没有可执行实现时，入口脚本使用统一模板，并为每个 `input_params` 声明对应的 argparse 参数。
+
 # 追问策略
 
 - 追问要少而准，一次只问最阻塞创建的 1~3 个问题。

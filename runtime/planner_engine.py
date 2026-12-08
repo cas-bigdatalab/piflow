@@ -27,6 +27,9 @@ from runtime.workspace_manager import WorkspaceManager
 log = logging.getLogger("flow.planner_engine")
 
 PLANNER_EXECUTE_SPEC_MARKER = "__PIFLOW_PLANNER_EXECUTE_SPEC__"
+_PLANNER_HEARTBEAT_SECONDS = 15.0
+_PENDING_SPEC_FILENAME = "pending_spec.json"
+_RETRY_KEYWORDS = ("继续尝试", "继续生成", "重新生成", "重试", "再试", "覆盖生成", "retry")
 _PLANNER_SKILL_SCRIPT = (
     Path(__file__).resolve().parents[1]
     / "workspace"
@@ -122,21 +125,211 @@ def _marker_safe_length(text: str) -> int:
 
 
 def _format_execution_result(result: dict[str, Any]) -> str:
-    return "\n".join(
-        part
-        for part in (
-            "Skill 已生成并注册。",
-            f"- 目录：{result.get('skill_dir', '')}",
-            f"- 定义：{result.get('skill_md', '')}",
-            f"- DAG skill ID：{result.get('dag_skill_id') or '未返回'}",
-        )
-        if part
-    )
+    usage = result.get("usage") or {}
+    name = str(usage.get("name") or "")
+    name_zh = str(usage.get("name_zh") or name or "新算子")
+    lines = [f"算子「{name_zh}」已生成并注册到算子库。"]
+
+    lines.extend([
+        "",
+        "使用方式：",
+        f"- 在「智能加工」的工作流编排画板中搜索「{name_zh}」并拖入节点，按参数面板填写输入、连接上下游后运行。",
+        "- 也可以在「算子库」中查看该算子的参数说明与产出说明。",
+        "- 运行结束后，在任务的运行结果中查看或下载算子产出的文件。",
+    ])
+
+    input_params = usage.get("input_params") or []
+    if input_params:
+        lines.extend(["", "输入参数："])
+        for param in input_params:
+            label = param.get("name_zh") or param.get("name", "")
+            required = "必填" if param.get("required") else "可选"
+            default = param.get("default")
+            default_text = f"，默认 {default}" if default not in (None, "") else ""
+            lines.append(
+                f"- {label}（{param.get('name', '')}，{required}{default_text}）：{param.get('description', '')}"
+            )
+
+    output_params = usage.get("output_params") or []
+    if output_params:
+        lines.extend(["", "输出参数："])
+        for param in output_params:
+            label = param.get("name_zh") or param.get("name", "")
+            lines.append(f"- {label}（{param.get('name', '')}）：{param.get('description', '')}")
+
+    required_software = usage.get("required_software")
+    if required_software:
+        lines.extend([
+            "",
+            f"运行环境：由平台已配置的 `{required_software}` 执行器提供；平台未配置该执行器时，算子会保留已生成的准备文件，并提示计算未启动。",
+        ])
+
+    lines.extend([
+        "",
+        "技术信息：",
+        f"- 英文名：{name or '未返回'}",
+        f"- 算子 ID：{result.get('dag_skill_id') or '未返回'}",
+    ])
+    return "\n".join(lines)
 
 
 def _skill_followup_prompt(result: dict[str, Any]) -> str:
     prompt = result.get("followup_prompt")
     return prompt.strip() if isinstance(prompt, str) else ""
+
+
+class PlannerGenerationError(RuntimeError):
+    """Structured generation failure that the SSE layer can render."""
+
+    def __init__(
+        self,
+        message: str,
+        *,
+        code: str = "SKILL_GENERATION_FAILED",
+        stage: str = "executing_skill",
+        retryable: bool = True,
+        detail: dict[str, Any] | None = None,
+    ) -> None:
+        super().__init__(message)
+        self.code = code
+        self.stage = stage
+        self.retryable = retryable
+        self.detail = detail or {}
+
+    def to_event(self, request_id: str, thread_id: str) -> dict[str, Any]:
+        return {
+            "type": "error",
+            "request_id": request_id,
+            "thread_id": thread_id,
+            "code": self.code,
+            "stage": self.stage,
+            "retryable": self.retryable,
+            "message": str(self),
+            "detail": self.detail,
+        }
+
+
+def _generation_error(
+    exc: Exception,
+    *,
+    repair_error: Exception | None = None,
+    retry_error: Exception | None = None,
+) -> PlannerGenerationError:
+    detail: dict[str, Any] = {"error": str(exc)}
+    if repair_error is not None:
+        detail["repair_error"] = str(repair_error)
+    if retry_error is not None:
+        detail["retry_error"] = str(retry_error)
+    if isinstance(exc, ValueError):
+        return PlannerGenerationError(
+            f"算子规格未通过平台校验：{exc}",
+            code="SKILL_SPEC_INVALID",
+            retryable=True,
+            detail=detail,
+        )
+    return PlannerGenerationError(
+        f"算子生成失败：{exc}",
+        code="SKILL_GENERATION_FAILED",
+        retryable=True,
+        detail=detail,
+    )
+
+
+def _discard_task_result(task: "asyncio.Task") -> None:
+    if not task.cancelled():
+        task.exception()
+
+
+async def _iterate_with_heartbeat(iterator, request_id: str, stage: str):
+    """Forward an async iterator, emitting a status event when it stays silent."""
+    pending = asyncio.ensure_future(anext(iterator))
+    try:
+        while True:
+            done, _ = await asyncio.wait({pending}, timeout=_PLANNER_HEARTBEAT_SECONDS)
+            if not done:
+                yield {"type": "status", "stage": stage, "request_id": request_id, "heartbeat": True}
+                continue
+            try:
+                item = pending.result()
+            except StopAsyncIteration:
+                return
+            pending = asyncio.ensure_future(anext(iterator))
+            yield item
+    finally:
+        if not pending.done():
+            pending.cancel()
+
+
+async def _pump_task(task: "asyncio.Task", request_id: str, stage: str, holder: dict[str, Any]):
+    """Await a task while emitting heartbeat status events; store its result."""
+    try:
+        while True:
+            done, _ = await asyncio.wait({task}, timeout=_PLANNER_HEARTBEAT_SECONDS)
+            if done:
+                holder["result"] = task.result()
+                return
+            yield {"type": "status", "stage": stage, "request_id": request_id, "heartbeat": True}
+    finally:
+        if not task.done():
+            task.add_done_callback(_discard_task_result)
+
+
+def _is_retry_message(message: str) -> bool:
+    text = (message or "").strip().lower()
+    if not text or len(text) > 30:
+        return False
+    return any(keyword in text for keyword in _RETRY_KEYWORDS)
+
+
+def _pending_spec_path(thread_id: str) -> Path:
+    workspace = WorkspaceManager()
+    workspace.ensure_workspace()
+    return (workspace.temp / "planner" / _safe_thread_dir_name(thread_id) / _PENDING_SPEC_FILENAME).resolve()
+
+
+def _save_pending_spec(thread_id: str, spec: dict[str, Any]) -> None:
+    try:
+        path = _pending_spec_path(thread_id)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        payload = {"thread_id": thread_id, "saved_at": time.time(), "spec": spec}
+        path.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
+    except OSError:
+        log.warning("planner pending spec save failed thread_id=%s", thread_id, exc_info=True)
+
+
+def _load_pending_spec(thread_id: str) -> dict[str, Any] | None:
+    try:
+        path = _pending_spec_path(thread_id)
+        if not path.is_file():
+            return None
+        payload = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    if not isinstance(payload, dict) or not isinstance(payload.get("spec"), dict):
+        return None
+    saved_at = payload.get("saved_at")
+    if isinstance(saved_at, (int, float)) and time.time() - saved_at > _PLANNER_UPLOAD_TTL_SECONDS:
+        _clear_pending_spec(thread_id)
+        return None
+    return payload["spec"]
+
+
+def _clear_pending_spec(thread_id: str) -> None:
+    try:
+        _pending_spec_path(thread_id).unlink(missing_ok=True)
+    except OSError:
+        pass
+
+
+def _repair_prompt(error: Exception) -> str:
+    return (
+        "刚才输出的算子规格未通过平台校验，生成已中止：\n"
+        f"- 错误：{error}\n"
+        "请只做最小修正：input_params 中的每个参数都必须在 command_template 中同时出现 "
+        "`--<name>` 与 `{<name>}`，并与入口脚本 argparse 保持一致；参数名不要混用大小写风格。\n"
+        "不要解释，也不要输出 Markdown。只输出 __PIFLOW_PLANNER_EXECUTE_SPEC__ 后接完整、可解析的 JSON spec。"
+    )
+
 
 
 _PLANNER_UPLOAD_TTL_SECONDS = 24 * 60 * 60
@@ -629,6 +822,129 @@ class PlannerEngine:
         answer, _ = _extract_final_response(events)
         return answer
 
+    async def _stream_execute_spec(
+        self,
+        spec: dict[str, Any],
+        thread_id: str,
+        user_id: str,
+        request_id: str,
+        holder: dict[str, Any],
+        *,
+        allow_repair: bool = True,
+        overwrite: bool = False,
+    ) -> AsyncIterator[dict[str, Any]]:
+        """Generate a skill from a confirmed spec while emitting status events.
+
+        The final answer is written to ``holder["answer"]``. Failures raise
+        ``PlannerGenerationError`` so callers can emit a structured error event.
+        """
+        if overwrite:
+            spec = {**spec, "overwrite": True}
+        # Persist before generating so an interrupted request can be retried
+        # without depending on the model still remembering its draft.
+        _save_pending_spec(thread_id, spec)
+        log.info(
+            "planner skill execution started request_id=%s thread_id=%s skill_name=%s",
+            request_id,
+            thread_id,
+            spec.get("name", "-"),
+        )
+
+        result_holder: dict[str, Any] = {}
+        try:
+            task = asyncio.create_task(asyncio.to_thread(_generate_planner_skill, spec, thread_id))
+            async for event in _pump_task(task, request_id, "executing_skill", result_holder):
+                yield event
+            result = result_holder["result"]
+        except FileExistsError as exc:
+            log.info(
+                "planner skill already exists request_id=%s thread_id=%s path=%s",
+                request_id,
+                thread_id,
+                exc,
+            )
+            holder["answer"] = f"{exc}\n如需替换它，请回复“覆盖生成”。"
+            return
+        except Exception as exc:
+            log.warning(
+                "planner skill execution failed request_id=%s thread_id=%s",
+                request_id,
+                thread_id,
+                exc_info=True,
+            )
+            if not allow_repair:
+                raise _generation_error(exc) from exc
+
+            yield {
+                "type": "status",
+                "stage": "repairing_spec",
+                "request_id": request_id,
+                "thread_id": thread_id,
+            }
+            repair_holder: dict[str, Any] = {}
+            try:
+                repair_task = asyncio.create_task(
+                    self._reply_with_skill_context(_repair_prompt(exc), thread_id, user_id)
+                )
+                async for event in _pump_task(repair_task, request_id, "repairing_spec", repair_holder):
+                    yield event
+                repaired_spec = _extract_execution_spec(repair_holder["result"])
+            except Exception as repair_exc:
+                raise _generation_error(exc, repair_error=repair_exc) from repair_exc
+            if repaired_spec is None:
+                raise _generation_error(exc)
+
+            _save_pending_spec(thread_id, repaired_spec)
+            retry_holder: dict[str, Any] = {}
+            try:
+                retry_task = asyncio.create_task(
+                    asyncio.to_thread(_generate_planner_skill, repaired_spec, thread_id)
+                )
+                async for event in _pump_task(retry_task, request_id, "executing_skill", retry_holder):
+                    yield event
+                result = retry_holder["result"]
+            except Exception as retry_exc:
+                raise _generation_error(exc, retry_error=retry_exc) from retry_exc
+
+        followup = _skill_followup_prompt(result)
+        if followup:
+            yield {
+                "type": "status",
+                "stage": "following_up",
+                "request_id": request_id,
+                "thread_id": thread_id,
+            }
+            followup_holder: dict[str, Any] = {}
+            followup_task = asyncio.create_task(
+                self._reply_with_skill_context(followup, thread_id, user_id)
+            )
+            async for event in _pump_task(followup_task, request_id, "following_up", followup_holder):
+                yield event
+            answer = followup_holder["result"]
+            retry_spec = _extract_execution_spec(answer)
+            if retry_spec is not None:
+                _save_pending_spec(thread_id, retry_spec)
+                retry_holder = {}
+                retry_task = asyncio.create_task(
+                    asyncio.to_thread(_generate_planner_skill, retry_spec, thread_id)
+                )
+                async for event in _pump_task(retry_task, request_id, "executing_skill", retry_holder):
+                    yield event
+                result = retry_holder["result"]
+                holder["answer"] = _skill_followup_prompt(result) or _format_execution_result(result)
+            else:
+                holder["answer"] = answer
+        else:
+            holder["answer"] = _format_execution_result(result)
+
+        if result.get("skill_dir"):
+            _clear_pending_spec(thread_id)
+        log.info(
+            "planner skill execution finished request_id=%s skill_dir=%s",
+            request_id,
+            result.get("skill_dir", "-"),
+        )
+
     async def run(
         self,
         message: str,
@@ -641,10 +957,31 @@ class PlannerEngine:
         input_message, workspace, before_outputs = self._prepare_request(
             message, thread_id, user_id, request_id, attachments
         )
-        events: list[Any] = []
-        agent = self._require_agent()
 
         log.info("planner request started request_id=%s thread_id=%s user_id=%s", request_id, thread_id, user_id)
+
+        holder: dict[str, Any] = {}
+        retry_spec = _load_pending_spec(thread_id) if _is_retry_message(message) else None
+        if retry_spec is not None:
+            try:
+                async for _ in self._stream_execute_spec(
+                    retry_spec,
+                    thread_id,
+                    user_id,
+                    request_id,
+                    holder,
+                    overwrite="覆盖" in message,
+                ):
+                    pass
+            except PlannerGenerationError as exc:
+                log.warning("planner retry failed request_id=%s", request_id, exc_info=True)
+                raise RuntimeError(str(exc)) from exc
+            answer = holder.get("answer") or "未能重新生成该算子，请稍后重试。"
+            await self._compact_thread_history(thread_id, user_id, request_id)
+            return answer
+
+        events: list[Any] = []
+        agent = self._require_agent()
         async for event in agent.astream(input_message, config=self._config(thread_id, user_id)):
             events.append(event)
 
@@ -655,46 +992,19 @@ class PlannerEngine:
         answer, _ = _extract_final_response(events)
         execution_spec = _extract_execution_spec(answer)
         if execution_spec is not None:
-            log.info(
-                "planner skill execution started request_id=%s thread_id=%s skill_name=%s",
-                request_id,
-                thread_id,
-                execution_spec.get("name", "-"),
-            )
             try:
-                result = await asyncio.to_thread(_generate_planner_skill, execution_spec, thread_id)
-            except FileExistsError as exc:
-                log.info(
-                    "planner skill already exists request_id=%s thread_id=%s path=%s",
-                    request_id,
+                async for _ in self._stream_execute_spec(
+                    execution_spec,
                     thread_id,
-                    exc,
-                )
-                answer = f"{exc}\n如需替换它，请回复“覆盖生成”。"
-            except Exception:
-                log.exception(
-                    "planner skill execution failed request_id=%s thread_id=%s",
+                    user_id,
                     request_id,
-                    thread_id,
-                )
-                raise
-            else:
-                followup = _skill_followup_prompt(result)
-                if followup:
-                    log.info("planner skill requested followup request_id=%s", request_id)
-                    answer = await self._reply_with_skill_context(followup, thread_id, user_id)
-                    retry_spec = _extract_execution_spec(answer)
-                    if retry_spec is not None:
-                        result = await asyncio.to_thread(_generate_planner_skill, retry_spec, thread_id)
-                        retry_followup = _skill_followup_prompt(result)
-                        answer = retry_followup or _format_execution_result(result)
-                else:
-                    answer = _format_execution_result(result)
-                log.info(
-                    "planner skill execution finished request_id=%s skill_dir=%s",
-                    request_id,
-                    result.get("skill_dir", "-"),
-                )
+                    holder,
+                ):
+                    pass
+                answer = holder.get("answer") or answer
+            except PlannerGenerationError as exc:
+                log.warning("planner skill execution failed request_id=%s", request_id, exc_info=True)
+                raise RuntimeError(str(exc)) from exc
 
         if not answer:
             answer = "未收到可执行的 skill 规格，请重新确认生成请求。"
@@ -733,11 +1043,73 @@ class PlannerEngine:
             "user_id": user_id,
         }
 
-        async for stream_part in agent.astream(
-            input_message,
-            config=self._config(thread_id, user_id),
-            stream_mode=["messages", "updates"],
+        # A short retry message reuses the last confirmed spec instead of asking
+        # the model to remember it from (possibly compacted) chat history.
+        retry_spec = _load_pending_spec(thread_id) if _is_retry_message(message) else None
+        if retry_spec is not None:
+            log.info("planner retry with pending spec request_id=%s thread_id=%s", request_id, thread_id)
+            yield {
+                "type": "status",
+                "stage": "executing_skill",
+                "request_id": request_id,
+                "thread_id": thread_id,
+            }
+            holder: dict[str, Any] = {}
+            error_event: dict[str, Any] | None = None
+            try:
+                async for event in self._stream_execute_spec(
+                    retry_spec,
+                    thread_id,
+                    user_id,
+                    request_id,
+                    holder,
+                    overwrite="覆盖" in message,
+                ):
+                    yield event
+            except PlannerGenerationError as exc:
+                log.warning("planner retry failed request_id=%s", request_id, exc_info=True)
+                error_event = exc.to_event(request_id, thread_id)
+            latest_answer = holder.get("answer", "")
+            if error_event is not None:
+                yield error_event
+            elif not latest_answer:
+                latest_answer = "未能重新生成该算子，请稍后重试。"
+            changed_files = workspace.detect_changed_downloadables(before_outputs)
+            if changed_files:
+                yield {
+                    "type": "artifact",
+                    "request_id": request_id,
+                    "files": changed_files,
+                }
+            await self._compact_thread_history(thread_id, user_id, request_id)
+            yield {
+                "type": "done",
+                "request_id": request_id,
+                "content": "" if error_event is not None else latest_answer,
+                "token_usage": None,
+            }
+            log.info(
+                "planner stream finished request_id=%s answer_chars=%s latency=%.2fs",
+                request_id,
+                len(latest_answer),
+                time.time() - started,
+            )
+            return
+
+        async for stream_part in _iterate_with_heartbeat(
+            agent.astream(
+                input_message,
+                config=self._config(thread_id, user_id),
+                stream_mode=["messages", "updates"],
+            ),
+            request_id,
+            "generating",
         ):
+            if isinstance(stream_part, dict):
+                if stream_part.get("type") == "status":
+                    yield stream_part
+                continue
+
             mode, payload = _split_stream_part(stream_part)
             if mode == "updates":
                 update_events.append(payload)
@@ -807,6 +1179,7 @@ class PlannerEngine:
             token_usage = token_usage or fallback_usage
 
         execution_spec = _extract_execution_spec(latest_answer)
+        error_event: dict[str, Any] | None = None
         if execution_spec is not None:
             yield {
                 "type": "status",
@@ -815,30 +1188,38 @@ class PlannerEngine:
                 "thread_id": thread_id,
                 "user_id": user_id,
             }
+            holder: dict[str, Any] = {}
             try:
-                result = await asyncio.to_thread(_generate_planner_skill, execution_spec, thread_id)
-            except FileExistsError as exc:
-                latest_answer = f"{exc}\n如需替换它，请回复“覆盖生成”。"
-            else:
-                followup = _skill_followup_prompt(result)
-                if followup:
-                    yield {
-                        "type": "status",
-                        "stage": "following_up",
-                        "request_id": request_id,
-                        "thread_id": thread_id,
-                        "user_id": user_id,
-                    }
-                    latest_answer = await self._reply_with_skill_context(followup, thread_id, user_id)
-                    retry_spec = _extract_execution_spec(latest_answer)
-                    if retry_spec is not None:
-                        result = await asyncio.to_thread(_generate_planner_skill, retry_spec, thread_id)
-                        retry_followup = _skill_followup_prompt(result)
-                        latest_answer = retry_followup or _format_execution_result(result)
-                else:
-                    latest_answer = _format_execution_result(result)
+                async for event in self._stream_execute_spec(
+                    execution_spec,
+                    thread_id,
+                    user_id,
+                    request_id,
+                    holder,
+                ):
+                    yield event
+                latest_answer = holder.get("answer") or latest_answer
+            except PlannerGenerationError as exc:
+                log.warning("planner skill execution failed request_id=%s", request_id, exc_info=True)
+                error_event = exc.to_event(request_id, thread_id)
         elif not latest_answer:
             latest_answer = "未收到可执行的 skill 规格，请重新确认生成请求。"
+
+        if error_event is not None:
+            yield error_event
+            await self._compact_thread_history(thread_id, user_id, request_id)
+            yield {
+                "type": "done",
+                "request_id": request_id,
+                "content": "",
+                "token_usage": token_usage,
+            }
+            log.info(
+                "planner stream failed request_id=%s latency=%.2fs",
+                request_id,
+                time.time() - started,
+            )
+            return
 
         changed_files = workspace.detect_changed_downloadables(before_outputs)
         if changed_files:
