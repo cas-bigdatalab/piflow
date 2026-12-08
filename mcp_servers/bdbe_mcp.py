@@ -74,7 +74,7 @@ async def search_bdbe_metadata(
     数据库未明确时，先通过数据库索引信息定位；仍不能确定时请用户选择，不默认使用 BIE。
     items 保留 source、db、sdi、id、title、description、raw；存在真实 Accession 时才有 accessions。
     BDBE 记录可能是项目、序列或其他元数据，不一定是可下载数据集。total=null 表示总量未知。
-    详情使用记录的 db 与 sdi；GenBank 下载把工具结果中的记录 id 传入 dataids，不另取其他标识替代。
+    详情使用记录的 db 与 sdi；GenBank 下载把记录的 accessions（源字段 Accession）传入 dataids，不能使用元数据记录 id 替代。
     本工具不执行分子结构相似度计算、性质区间筛选或文件格式导出。
     """
     db = db.strip()
@@ -161,7 +161,7 @@ async def get_bdbe_db_indexes(
     annotations={"title": "BDBE GenBank 下载", "readOnlyHint": False, "destructiveHint": False,
         "idempotentHint": True, "openWorldHint": True},
     meta=_metadata("BDBE GenBank 下载", "download", "url", atomic=True,
-        bind={"dataids": ["/id"]}, input_checks=_SOURCE,
+        bind={"dataids": ["/accessions"]}, input_checks=_SOURCE,
         artifact={"path": "/resource", "kind": "file", "execution_context": True, "replay_safe": True},
         result={"kind": "file_artifact", "requires": [
             {"path": "/resource/source_ref"}, {"path": "/downloadUrl"},
@@ -173,12 +173,14 @@ async def download_bdbe_genbank(
     dataids: Annotated[
         Annotated[str, Field(min_length=1, max_length=10000)] |
         Annotated[list[Annotated[str, Field(min_length=1, max_length=500)]], Field(min_length=1, max_length=1000)],
-        Field(description="BDBE 数据记录的 id；单条使用已选工具结果中的记录 id 原值，多个 ID 可传字符串列表，也兼容英文逗号分隔；也可使用用户明确提供的数据 ID，不另取 sdi、UID、CSTR 或 Accession 替代")],
+        Field(description="核酸序列的 Accession；从已选记录的 accessions 绑定，也可使用用户明确提供的 Accession。保留原值及版本号；支持单个字符串、字符串列表或英文逗号分隔。不能使用元数据记录的 id、sdi、UID 或 CSTR 替代")],
     sessionid: Annotated[str | None, Field(max_length=500, description="上游明确提供的会话标识；通常省略")] = None,
 ) -> dict[str, Any]:
     """下载并保存 BDBE GenBank 文件，返回 MCP artifact 下载链接。
 
     仅用于核酸序列 GenBank 下载，不是通用元数据导出或任意数据集下载。
+    dataids 使用 Accession；已有 accessions 时直接下载。所选记录缺少 accessions 时，可先用 db 与 sdi 查询详情补充。
+    详情仍未提供时，说明该记录暂缺 GenBank 下载标识，请用户补充 Accession 或选择其他记录，不从其他标识推导。
     文件由服务端流式下载并保存到受保护的 artifact 存储，返回本服务生成的 downloadUrl。
     同一执行请求可复用已发布文件；不向调用方暴露 BDBE 源站的会话信息。
     """

@@ -26,15 +26,16 @@ from .test_file_pipeline import files
 from .test_planning import approve
 
 
-@pytest.mark.parametrize("extra", [{"UID": 44}, {"UID": 44, "Accession": "NC_000001"}])
-def test_search_detail_download_followups_with_real_mcp(engine, files, upstream, monkeypatch, extra):
+@pytest.mark.parametrize("accession", ["NC_000001.11", ["NC_000001.11", "AB123456.1"]])
+def test_search_detail_download_followups_with_real_mcp(engine, files, upstream, monkeypatch, accession):
     calls = []
+    expected = [accession] if isinstance(accession, str) else accession
     def search(**kw):
         calls.append(("search", kw))
-        return {"results": [row(**extra)], "total": 1}
+        return {"results": [row(UID=44)], "total": 1}
     def detail(**kw):
         calls.append(("detail", kw))
-        return row(**extra)
+        return row(UID=44, Accession=accession)
     monkeypatch.setattr(bdbe_mcp, "query_metadata", search)
     monkeypatch.setattr(bdbe_mcp, "get_metadata_detail", detail)
     async def run():
@@ -66,7 +67,8 @@ def test_search_detail_download_followups_with_real_mcp(engine, files, upstream,
             assert [kind for kind, _ in calls] == ["search"]*4+["detail"]
             assert calls[-1][1]["db"] == "BIE" and calls[-1][1]["sdi"] == "BIE-1"
             call, = upstream.calls
-            assert parse_qs(urlsplit(call["url"]).query) == {"dataids": ["BIE-1"]}
+            assert parse_qs(urlsplit(call["url"]).query) == {"dataids": [",".join(expected)]}
+            assert link["query"]["dataids"] == expected
             assert details[0]["data"]["items"][0]["item"]["id"] == "BIE-1"
         finally:
             await service.close()
@@ -74,13 +76,14 @@ def test_search_detail_download_followups_with_real_mcp(engine, files, upstream,
 
 
 @pytest.mark.parametrize("include_detail", [False, True])
-def test_plan_binds_download_from_record_id_without_accession(
+def test_plan_binds_download_from_search_or_detail_accessions(
         engine, files, upstream, monkeypatch, include_detail):
     calls = []
+    accessions = ["NC_000001.11", "AB123456.1"]
     monkeypatch.setattr(bdbe_mcp, "query_metadata", lambda **kw:
-        calls.append(("search", kw)) or {"results": [row(UID=44)], "total": 1})
+        calls.append(("search", kw)) or {"results": [row(UID=44, **({} if include_detail else {"Accession": accessions}))], "total": 1})
     monkeypatch.setattr(bdbe_mcp, "get_metadata_detail", lambda **kw:
-        calls.append(("detail", kw)) or row(UID=44))
+        calls.append(("detail", kw)) or row(UID=44, Accession=accessions))
 
     async def run():
         steps = [{"key": "find", "tool": "search_bdbe_metadata", "arguments": {"db": "BIE"}}]
@@ -104,7 +107,8 @@ def test_plan_binds_download_from_record_id_without_accession(
             value = result_cards(events)[0]["data"]["items"][0]
             assert value["downloadUrl"].startswith("https://testserver/api/piflow/v1/mcp/artifacts/")
             call, = upstream.calls
-            assert parse_qs(urlsplit(call["url"]).query) == {"dataids": ["BIE-1"]}
+            assert parse_qs(urlsplit(call["url"]).query) == {"dataids": [",".join(accessions)]}
+            assert value["query"]["dataids"] == accessions
             assert len(service.artifacts.recent("alice")) == 1 and len(files.writes) == 2
             saved = payload(service, sid, events)
             assert saved["plan"]["acceptance"]["file"]["state"] == "accepted"
@@ -113,19 +117,19 @@ def test_plan_binds_download_from_record_id_without_accession(
     asyncio.run(run())
 
 
-def test_explicit_data_id_batch_uses_one_download_call(engine, files, upstream):
+def test_explicit_accession_batch_uses_one_download_call(engine, files, upstream):
     async def run():
         dialogue = BareDialogue(
-            remote("download_bdbe_genbank", dataids=["BIE-1", "BIE-2"],
+            remote("download_bdbe_genbank", dataids=["NC_000001.11", "AB123456.1"],
                 **{TASK: {"complete_request": True, "operation": "download", "output_format": "gbff"}}),
             text("已提供下载入口。"))
         service = DatasetQA(engine, dialogue, MCPGateway({"piflow-corpus": Server(mcp)}), agent_profile=BDBE_PROFILE)
         try:
-            values = await collect(service, session(service), "从 BDBE 下载数据 ID BIE-1、BIE-2 的 GenBank 文件")
+            values = await collect(service, session(service), "从 BDBE 下载 Accession 为 NC_000001.11、AB123456.1 的 GenBank 文件")
             cards = result_cards(values)
             assert len(cards) == 1
             call, = upstream.calls
-            assert parse_qs(urlsplit(call["url"]).query) == {"dataids": ["BIE-1,BIE-2"]}
+            assert parse_qs(urlsplit(call["url"]).query) == {"dataids": ["NC_000001.11,AB123456.1"]}
             assert cards[0]["data"]["items"][0]["downloadUrl"].startswith("https://testserver/api/piflow/v1/mcp/artifacts/")
             assert_completed(service, None, values[-1])
             assert len(service.artifacts.recent("alice")) == 1 and len(files.writes) == 2
@@ -139,14 +143,17 @@ def test_explicit_data_id_batch_uses_one_download_call(engine, files, upstream):
 @pytest.mark.parametrize("empty", [False, True])
 def test_http_mcp_download_and_empty_result_use_shared_qa(engine, files, upstream, monkeypatch, planned, empty):
     monkeypatch.delenv("DATASET_QA_ARTIFACT_BASE_URL")
+    monkeypatch.setattr(bdbe_mcp, "query_metadata", lambda **kw:
+        {"results": [row(UID=44, Accession="AB123456.1")], "total": 1})
     if empty:
         upstream.body = b""
     async def run():
         async with http_mcp("/api/piflow/v1/mcp") as base:
-            args = {"dataids": "record-1"}
+            args = {"dataids": "AB123456.1"}
             if planned:
                 spec = {"outcomes": [{"key": "file", "description": "GenBank file", "kind": "file_artifact"}],
-                    "steps": [{"key": "download", "tool": "download_bdbe_genbank", "arguments": args,
+                    "steps": [{"key": "find", "tool": "search_bdbe_metadata", "arguments": {"db": "BIE"}},
+                        {"key": "download", "tool": "download_bdbe_genbank", "object": {"step": "find", "path": "/items/0"},
                         "operation": "download", "output_format": "gbff", "produces": ["file"]}]}
                 dialogue = BareDialogue(action("remember", plan=spec), approve, text())
             else:
@@ -155,15 +162,18 @@ def test_http_mcp_download_and_empty_result_use_shared_qa(engine, files, upstrea
             service = DatasetQA(engine, dialogue, MCPGateway({"piflow-corpus": Server(base+"/")}), agent_profile=BDBE_PROFILE)
             try:
                 sid = session(service)
-                events = await collect(service, sid, "从 BDBE 下载数据 ID record-1 的 GenBank 文件")
+                message = ("查询 BDBE 的 BIE 数据库，下载第一条记录的 GenBank 文件" if planned else
+                    "从 BDBE 下载 Accession 为 AB123456.1 的 GenBank 文件")
+                events = await collect(service, sid, message)
                 saved = payload(service, sid, events)
                 assert "error" not in saved
-                receipt, = saved["operations"][0]["attempts"]
+                receipt, = saved["operations"][-1]["attempts"]
                 assert receipt["acceptance"] == ("unavailable" if empty else "accepted")
                 if planned:
                     assert saved["plan"]["acceptance"]["file"]["state"] == receipt["acceptance"]
                 links = delivery_links(result_cards(events))
                 assert len(upstream.calls) == 1 and upstream.closed == 1
+                assert parse_qs(urlsplit(upstream.calls[0]["url"]).query) == {"dataids": ["AB123456.1"]}
                 if empty:
                     assert not links and not files.writes and not service.artifacts.recent("alice")
                 else:

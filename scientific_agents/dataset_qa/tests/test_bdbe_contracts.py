@@ -362,12 +362,23 @@ def test_raw_catalogue_contracts_and_scoped_agent_views():
             assert not same_object_identity(detail, *records)
             with pytest.raises(QAError):
                 inputs(detail, {}, {**records[0], "source": "corpus"})
-            assert inputs(download, {}, records[0])["dataids"] == "BIE-1"
-            selected = backend.metadata_page({"results": [row(UID=44, Accession="NC_000001.11")]})["items"][0]
-            assert inputs(download, {}, selected)["dataids"] == selected["id"] == "BIE-1"
-            # The output record ID is authoritative even when other fields differ.
-            assert inputs(download, {}, {**selected, "id": "data-17"})["dataids"] == "data-17"
-            for missing in ({**selected, "id": None}, {**selected, "source": "corpus"}):
+            with pytest.raises(QAError, match="缺少"):
+                inputs(download, {}, records[0])
+            for accession, expected in [
+                ("NC_000001.11", ["NC_000001.11"]),
+                ("NC_000001.11, AB123456.1", ["NC_000001.11", "AB123456.1"]),
+                (["NC_000001.11", "AB123456.1", "NC_000001.11"], ["NC_000001.11", "AB123456.1"]),
+            ]:
+                selected = backend.metadata_page({"results": [row(UID=44, Accession=accession)]})["items"][0]
+                assert selected["id"] == selected["sdi"] == "BIE-1"
+                assert inputs(download, {}, selected)["dataids"] == expected
+                assert inputs(download, {"dataids": expected}, selected)["dataids"] == expected
+                # Metadata identity does not supply or replace sequence accessions.
+                assert inputs(download, {}, {**selected, "id": None})["dataids"] == expected
+                assert inputs(download, {}, {**selected, "id": "data-17"})["dataids"] == expected
+                with pytest.raises(QAError, match="不一致"):
+                    inputs(download, {"dataids": [selected["id"]]}, selected)
+            for missing in ({**selected, "accessions": None}, {**selected, "source": "corpus"}):
                 with pytest.raises(QAError):
                     inputs(download, {}, missing)
             desc = profile(loaded["search_bdbe_metadata"])

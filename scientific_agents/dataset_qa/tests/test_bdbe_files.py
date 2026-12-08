@@ -25,7 +25,9 @@ GBFF = b"LOCUS       EXAMPLE                   4 bp    DNA\nACCESSION   record-1
 
 @pytest.fixture
 def upstream(files, monkeypatch):
-    config = SimpleNamespace(timeout_seconds=7, download_timeout_seconds=19, max_download_ids=100)
+    config = SimpleNamespace(base_url="http://bdbe-proxy.invalid:8003", host_header="bdbe.cn",
+        access_key="test-only-upstream-key", access_key_env="", timeout_seconds=7,
+        download_timeout_seconds=19, max_download_ids=100)
     monkeypatch.setattr(backend, "get_settings", lambda: SimpleNamespace(bdbe=config))
     state = SimpleNamespace(calls=[], closed=0, status=200, body=GBFF, chunks=None,
         headers={"Content-Type": "application/octet-stream"}, failure=None, config=config)
@@ -67,7 +69,7 @@ def test_streamed_file_has_requested_ids_and_downloadable_bytes(files, upstream,
     result = run_download(dataids)
     call, = upstream.calls
     target = urlsplit(call["url"])
-    assert (target.scheme, target.netloc, target.path) == ("https", "bdbe.cn", "/bioservice/nuc/genbank")
+    assert (target.scheme, target.netloc, target.path) == ("http", "bdbe-proxy.invalid:8003", "/bioservice/nuc/genbank")
     assert parse_qs(target.query) == {"dataids": [",".join(expected)]}
     assert not target.fragment and result["query"]["dataids"] == expected
     assert call["timeout"] == (7, 19) and call["stream"] is True
@@ -117,7 +119,8 @@ def test_real_mcp_file_contract_and_signed_execution(upstream, sessionid):
     asyncio.run(run())
     call, = upstream.calls
     assert call["cookies"] == ({"sessionid": sessionid} if sessionid else None)
-    assert "X-AK" not in call["headers"] and upstream.closed == 1
+    assert call["headers"]["X-AK"] == upstream.config.access_key
+    assert call["headers"]["Host"] == upstream.config.host_header and upstream.closed == 1
 
 
 @pytest.mark.parametrize("body", [b'{"code":401,"message":"not logged in"}', b'[{"error":"unavailable"}]',
