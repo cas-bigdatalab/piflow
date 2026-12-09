@@ -50,6 +50,7 @@
 - **MdFigureTextPairBuilder**: MD论文图文对生产
 - **MdFigureTextPairExtractor**: MD图文对提取
 - **mixture_formatter**: 混合格式化器
+- **OcrPageFigureTextExtractor**: OCR页面图文对提取
 - **parquet_formatter**: Parquet格式化器
 - **pdf_create**: PDF文件创建工具
 - **pdf_crop**: PDF文件裁剪工具

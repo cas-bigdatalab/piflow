@@ -123,6 +123,17 @@ def run(pdf_path, input_jsonl, output_zip, padding=0):
                     continue
 
                 pages = record.get("pages") or []
+                if record.get("figures"):
+                    try:
+                        figures = record["figures"]
+                        if isinstance(figures, str):
+                            figures = json.loads(figures)
+                        pages = figures.get("pages") or pages
+                    except Exception as exc:
+                        summary["errors"].append(
+                            f"第 {line_no} 行 figures 解析失败: {exc}"
+                        )
+                        continue
                 if not pages:
                     summary["skipped"].append(f"第 {line_no} 行 pages 为空")
                     continue
