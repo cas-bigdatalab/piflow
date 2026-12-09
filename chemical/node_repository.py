@@ -5,7 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Any, Iterable
 
-from psycopg2.extras import RealDictCursor
+from psycopg2.extras import Json, RealDictCursor
 
 from database.postgres import get_connection
 
@@ -148,8 +148,9 @@ def ensure_schema(connection=None) -> None:
                     id BIGSERIAL PRIMARY KEY,
                     process_id TEXT NOT NULL,
                     job_id TEXT NOT NULL,
-                    node_name TEXT NOT NULL,
+                    node_name TEXT,
                     software_key TEXT NOT NULL,
+                    candidate_nodes JSONB NOT NULL DEFAULT '[]'::jsonb,
                     instance_id BIGINT REFERENCES {CHEMICAL_NODE_SOFTWARE_INSTANCE_TABLE}(id)
                         ON DELETE RESTRICT,
                     stop_name TEXT NOT NULL DEFAULT '',
@@ -863,6 +864,37 @@ def try_reserve_software_instances(
     return tuple(reserved)
 
 
+def try_reserve_candidate_instances(
+    connection,
+    *,
+    candidates: Iterable[tuple[str, Iterable[str]]],
+) -> tuple[dict[str, Any], ...] | None:
+    """Atomically reserve all required software on one candidate node."""
+    normalized = tuple(
+        (str(node_name).strip(), tuple(dict.fromkeys(
+            str(item).strip() for item in software_keys if str(item).strip()
+        )))
+        for node_name, software_keys in candidates
+        if str(node_name).strip()
+    )
+    for node_name, software_keys in normalized:
+        reserved: list[dict[str, Any]] = []
+        for software_key in software_keys:
+            row = try_reserve_software_instance(
+                connection,
+                node_name=node_name,
+                software_key=software_key,
+            )
+            if row is None:
+                for item in reserved:
+                    release_software_instance(connection, instance_id=int(item["id"]))
+                break
+            reserved.append(row)
+        else:
+            return tuple(reserved)
+    return None
+
+
 def release_software_instance(connection, *, instance_id: int) -> None:
     with connection.cursor() as cursor:
         cursor.execute(
@@ -885,34 +917,78 @@ def create_waiting_jobs(
     flow_name: str,
     user_id: str,
     bindings: Iterable[tuple[str, str]],
+    candidate_nodes: Iterable[dict[str, Any]] = (),
+    software_keys: Iterable[str] = (),
 ) -> None:
-    normalized = sorted(
+    normalized_bindings = sorted(
         {
             (str(node_name).strip(), str(software_key).strip())
             for node_name, software_key in bindings
             if str(node_name).strip() and str(software_key).strip()
         }
     )
+    candidate_payload = Json(list(candidate_nodes))
+    normalized_software = sorted(
+        {
+            str(item).strip()
+            for item in software_keys
+            if str(item).strip()
+        }
+    )
     with connection.cursor() as cursor:
+        if normalized_software:
+            normalized = [("", software_key) for software_key in normalized_software]
+        else:
+            normalized = normalized_bindings
         for node_name, software_key in normalized:
+            if node_name:
+                cursor.execute(
+                    f"""
+                    INSERT INTO {CHEMICAL_NODE_RUNNING_JOB_TABLE} (
+                        process_id, job_id, node_name, software_key, candidate_nodes,
+                        stop_name, flow_name, user_id, status,
+                        started_at, updated_at
+                    )
+                    VALUES (%s, %s, %s, %s, %s, %s, %s, %s, 'WAITING', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)
+                    ON CONFLICT (process_id, job_id, node_name, software_key)
+                    DO UPDATE SET status = 'WAITING', instance_id = NULL,
+                                  candidate_nodes = EXCLUDED.candidate_nodes,
+                                  finished_at = NULL,
+                                  error_message = '', updated_at = CURRENT_TIMESTAMP
+                    """,
+                    (process_id, job_id, node_name, software_key, candidate_payload,
+                     stop_name, flow_name, user_id),
+                )
+                continue
+            cursor.execute(
+                f"""
+                UPDATE {CHEMICAL_NODE_RUNNING_JOB_TABLE}
+                SET status = 'WAITING', instance_id = NULL,
+                    candidate_nodes = %s, stop_name = %s, flow_name = %s,
+                    user_id = %s, finished_at = NULL, error_message = '',
+                    updated_at = CURRENT_TIMESTAMP
+                WHERE process_id = %s AND job_id = %s
+                  AND node_name IS NULL AND software_key = %s
+                """,
+                (candidate_payload, stop_name, flow_name, user_id,
+                 process_id, job_id, software_key),
+            )
+            if cursor.rowcount:
+                continue
             cursor.execute(
                 f"""
                 INSERT INTO {CHEMICAL_NODE_RUNNING_JOB_TABLE} (
-                    process_id, job_id, node_name, software_key,
+                    process_id, job_id, node_name, software_key, candidate_nodes,
                     stop_name, flow_name, user_id, status,
                     started_at, updated_at
                 )
-                VALUES (%s, %s, %s, %s, %s, %s, %s, 'WAITING', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)
-                ON CONFLICT (process_id, job_id, node_name, software_key)
-                DO UPDATE SET status = 'WAITING', instance_id = NULL,
-                              finished_at = NULL,
-                              error_message = '', updated_at = CURRENT_TIMESTAMP
+                VALUES (%s, %s, NULL, %s, %s, %s, %s, %s, 'WAITING', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)
                 """,
                 (
                     process_id,
                     job_id,
-                    node_name,
                     software_key,
+                    candidate_payload,
                     stop_name,
                     flow_name,
                     user_id,
@@ -952,6 +1028,35 @@ def start_running_jobs(
                   AND status = 'WAITING'
                 """,
                 (instance_id, process_id, job_id, node_name, software_key),
+            )
+            updated += cursor.rowcount
+    return updated == len(normalized)
+
+
+def start_candidate_running_jobs(
+    connection,
+    *,
+    process_id: str,
+    job_id: str,
+    bindings: Iterable[tuple[str, str, int]],
+) -> bool:
+    normalized = sorted({
+        (str(node_name).strip(), str(software_key).strip(), int(instance_id))
+        for node_name, software_key, instance_id in bindings
+        if str(node_name).strip() and str(software_key).strip()
+    })
+    updated = 0
+    with connection.cursor() as cursor:
+        for node_name, software_key, instance_id in normalized:
+            cursor.execute(
+                f"""
+                UPDATE {CHEMICAL_NODE_RUNNING_JOB_TABLE}
+                SET node_name = %s, instance_id = %s, status = 'RUNNING',
+                    finished_at = NULL, error_message = '', updated_at = CURRENT_TIMESTAMP
+                WHERE process_id = %s AND job_id = %s
+                  AND software_key = %s AND status = 'WAITING'
+                """,
+                (node_name, instance_id, process_id, job_id, software_key),
             )
             updated += cursor.rowcount
     return updated == len(normalized)

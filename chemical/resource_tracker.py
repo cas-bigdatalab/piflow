@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import time
 from collections.abc import Iterable
+from typing import Any
 
 from database.postgres import get_connection
 
@@ -11,7 +12,9 @@ from .node_repository import (
     finish_process_running_jobs,
     recover_stale_running_jobs,
     create_waiting_jobs,
+    start_candidate_running_jobs,
     start_running_jobs,
+    try_reserve_candidate_instances,
     try_reserve_software_instances,
     release_software_instance,
 )
@@ -49,6 +52,26 @@ class ChemicalResourceTracker:
             for instance_id in instance_ids:
                 release_software_instance(connection, instance_id=int(instance_id))
 
+    def reserve_candidates_until_available(
+        self,
+        *,
+        candidates: Iterable[tuple[str, Iterable[str]]],
+        poll_interval_seconds: float = 1.0,
+    ) -> tuple[tuple[str, str, int], ...]:
+        normalized = tuple((str(node), tuple(software)) for node, software in candidates)
+        while True:
+            with get_connection() as connection:
+                rows = try_reserve_candidate_instances(
+                    connection,
+                    candidates=normalized,
+                )
+            if rows is not None:
+                return tuple(
+                    (str(row["node_name"]), str(row["software_key"]), int(row["id"]))
+                    for row in rows
+                )
+            time.sleep(max(float(poll_interval_seconds), 0.05))
+
     def release(self, *, bindings: Iterable[tuple[str, str]]) -> None:
         self._change(bindings=bindings, delta=-1)
 
@@ -70,6 +93,21 @@ class ChemicalResourceTracker:
                 bindings=bindings,
             )
 
+    def start_candidate_job(
+        self,
+        *,
+        process_id: str,
+        job_id: str,
+        bindings: Iterable[tuple[str, str, int]],
+    ) -> bool:
+        with get_connection() as connection:
+            return start_candidate_running_jobs(
+                connection,
+                process_id=process_id,
+                job_id=job_id,
+                bindings=bindings,
+            )
+
     def create_waiting_job(
         self,
         *,
@@ -79,6 +117,8 @@ class ChemicalResourceTracker:
         flow_name: str,
         user_id: str,
         bindings: Iterable[tuple[str, str]],
+        candidate_nodes: Iterable[dict[str, Any]] = (),
+        software_keys: Iterable[str] = (),
     ) -> None:
         with get_connection() as connection:
             create_waiting_jobs(
@@ -89,6 +129,8 @@ class ChemicalResourceTracker:
                 flow_name=flow_name,
                 user_id=user_id,
                 bindings=bindings,
+                candidate_nodes=candidate_nodes,
+                software_keys=software_keys,
             )
 
     def finish_job(

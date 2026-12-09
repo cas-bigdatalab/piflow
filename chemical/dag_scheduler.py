@@ -28,6 +28,7 @@ class ChemicalScheduleDecision:
     reason: str
     resource_node_name: str | None = None
     resource_bindings: tuple[tuple[str, str], ...] = ()
+    candidate_nodes: tuple[dict[str, Any], ...] = ()
 
 
 @dataclass(frozen=True)
@@ -111,29 +112,34 @@ def schedule_chemical_dag(
             )
             continue
 
-        execution_node = _select_execution_node(
+        execution_nodes = _select_execution_nodes(
             config=config,
             required_software=required_software,
         )
-        target_server = f"{execution_node.ip}:{execution_node.port}"
+        candidate_nodes = tuple(
+            {
+                "node_name": item.name,
+                "ip": item.ip,
+                "port": item.port,
+                "server": f"{item.ip}:{item.port}",
+                "software": list(required_software),
+            }
+            for item in execution_nodes
+        )
         nodes[index] = _remote_pipeline_node(
             original_node=node,
-            target_server=target_server,
+            candidate_nodes=candidate_nodes,
             local_server=local_server,
         )
         decisions.append(
             _decision(
                 node,
                 required_software=required_software,
-                target=target_server,
-                node_name=execution_node.name,
+                target="",
+                node_name="",
                 transformed=True,
-                reason="required software is available on remote chemical node",
-                resource_node_name=execution_node.name,
-                resource_bindings=tuple(
-                    (execution_node.name, software)
-                    for software in required_software
-                ),
+                reason="required software is available on candidate chemical nodes",
+                candidate_nodes=candidate_nodes,
             )
         )
 
@@ -210,7 +216,7 @@ def _read_skill_json(path: Path) -> dict[str, Any]:
 def _remote_pipeline_node(
     *,
     original_node: dict[str, Any],
-    target_server: str,
+    candidate_nodes: tuple[dict[str, Any], ...],
     local_server: str,
 ) -> dict[str, Any]:
     node_definition = copy.deepcopy(original_node)
@@ -229,9 +235,9 @@ def _remote_pipeline_node(
         },
         {
             "binding_id": "",
-            "param_name": "target_server",
+            "param_name": "candidate_nodes",
             "value_mode": "manual",
-            "param_value": target_server,
+            "param_value": list(candidate_nodes),
         },
         {
             "binding_id": "",
@@ -240,7 +246,11 @@ def _remote_pipeline_node(
             "param_value": local_server,
         },
     ]
-    remote_node["out_params"] = copy.deepcopy(original_node.get("out_params", []))
+    remote_node["out_params"] = copy.deepcopy(
+        original_node.get("out_params")
+        or original_node.get("output_params")
+        or []
+    )
     return remote_node
 
 
@@ -273,11 +283,11 @@ def _resolve_for_schedule(
     return resolved, ""
 
 
-def _select_execution_node(
+def _select_execution_nodes(
     *,
     config: ChemicalConfig,
     required_software: tuple[str, ...],
-) -> ChemicalNode:
+) -> tuple[ChemicalNode, ...]:
     candidates = [
         node for node in config.nodes
         if _node_has_all_software(node, required_software)
@@ -287,7 +297,7 @@ def _select_execution_node(
         required_text = ", ".join(required_software)
         raise ValueError(f"no chemical node provides required software: {required_text}")
 
-    return candidates[0]
+    return tuple(candidates)
 
 
 def _node_has_all_software(node: ChemicalNode, required_software: tuple[str, ...]) -> bool:
@@ -390,6 +400,7 @@ def _decision(
     reason: str,
     resource_node_name: str | None = None,
     resource_bindings: tuple[tuple[str, str], ...] = (),
+    candidate_nodes: tuple[dict[str, Any], ...] = (),
 ) -> ChemicalScheduleDecision:
     return ChemicalScheduleDecision(
         node_id=str(node.get("node_id", "")),
@@ -401,6 +412,7 @@ def _decision(
         reason=reason,
         resource_node_name=resource_node_name,
         resource_bindings=resource_bindings,
+        candidate_nodes=candidate_nodes,
     )
 
 

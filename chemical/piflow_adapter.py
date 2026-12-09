@@ -71,13 +71,14 @@ def submit_chemical_dag(
                 }
                 for node_name, software_key in decision.resource_bindings
             ),
+            "candidate_nodes": decision.candidate_nodes,
             "execution_node_name": decision.execution_node_name,
             "transformed": decision.transformed,
             "flow_name": flow_name,
             "user_id": user_id or "",
         }
         for decision in plan.decisions
-        if decision.required_software and decision.resource_node_name
+        if decision.required_software
     }
 
     return submit_frontend_dag(
