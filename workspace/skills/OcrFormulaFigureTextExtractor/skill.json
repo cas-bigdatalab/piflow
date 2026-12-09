@@ -1,0 +1,78 @@
+{
+  "name": "OcrFormulaFigureTextExtractor",
+  "display_name_en": "OcrFormulaFigureTextExtractor",
+  "version": "1.0.0",
+  "description": "读取 OCR JSON（支持 .json/.json.gz，按内容自动识别 gzip）和对应 PDF 路径，抽取 formula_isolated 与 formula_caption，配对公式编号并检索文内引用，输出公式级图文对 JSONL。当用户需要从 OCR 结果生成公式图文对时使用此 skill。",
+  "language": "python",
+  "script_path": "scripts/run_ocr_formula_figure_text_extractor.py",
+  "entrypoint": "python scripts/run_ocr_formula_figure_text_extractor.py",
+  "input_params": [
+    {
+      "name": "ocr_json_path",
+      "name_zh": "OCR JSON路径",
+      "role": "input_data",
+      "type": "file",
+      "required": true,
+      "description": "OCR 结果文件路径，支持 .json 和 .json.gz，按文件内容自动识别 gzip"
+    },
+    {
+      "name": "pdf_path",
+      "name_zh": "对应PDF路径",
+      "role": "input_data",
+      "type": "file",
+      "required": true,
+      "description": "OCR 对应的 PDF 文件路径，用于后续公式截图"
+    },
+    {
+      "name": "paper_id",
+      "name_zh": "论文ID",
+      "role": "data",
+      "type": "string",
+      "required": false,
+      "default": "",
+      "description": "论文 ID，默认取 PDF 文件名去后缀"
+    },
+    {
+      "name": "subject",
+      "name_zh": "学科分类",
+      "role": "data",
+      "type": "string",
+      "required": false,
+      "default": "",
+      "description": "写入 Parquet 的学科分类，默认空"
+    },
+    {
+      "name": "output_jsonl",
+      "name_zh": "输出JSONL路径",
+      "role": "output_data",
+      "type": "jsonl_file",
+      "required": true,
+      "description": "公式级图文对 JSONL，包含 figures 截图参数与 parquet_records"
+    }
+  ],
+  "output_params": [
+    {
+      "name": "output_jsonl",
+      "name_zh": "OCR公式图文对JSONL",
+      "role": "output_data",
+      "type": "jsonl_file",
+      "description": "包含 paper_id、figures、parquet_records、processing_success 等字段"
+    }
+  ],
+  "name_zh": "OCR公式图文对提取",
+  "command_template": [
+    "python",
+    "{script_path}",
+    "--ocr_json_path",
+    "{ocr_json_path}",
+    "--pdf_path",
+    "{pdf_path}",
+    "--output_jsonl",
+    "{output_jsonl}",
+    "--paper_id",
+    "{paper_id}",
+    "--subject",
+    "{subject}"
+  ],
+  "tag": "数据抽取"
+}
