@@ -22,6 +22,7 @@ from .node_repository import (
     ensure_schema,
     fetch_node_record,
     fetch_node_records,
+    has_available_software_bindings,
     has_software as db_has_software,
     list_running_jobs,
     list_node_filter_options,
@@ -128,6 +129,14 @@ class ChemicalService:
         self.ensure_schema()
         with get_connection() as conn:
             return db_has_software(conn, node_name=node_name, software=software)
+
+    def has_available_software_bindings(
+        self,
+        bindings: Iterable[tuple[str, str]],
+    ) -> bool:
+        self.ensure_schema()
+        with get_connection() as conn:
+            return has_available_software_bindings(conn, bindings=bindings)
 
     def ensure_schema(self) -> None:
         with get_connection() as conn:

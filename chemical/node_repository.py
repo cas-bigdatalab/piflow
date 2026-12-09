@@ -613,6 +613,44 @@ def has_software(connection, *, node_name: str, software: str) -> bool:
             raise KeyError(f"chemical node not found: {node_name}")
         return False
 
+
+def has_available_software_bindings(
+    connection,
+    *,
+    bindings: Iterable[tuple[str, str]],
+) -> bool:
+    """Return whether every requested binding has an enabled free instance."""
+    normalized = tuple(
+        sorted(
+            {
+                (str(node_name).strip(), str(software).strip())
+                for node_name, software in bindings
+                if str(node_name).strip() and str(software).strip()
+            }
+        )
+    )
+    if not normalized:
+        return False
+    with connection.cursor() as cursor:
+        for node_name, software in normalized:
+            cursor.execute(
+                f"""
+                SELECT 1
+                FROM {CHEMICAL_NODE_SOFTWARE_INSTANCE_TABLE} si
+                JOIN {CHEMICAL_NODE_TABLE} n ON n.name = si.node_name
+                WHERE si.node_name = %s
+                  AND si.software_key = %s
+                  AND n.enabled = TRUE
+                  AND si.enabled = TRUE
+                  AND si.running_count < si.concurrency_limit
+                LIMIT 1
+                """,
+                (node_name, software),
+            )
+            if cursor.fetchone() is None:
+                return False
+    return True
+
 def list_software_instances(
     connection,
     *,
