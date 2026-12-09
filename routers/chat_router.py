@@ -304,7 +304,15 @@ async def planner_chat_stream(req: PlannerChatRequest, request: Request):
         except Exception as exc:
             log.exception("planner stream request failed request_id=%s", request_id)
             yield _encode_sse(
-                {"type": "error", "request_id": request_id, "message": str(exc)},
+                {
+                    "type": "error",
+                    "request_id": request_id,
+                    "thread_id": req.thread_id,
+                    "code": "PLANNER_STREAM_FAILED",
+                    "stage": "streaming",
+                    "retryable": True,
+                    "message": str(exc),
+                },
                 "error",
             )
 

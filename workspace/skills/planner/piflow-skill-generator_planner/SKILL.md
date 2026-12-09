@@ -253,6 +253,7 @@ skill-name/
 - `tag`：可选，写入 frontmatter 和 `skill.json`，用于 DAG 技能类型。
 - `language`：可选，写入 `skill.json`，默认按脚本推断为 `python`。
 - `script_path`、`entrypoint`、`command_template`：必填，写入 `skill.json`；必须指向 skill 内存在的 Python 脚本，并与输入参数一致。
+- `command_template` 契约（生成前必须自检）：`input_params` 中的每个参数都必须在模板里同时出现 `--<name>` 与 `{<name>}`；参数名统一 snake_case，且与入口脚本 argparse 的拼写完全一致。平台自动注入、脚本不作为命令行参数接收的参数不要写进 `input_params`。
 - `input_params`、`output_params`：PiFlow 参数契约。参数项可包含 `role`。
 - `input_params`、`output_params` 在 `SKILL.md` frontmatter 和 `skill.json` 中都必须是“参数对象数组”，禁止写成 `{ params: {...} }`、`{input_path: {...}}` 或任何对象映射形状；每个参数必须独立占一个数组元素。
 - `command`：可选，显式命令；缺省时根据 `script.path` 和输入参数生成。

@@ -27,6 +27,20 @@ SCHEMA = pa.schema(
     ]
 )
 
+PAGE_SCHEMA = pa.schema(
+    [
+        ("paper_id", pa.string()),
+        ("pair_id", pa.string()),
+        ("graphic_ref", pa.string()),
+        ("page_text", pa.string()),
+        ("img_width", pa.int32()),
+        ("img_height", pa.int32()),
+        ("page_tokens", pa.int32()),
+        ("subject", pa.string()),
+        ("batch_id", pa.string()),
+    ]
+)
+
 
 def _as_int(value, default=0):
     try:
@@ -68,6 +82,20 @@ def _normalize_record(record):
     }
 
 
+def _normalize_page_record(record):
+    return {
+        "paper_id": str(record.get("paper_id", "")),
+        "pair_id": str(record.get("pair_id", "")),
+        "graphic_ref": str(record.get("graphic_ref", "")),
+        "page_text": str(record.get("page_text", "")),
+        "img_width": _as_int(record.get("img_width")),
+        "img_height": _as_int(record.get("img_height")),
+        "page_tokens": _as_int(record.get("page_tokens")),
+        "subject": str(record.get("subject", "")),
+        "batch_id": "",
+    }
+
+
 def run(input_jsonl, output_zip, min_rows_per_file=5000, file_prefix="part"):
     summary = {
         "status": "failed",
@@ -101,6 +129,18 @@ def run(input_jsonl, output_zip, min_rows_per_file=5000, file_prefix="part"):
         summary["errors"].append("输入 JSONL 没有记录")
         return summary, 1
 
+    page_mode = False
+    for row in rows:
+        for record in _load_list(row.get("parquet_records")):
+            if isinstance(record, dict) and "page_text" in record:
+                page_mode = True
+                break
+        if page_mode:
+            break
+    schema = PAGE_SCHEMA if page_mode else SCHEMA
+    normalize = _normalize_page_record if page_mode else _normalize_record
+    summary["schema"] = "page" if page_mode else "image_text_pair"
+
     buffer = []
     file_index = 0
 
@@ -114,7 +154,7 @@ def run(input_jsonl, output_zip, min_rows_per_file=5000, file_prefix="part"):
             for item in buffer:
                 item["batch_id"] = batch_id
             sink = BytesIO()
-            pq.write_table(pa.Table.from_pylist(buffer, schema=SCHEMA), sink, compression="snappy")
+            pq.write_table(pa.Table.from_pylist(buffer, schema=schema), sink, compression="snappy")
             archive.writestr(f"{batch_id}.parquet", sink.getvalue())
             summary["files"].append(f"{batch_id}.parquet")
             summary["pair_count"] += len(buffer)
@@ -131,7 +171,7 @@ def run(input_jsonl, output_zip, min_rows_per_file=5000, file_prefix="part"):
                 summary["skipped_failed"] += 1
                 continue
 
-            normalized = [_normalize_record(record) for record in records if isinstance(record, dict)]
+            normalized = [normalize(record) for record in records if isinstance(record, dict)]
             if not normalized:
                 summary["skipped_failed"] += 1
                 continue
