@@ -57,6 +57,7 @@
 - **pdf_rotate**: PDF页面旋转工具
 - **pdf_split**: PDF文件拆分工具
 - **PdfBboxCropper**: 图文对PDF截图
+- **PmcNxmlFigureTextExtractor**: NXML图文对提取
 - **remote_formatter**: 远程格式化器
 - **tsv_formatter**: TSV格式化器
 - **xlsx_pack**: Excel电子表格打包工具
