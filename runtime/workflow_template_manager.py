@@ -27,6 +27,8 @@ def init_workflow_template_db():
             author_id VARCHAR(128),
             author_name VARCHAR(128),
             version VARCHAR(32) NOT NULL,
+            doc_path VARCHAR(512),
+            doc_format VARCHAR(16) DEFAULT 'markdown',
             is_deleted INT NOT NULL DEFAULT 0,
             create_time TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
             update_time TIMESTAMP DEFAULT CURRENT_TIMESTAMP
@@ -35,6 +37,8 @@ def init_workflow_template_db():
         "CREATE UNIQUE INDEX IF NOT EXISTS idx_template_id ON workflow_template (template_id)",
         "CREATE INDEX IF NOT EXISTS idx_template_name ON workflow_template (template_name)",
         "CREATE INDEX IF NOT EXISTS idx_template_disciplinary_field ON workflow_template (disciplinary_field)",
+        "ALTER TABLE workflow_template ADD COLUMN IF NOT EXISTS doc_path VARCHAR(512)",
+        "ALTER TABLE workflow_template ADD COLUMN IF NOT EXISTS doc_format VARCHAR(16) DEFAULT 'markdown'",
     ]
 
     for ddl in ddl_statements:
@@ -54,6 +58,8 @@ def insert_workflow_template(
         publisher: str,
         tags: list,
         version: str = "1.0.0",
+        doc_path: str = None,
+        doc_format: str = "markdown",
 ):
     if template_name == "" or template_name is None or user_id == "" or user_id is None:
         raise ValueError("template_name and user_id is required")
@@ -65,8 +71,8 @@ def insert_workflow_template(
                     insert_query = """
                         INSERT INTO workflow_template (
                             template_id, template_name, description, template_json, disciplinary_field,
-                            publisher, tags, author_id, author_name, version
-                        ) VALUES (%s, %s, %s, %s::jsonb, %s, %s, %s, %s, %s, %s)
+                            publisher, tags, author_id, author_name, version, doc_path, doc_format
+                        ) VALUES (%s, %s, %s, %s::jsonb, %s, %s, %s, %s, %s, %s, %s, %s)
                         
                         ON CONFLICT (template_id) 
                         
@@ -78,6 +84,8 @@ def insert_workflow_template(
                             tags = EXCLUDED.tags,
                             author_name = EXCLUDED.author_name,
                             version = EXCLUDED.version,
+                            doc_path = COALESCE(EXCLUDED.doc_path, workflow_template.doc_path),
+                            doc_format = COALESCE(EXCLUDED.doc_format, workflow_template.doc_format),
                             update_time = CURRENT_TIMESTAMP,
                             is_deleted = 0
                         RETURNING id, template_id
@@ -95,6 +103,8 @@ def insert_workflow_template(
                             user_id,
                             user_name,
                             version,
+                            doc_path,
+                            doc_format,
                         ),
                     )
                     row = cursor.fetchone()
@@ -120,6 +130,8 @@ def update_workflow_template(
         publisher: str,
         tags: list,
         version: str = "1.0.0",
+        doc_path: str = None,
+        doc_format: str = None,
 ):
     if template_name == "" or template_name is None or user_id == "" or user_id is None or db_id is None:
         raise ValueError("template_name, user_id, db_id is required")
@@ -136,6 +148,8 @@ def update_workflow_template(
                             disciplinary_field = %s,
                             tags = %s,
                             version = %s,
+                            doc_path = COALESCE(%s, doc_path),
+                            doc_format = COALESCE(%s, doc_format),
                             update_time = CURRENT_TIMESTAMP,
                             is_deleted = 0
                             where id = %s
@@ -150,6 +164,8 @@ def update_workflow_template(
                             disciplinary_field,
                             Json(tags),
                             version,
+                            doc_path,
+                            doc_format,
                             db_id
                         ),
                     )
@@ -226,7 +242,8 @@ def list_workflow_template_by_condition(
 
                 columns = (
                     "id, template_id, template_name, description, disciplinary_field, "
-                    "publisher, tags, author_id, author_name, version, is_deleted, create_time, update_time"
+                    "publisher, tags, author_id, author_name, version, doc_path, doc_format, "
+                    "is_deleted, create_time, update_time"
                 )
                 if is_get_json:
                     columns += ", template_json"
