@@ -41,6 +41,7 @@ SkillJsonResolver = Callable[
     [str],
     dict[str, Any] | tuple[dict[str, Any], str] | None,
 ]
+MainCapacityChecker = Callable[[tuple[tuple[str, str], ...]], bool]
 
 
 def schedule_chemical_dag(
@@ -48,6 +49,7 @@ def schedule_chemical_dag(
     *,
     config: ChemicalConfig,
     skill_json_resolver: SkillJsonResolver | None = None,
+    main_capacity_checker: MainCapacityChecker | None = None,
 ) -> ChemicalSchedulePlan:
     """Schedule a frontend DAG by converting software-bound nodes to remote stops."""
 
@@ -91,7 +93,18 @@ def schedule_chemical_dag(
             )
             continue
 
-        if _software_set_contains(local_software, required_software):
+        main_has_software = _software_set_contains(local_software, required_software)
+        main_bindings = (
+            _resource_bindings(main_resources, required_software)
+            if main_has_software
+            else ()
+        )
+        main_has_capacity = (
+            main_capacity_checker(main_bindings)
+            if main_has_software and main_capacity_checker is not None
+            else main_has_software
+        )
+        if main_has_software and main_has_capacity:
             decisions.append(
                 _decision(
                     node,
@@ -104,10 +117,7 @@ def schedule_chemical_dag(
                         main_resources,
                         required_software,
                     ),
-                    resource_bindings=_resource_bindings(
-                        main_resources,
-                        required_software,
-                    ),
+                    resource_bindings=main_bindings,
                 )
             )
             continue
@@ -291,7 +301,7 @@ def _select_execution_nodes(
     candidates = [
         node for node in config.nodes
         if _node_has_all_software(node, required_software)
-        and node.ip.strip().lower() != config.main_node.ip.strip().lower()
+
     ]
     if not candidates:
         required_text = ", ".join(required_software)

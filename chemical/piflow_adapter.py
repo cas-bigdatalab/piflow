@@ -58,7 +58,11 @@ def submit_chemical_dag(
         or definition_json.get("dag_name")
         or ""
     )
-    plan = schedule_chemical_dag(definition_json, config=chemical_config)
+    plan = schedule_chemical_dag(
+        definition_json,
+        config=chemical_config,
+        main_capacity_checker=service.has_available_software_bindings,
+    )
     runtime_metadata = {
         decision.node_id: {
             "resource_node_name": decision.resource_node_name,
