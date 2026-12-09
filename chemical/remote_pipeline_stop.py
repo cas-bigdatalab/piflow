@@ -18,6 +18,8 @@ from piflow_engine.cn.piflow.core.stop import ConfigurableStop
 from piflow_engine.cn.piflow.core.stream import JobInputStream, JobOutputStream
 from piflow_engine.cn.piflow.runtime.logging.path_utils import safe_name
 
+from .runtime_keys import CHEMICAL_RESOURCE_RESERVATION_KEY
+
 
 CHEMICAL_FILE_SOURCE_BUNDLE = "chemical.file_source_stop.ChemicalFileSourceStop"
 DEFAULT_OUTPUT_PORT = "output"
@@ -83,6 +85,7 @@ class ChemicalRemotePipelineStop(ConfigurableStop):
         super().__init__()
         self.node_definition_json = ""
         self.target_server = ""
+        self.candidate_nodes: tuple[dict[str, Any], ...] = ()
         self.local_server = ""
         self.poll_interval_seconds = 1.0
         self._workspace_root: Path | None = None
@@ -94,11 +97,26 @@ class ChemicalRemotePipelineStop(ConfigurableStop):
             raise ValueError("node_definition_json is required")
         self._sync_port_contract(self._load_node_definition())
 
-        self.target_server = _read_server(
-            properties,
-            "target_server",
-            aliases=("remote_grpc_target", "target_grpc_server"),
-        )
+        self.target_server = ""
+        self.candidate_nodes = ()
+        raw_candidates = properties.get("candidate_nodes")
+        if raw_candidates:
+            if isinstance(raw_candidates, str):
+                try:
+                    raw_candidates = json.loads(raw_candidates)
+                except json.JSONDecodeError as exc:
+                    raise ValueError("candidate_nodes must be valid JSON") from exc
+            if not isinstance(raw_candidates, (list, tuple)):
+                raise TypeError("candidate_nodes must be a list")
+            self.candidate_nodes = tuple(
+                dict(item) for item in raw_candidates if isinstance(item, dict)
+            )
+        else:
+            self.target_server = _read_server(
+                properties,
+                "target_server",
+                aliases=("remote_grpc_target", "target_grpc_server"),
+            )
         self.local_server = _read_local_server(properties)
         self.poll_interval_seconds = _read_poll_interval(
             properties.get("poll_interval_seconds", 1.0)
@@ -162,7 +180,12 @@ class ChemicalRemotePipelineStop(ConfigurableStop):
         node_id = self._target_node_id(dag_definition)
         output_specs = self._output_specs(dag_definition)
 
-        client = self._create_client()
+        reservation = ctx.get(CHEMICAL_RESOURCE_RESERVATION_KEY, {}) or {}
+        target_server = str(reservation.get("target_server") or self.target_server).strip()
+        if not target_server:
+            raise RuntimeError("chemical remote pipeline has no selected target server")
+
+        client = self._create_client(target_server)
         try:
             submit_resp = client.submit_dag(dag_json)
             run_id = str(submit_resp.run_id)
@@ -355,14 +378,14 @@ class ChemicalRemotePipelineStop(ConfigurableStop):
             )
         return specs
 
-    def _create_client(self) -> RemoteExecutionGateway:
+    def _create_client(self, target_server: str | None = None) -> RemoteExecutionGateway:
         factory = getattr(self, "client_factory", None)
         if callable(factory):
             return factory(self)
 
         from piflow_engine.cn.piflow.remote.client import RemoteExecutionClient
 
-        return RemoteExecutionClient(self.target_server)
+        return RemoteExecutionClient(target_server or self.target_server)
 
     def _wait_for_success(self, client: RemoteExecutionGateway, run_id: str) -> None:
         while True:
