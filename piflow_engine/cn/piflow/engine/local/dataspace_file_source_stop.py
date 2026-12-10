@@ -10,7 +10,24 @@ from piflow_engine.cn.piflow.core.stop import ConfigurableStop
 from piflow_engine.cn.piflow.core.stream import DEFAULT_PORT, JobInputStream, JobOutputStream
 from piflow_engine.cn.piflow.engine.local.constants import RUNNER_CONTEXT_WORKSPACE_ROOT
 from piflow_engine.cn.piflow.runtime.logging.path_utils import safe_name
-from services.dataspace_source_service import download_dataspace_source_file
+from services.data_connections import default_registry
+
+
+def download_dataspace_source_file(
+    source_id: str,
+    *,
+    relative_path: str,
+    target_dir: str | Path | None = None,
+) -> dict[str, str]:
+    target_root = Path(target_dir or Path.cwd()).expanduser().resolve()
+    target = target_root / relative_path.strip().lstrip("/")
+    downloaded = default_registry.get("dataspace").read_to_file(
+        {},
+        source_id=source_id,
+        resource=relative_path,
+        target_path=target,
+    )
+    return {"localPath": str(downloaded)}
 
 
 class DataspaceFileSourceStop(ConfigurableStop):

@@ -3,7 +3,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from datetime import datetime
 
-from piflow_engine.cn.piflow.engine.datasource.s3_client import S3Client
+from .s3_client import S3Client
 
 
 @dataclass(frozen=True)

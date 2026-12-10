@@ -11,7 +11,6 @@ from fastapi.staticfiles import StaticFiles
 
 from infra.config_loader import get_settings
 from infra.logging import init_logging
-from repositories.datasource_catalog_repository import initialize_datasource_catalog_schema
 from runtime.engine import AgentEngine
 from runtime.planner_engine import PlannerEngine
 
@@ -22,7 +21,7 @@ from routers.corpus_router import router as corpus_router
 from routers.dataset_router import router as dataset_router
 from routers.dag_panel_api import router as dag_router
 from routers.dag_runtime_api import router as dag_runtime_router
-from routers.dataspace_router import router as dataspace_router
+from routers.data_source_router import router as data_source_router
 from routers.storage_router import router as storage_router
 from routers.user_router import router as user_router
 from routers.workspace_router import router as workspace_router
@@ -53,7 +52,6 @@ async def lifespan(app: FastAPI):
     init_logging()
     log.info("starting API mode")
 
-    initialize_datasource_catalog_schema()
     initialize_process_simulation_schema()
     engine = AgentEngine()
     planner_engine = PlannerEngine()
@@ -129,7 +127,7 @@ api_router.include_router(corpus_router)
 api_router.include_router(dataset_router)
 api_router.include_router(dag_router)
 api_router.include_router(dag_runtime_router)
-api_router.include_router(dataspace_router)
+api_router.include_router(data_source_router)
 api_router.include_router(storage_router)
 api_router.include_router(user_router)
 api_router.include_router(workspace_router)

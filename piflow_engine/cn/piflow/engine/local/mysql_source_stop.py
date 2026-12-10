@@ -10,7 +10,22 @@ from piflow_engine.cn.piflow.core.stop import ConfigurableStop
 from piflow_engine.cn.piflow.core.stream import DEFAULT_PORT, JobInputStream, JobOutputStream
 from piflow_engine.cn.piflow.engine.local.constants import RUNNER_CONTEXT_WORKSPACE_ROOT
 from piflow_engine.cn.piflow.runtime.logging.path_utils import safe_name
-from services.mysql_source_service import export_mysql_source_table
+from services.data_connections import default_registry
+
+
+def export_mysql_source_table(
+    source_id: str,
+    *,
+    table_name: str,
+    target_path: str | Path,
+) -> dict[str, str]:
+    exported = default_registry.get("mysql").read_to_file(
+        {},
+        source_id=source_id,
+        resource=table_name,
+        target_path=target_path,
+    )
+    return {"local_path": str(exported), "source_id": source_id, "table_name": table_name}
 
 
 class DataMysqlSourceStop(ConfigurableStop):

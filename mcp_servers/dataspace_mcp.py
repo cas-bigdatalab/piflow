@@ -17,30 +17,19 @@ from fastmcp import FastMCP
 from fastmcp.exceptions import ToolError
 from pydantic import Field
 
-from piflow_engine.cn.piflow.engine.datasource.dataspace_source import DataspaceSource
-from piflow_engine.cn.piflow.engine.datasource.mysql_source import MysqlSource
-from piflow_engine.cn.piflow.engine.datasource.s3_source import S3Source
-from services.dataspace_source_service import (
-    list_dataspace_source_directory,
-    list_registered_dataspace_sources,
-)
-from services.mysql_source_service import (
-    list_mysql_source_tables,
-    list_registered_mysql_sources,
-)
-from services.s3_source_service import (
-    list_registered_s3_sources,
-    list_s3_source_directory,
-)
+from services.data_connections.providers.dataspace_source import DataspaceSource
+from services.data_connections.providers.mysql_source import MysqlSource
+from services.data_connections.providers.s3_source import S3Source
+from services.data_connections.registry import default_registry
 
 SMALL_ENTRY_LIMIT = 200
 MAX_ENTRY_LIMIT = 1000
 
 _SOURCE_TYPES = ("s3", "mysql", "dataspace")
 _LISTERS = (
-    ("s3", list_registered_s3_sources),
-    ("mysql", list_registered_mysql_sources),
-    ("dataspace", list_registered_dataspace_sources),
+    ("s3", default_registry.get("s3").list_sources),
+    ("mysql", default_registry.get("mysql").list_sources),
+    ("dataspace", default_registry.get("dataspace").list_sources),
 )
 
 
@@ -346,30 +335,32 @@ async def list_registered_source_directory(
 
     if type_code == "s3":
         result = await _call(
-            list_s3_source_directory,
-            source_id,
-            relative_path=normalized_path,
+            default_registry.get("s3").list_resources,
+            {},
+            resource=normalized_path,
+            source_id=source_id,
         )
-        entries = list(result.get("entries") or [])
+        entries = [{"name": item.name, "path": item.resource, "type": item.kind, **dict(item.metadata)} for item in result.items]
         root = _join_root(source.bucket, source.base_prefix)
-        name = result.get("name") or source.name
-        current_path = _safe_str(result.get("path"))
+        name = source.name
+        current_path = normalized_path
     elif type_code == "dataspace":
         result = await _call(
-            list_dataspace_source_directory,
-            source_id,
-            relative_path=normalized_path,
+            default_registry.get("dataspace").list_resources,
+            {},
+            resource=normalized_path,
+            source_id=source_id,
         )
         entries = _normalize_dataspace_entries(
-            list(result.get("entries") or []),
+            [{"name": item.name, "path": item.resource, "type": item.kind, **dict(item.metadata)} for item in result.items],
             normalized_path,
         )
         root = source.root_path
-        name = result.get("spaceName") or source.name
+        name = source.name
         current_path = normalized_path
     else:
-        tables = await _call(list_mysql_source_tables, source_id, keyword=normalized_path)
-        entries = _mysql_entries(list(tables))
+        result = await _call(default_registry.get("mysql").list_resources, {}, keyword=normalized_path, source_id=source_id)
+        entries = _mysql_entries([dict(item.metadata, table_name=item.name) for item in result.items])
         root = source.database_name
         name = source.name
         current_path = ""

@@ -3,7 +3,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from datetime import datetime
 
-from piflow_engine.cn.piflow.engine.datasource.mysql_client import MysqlClient
+from .mysql_client import MysqlClient
 
 
 @dataclass(frozen=True)

@@ -1,13 +1,13 @@
 """S3 输入源适配器。
 
-复用 services.s3_source_service 的数据源列表与目录浏览能力，不直接接触凭据。
+通过 S3Provider 获取数据源列表与目录浏览能力，不直接接触凭据。
 """
 
 from __future__ import annotations
 
 from typing import Any
 
-from services.s3_source_service import list_registered_s3_sources, list_s3_source_directory
+from services.data_connections.registry import default_registry
 from services.source_resolver.adapters.base import (
     BaseSourceAdapter,
     SourceAdapterError,
@@ -23,7 +23,7 @@ class S3SourceAdapter(BaseSourceAdapter):
 
     def list_sources(self) -> list[SourceEntry]:
         try:
-            sources = list_registered_s3_sources()
+            sources = default_registry.get(self.type_code).list_sources()
         except Exception as exc:  # noqa: BLE001 - 统一降级为适配器错误
             raise SourceAdapterError(f"读取 S3 数据源列表失败: {exc}") from exc
 
@@ -40,13 +40,11 @@ class S3SourceAdapter(BaseSourceAdapter):
 
     def list_children(self, entry: SourceEntry, relative_path: str = "") -> list[dict[str, Any]]:
         try:
-            result = list_s3_source_directory(entry.source_id, relative_path=relative_path)
+            result = default_registry.get(self.type_code).list_resources({}, resource=relative_path, source_id=entry.source_id)
         except Exception as exc:  # noqa: BLE001 - 统一降级为适配器错误
             raise SourceAdapterError(f"浏览 S3 目录失败: {exc}") from exc
 
-        entries = result.get("entries")
-        if not isinstance(entries, list):
-            return []
+        entries = [{"name": item.name, "path": item.resource, "type": item.kind, **dict(item.metadata)} for item in result.items]
 
         # 服务返回的 path 相对于被列举目录，这里统一补回目录前缀，
         # 保证适配器对外始终是“相对数据源根目录”的路径。

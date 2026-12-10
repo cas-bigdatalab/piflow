@@ -9,14 +9,14 @@ from fastapi import Depends, HTTPException, Request, APIRouter, File, Form, Uplo
 from pydantic import BaseModel
 from starlette.responses import StreamingResponse
 
-from piflow_engine.cn.piflow.engine.datasource import DataspaceError
+from services.data_connections.providers.dataspace_client import DataspaceError
 from runtime.chat_store import get_user_threads, delete_thread, get_messages, get_chat_files, ensure_thread_access, \
     update_thread_time, save_message, save_chat_file, create_thread, get_message_payloads
 from runtime.dag_manager import bind_thread_to_task
 from runtime.engine import AgentEngine
 from runtime.planner_engine import PlannerEngine, save_planner_attachment
 from runtime.workspace_manager import WorkspaceManager
-from services.dataspace_source_service import check_dataspace_source_file
+from services.data_connections.registry import default_registry
 from security.auth_dependency import get_optional_current_user
 
 router = APIRouter(tags=["Chat & Sessions"])
@@ -530,7 +530,7 @@ async def attach_message_files_api(req: AttachMessageFilesRequest):
         if type_code == "dataspace":
             normalized_path = _normalize_dataspace_attachment_path(path)
             try:
-                check_dataspace_source_file(
+                default_registry.get("dataspace").check_file(
                     source_id,
                     relative_path=normalized_path,
                 )

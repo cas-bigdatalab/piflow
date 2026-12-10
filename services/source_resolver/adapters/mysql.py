@@ -1,16 +1,13 @@
 """MySQL 输入源适配器。
 
-表名即“路径”；复用 services.mysql_source_service 的数据源与表清单能力。
+表名即“路径”；通过 MySQLProvider 获取数据源与表清单。
 """
 
 from __future__ import annotations
 
 from typing import Any
 
-from services.mysql_source_service import (
-    list_mysql_source_tables,
-    list_registered_mysql_sources,
-)
+from services.data_connections.registry import default_registry
 from services.source_resolver.adapters.base import (
     BaseSourceAdapter,
     PathMatch,
@@ -31,7 +28,7 @@ class MysqlSourceAdapter(BaseSourceAdapter):
 
     def list_sources(self) -> list[SourceEntry]:
         try:
-            sources = list_registered_mysql_sources()
+            sources = default_registry.get(self.type_code).list_sources()
         except Exception as exc:  # noqa: BLE001 - 统一降级为适配器错误
             raise SourceAdapterError(f"读取 MySQL 数据源列表失败: {exc}") from exc
 
@@ -68,13 +65,13 @@ class MysqlSourceAdapter(BaseSourceAdapter):
 
     def _list_tables(self, entry: SourceEntry) -> list[str]:
         try:
-            tables = list_mysql_source_tables(entry.source_id)
+            tables = default_registry.get(self.type_code).list_resources({}, source_id=entry.source_id)
         except Exception as exc:  # noqa: BLE001 - 统一降级为适配器错误
             raise SourceAdapterError(f"读取 MySQL 表清单失败: {exc}") from exc
 
         names: list[str] = []
-        for table in tables or []:
-            name = table.get("name") if isinstance(table, dict) else table
+        for table in tables.items if hasattr(tables, "items") else tables or []:
+            name = table.name if hasattr(table, "name") else table.get("name") if isinstance(table, dict) else table
             normalized = str(name or "").strip()
             if normalized and normalized not in names:
                 names.append(normalized)

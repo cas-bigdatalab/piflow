@@ -10,7 +10,7 @@ REPO_ROOT = Path(__file__).resolve().parents[4]
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
-from services.dataspace_source_service import upload_dataspace_source_directory
+from services.data_connections.registry import default_registry
 
 
 def str_to_bool(value: str | bool) -> bool:
@@ -48,11 +48,7 @@ def run(
     staged_path.parent.mkdir(parents=True, exist_ok=True)
     shutil.copy2(source_path, staged_path)
 
-    upload_dataspace_source_directory(
-        datasource_id,
-        remote_relative_path=".",
-        local_dir=managed_dir,
-    )
+    default_registry.get("dataspace").upload_directory({}, remote_relative_path=".", local_dir=managed_dir, source_id=datasource_id)
 
     shutil.copy2(staged_path, output)
     return output

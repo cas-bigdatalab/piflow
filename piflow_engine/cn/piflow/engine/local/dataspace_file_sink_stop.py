@@ -12,7 +12,7 @@ from piflow_engine.cn.piflow.core.stop import ConfigurableStop
 from piflow_engine.cn.piflow.core.stream import DEFAULT_PORT, JobInputStream, JobOutputStream
 from piflow_engine.cn.piflow.engine.local.constants import RUNNER_CONTEXT_WORKSPACE_ROOT
 from piflow_engine.cn.piflow.runtime.logging.path_utils import safe_name
-from services.dataspace_source_service import upload_dataspace_source_directory
+from services.data_connections.registry import default_registry
 
 
 class DataSpaceFileSinkStop(ConfigurableStop):
@@ -78,11 +78,8 @@ class DataSpaceFileSinkStop(ConfigurableStop):
         staged_path.parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(source_path, staged_path)
 
-        upload_dataspace_source_directory(
-            self.datasource_id,
-            remote_relative_path=".",
-            local_dir=managed_dir,
-        )
+        provider = default_registry.get("dataspace")
+        provider.upload_directory({}, remote_relative_path=".", local_dir=managed_dir, source_id=self.datasource_id)
 
         ctx.put(RUN_CONTEXT_FINAL_OUTPUT_PATH, str(staged_path))
         outputs.write(FileArtifact(path=str(staged_path)), DEFAULT_PORT)

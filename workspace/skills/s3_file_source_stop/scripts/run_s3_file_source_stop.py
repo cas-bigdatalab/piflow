@@ -11,7 +11,7 @@ REPO_ROOT = Path(__file__).resolve().parents[4]
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
-from services.s3_source_service import download_s3_source_file
+from services.data_connections import default_registry
 
 
 def run(source_id: str, input_file_path: str, output_path: str) -> Path:
@@ -22,12 +22,13 @@ def run(source_id: str, input_file_path: str, output_path: str) -> Path:
         raise ValueError("input_file_path must not be empty")
 
     with tempfile.TemporaryDirectory(prefix="s3_source_", dir=str(output.parent)) as temp_dir:
-        result = download_s3_source_file(
-            source_id,
-            relative_path=normalized_input_file_path,
-            target_dir=temp_dir,
+        downloaded_path = default_registry.get("s3").read_to_file(
+            {},
+            source_id=source_id,
+            resource=normalized_input_file_path,
+            target_path=Path(temp_dir) / normalized_input_file_path,
         )
-        downloaded_path = Path(result["localPath"]).expanduser().resolve()
+        downloaded_path = Path(downloaded_path).expanduser().resolve()
         if not downloaded_path.exists() or not downloaded_path.is_file():
             raise FileNotFoundError(f"downloaded s3 file not found: {downloaded_path}")
         shutil.copy2(downloaded_path, output)

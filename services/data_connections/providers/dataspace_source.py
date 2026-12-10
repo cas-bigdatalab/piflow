@@ -3,7 +3,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from datetime import datetime
 
-from piflow_engine.cn.piflow.engine.datasource.dataspace_client import DataspaceClient
+from .dataspace_client import DataspaceClient
 
 
 @dataclass(frozen=True)

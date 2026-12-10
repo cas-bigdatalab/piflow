@@ -11,7 +11,7 @@ REPO_ROOT = Path(__file__).resolve().parents[4]
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
-from services.mysql_source_service import export_mysql_source_table
+from services.data_connections import default_registry
 
 
 def run(source_id: str, table_name: str, output_path: str) -> Path:
@@ -31,12 +31,13 @@ def run(source_id: str, table_name: str, output_path: str) -> Path:
         dir=str(output.parent),
     ) as temp_dir:
         temporary_output = Path(temp_dir) / "data.csv"
-        result = export_mysql_source_table(
-            normalized_source_id,
-            table_name=normalized_table_name,
+        exported_path = default_registry.get("mysql").read_to_file(
+            {},
+            source_id=normalized_source_id,
+            resource=normalized_table_name,
             target_path=temporary_output,
         )
-        exported_path = Path(result["local_path"]).expanduser().resolve()
+        exported_path = Path(exported_path).expanduser().resolve()
         if not exported_path.exists() or not exported_path.is_file():
             raise FileNotFoundError(
                 f"exported MySQL table file not found: {exported_path}"
