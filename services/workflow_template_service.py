@@ -1,4 +1,5 @@
 import logging
+from urllib.parse import quote
 
 from enums.workflow_template_enums import TEMPLATE_TAG_VALUES, TemplatePublisher
 from chemical import submit_chemical_dag
@@ -14,6 +15,14 @@ from services.dag_panel_service import get_panel_dag_json
 
 log = logging.getLogger("flow.workflow_template_service")
 
+
+def _build_doc_url(doc_path):
+    if not doc_path:
+        return None
+    normalized = str(doc_path).lstrip("/")
+    return "/storage/" + quote(normalized, safe="/")
+
+
 def save_workflow_template(
         user_id: str,
         user_name: str,
@@ -24,7 +33,9 @@ def save_workflow_template(
         disciplinary_field: str,
         tags: list,
         version: str,
-        db_id: int = None,) -> dict:
+        db_id: int = None,
+        doc_path: str = None,
+        doc_format: str = None,) -> dict:
     if template_name == "" or template_name is None or user_id == "" or user_id is None :
         raise ValueError("template_name and user_id is required")
     publisher = TemplatePublisher.PERSONAL
@@ -43,9 +54,17 @@ def save_workflow_template(
             elif template_json == "" or template_json == {} or template_json is None:
                 template_json = definition_json
 
-        result = insert_workflow_template(user_id, user_name, template_name, description, template_json, disciplinary_field, publisher, valid_tags, version)
+        result = insert_workflow_template(
+            user_id, user_name, template_name, description, template_json,
+            disciplinary_field, publisher, valid_tags, version,
+            doc_path=doc_path, doc_format=doc_format or "markdown",
+        )
     else:
-        result = update_workflow_template(db_id, user_id, user_name, template_name, description, disciplinary_field, publisher, valid_tags, version)
+        result = update_workflow_template(
+            db_id, user_id, user_name, template_name, description,
+            disciplinary_field, publisher, valid_tags, version,
+            doc_path=doc_path, doc_format=doc_format,
+        )
     return result
 
 def list_workflow_templates_by_params(
@@ -55,7 +74,7 @@ def list_workflow_templates_by_params(
         disciplinary_field: str = None,
         publisher: str = None,
         user_id: str = None) -> dict:
-    return list_workflow_template_by_condition(
+    result = list_workflow_template_by_condition(
         page=page,
         page_size=page_size,
         keyword=keyword or None,
@@ -63,6 +82,12 @@ def list_workflow_templates_by_params(
         publisher=publisher or None,
         user_id=user_id,
     )
+    for group in result.get("data", []):
+        group["templateList"] = [
+            {**dict(item), "doc_url": _build_doc_url(item.get("doc_path"))}
+            for item in group.get("templateList", [])
+        ]
+    return result
 
 def get_workflow_template_fields_info(user_id: str = None) -> list:
     return get_workflow_field_count(user_id)
@@ -71,7 +96,9 @@ def get_workflow_template_detail_info(template_id: str, user_id: str = None):
     row = get_workflow_template_by_template_id(template_id, user_id)
     if not row:
         return None
-    return dict(row)
+    data = dict(row)
+    data["doc_url"] = _build_doc_url(data.get("doc_path"))
+    return data
 
 def remove_workflow_template(template_id: str, user_id: str) -> bool:
     if template_id == "" or template_id is None or user_id == "" or user_id is None:

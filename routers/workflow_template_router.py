@@ -30,7 +30,9 @@ async def create_workflow_template(
             disciplinary_field=req.disciplinary_field,
             tags=req.tags,
             version=req.version,
-            db_id=req.db_id
+            db_id=req.db_id,
+            doc_path=req.doc_path,
+            doc_format=req.doc_format,
         )
         return {
             "code": 200,

@@ -12,3 +12,5 @@ class WorkflowTemplateCreateRequest(BaseModel):
     tags: Optional[list] = None
     version: str = "1.0.0"
     db_id: Optional[int] = None
+    doc_path: Optional[str] = None
+    doc_format: Optional[str] = "markdown"
