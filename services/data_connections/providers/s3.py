@@ -30,6 +30,19 @@ class S3Provider(DataSourceProvider):
             {"name": "logo", "type": "string", "required": False, "secret": False},
         ]
 
+    def list_item(self, source: S3Source) -> dict[str, Any]:
+        return {
+            "source_id": source.source_id,
+            "name": source.name,
+            "type": self.type_name,
+            "type_code": self.type_code,
+            "address": source.endpoint,
+            "database": source.bucket,
+            "created_at": source.created_at,
+            "updated_at": source.updated_at,
+            "status": "active",
+        }
+
     def create(self, config: Mapping[str, Any]) -> S3Source:
         from repositories.s3_source_repository import insert_s3_source
         return self._build_source(insert_s3_source(**self._validate_config(config)))

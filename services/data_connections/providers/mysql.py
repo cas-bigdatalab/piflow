@@ -34,6 +34,19 @@ class MySQLProvider(DataSourceProvider):
             {"name": "logo", "type": "string", "required": False, "secret": False},
         ]
 
+    def list_item(self, source: MysqlSource) -> dict[str, Any]:
+        return {
+            "source_id": source.source_id,
+            "name": source.name,
+            "type": self.type_name,
+            "type_code": self.type_code,
+            "address": f"{source.host}:{source.port}",
+            "database": source.database_name,
+            "created_at": source.created_at,
+            "updated_at": source.updated_at,
+            "status": "active",
+        }
+
     def create(self, config: Mapping[str, Any]) -> MysqlSource:
         from repositories.mysql_source_repository import insert_mysql_source
         return self._build_source(insert_mysql_source(**self._validate_config(config)))

@@ -35,6 +35,19 @@ class DataSpaceProvider(DataSourceProvider):
             {"name": "logo", "type": "string", "required": False, "secret": False},
         ]
 
+    def list_item(self, source: DataspaceSource) -> dict[str, Any]:
+        return {
+            "source_id": source.source_id,
+            "name": source.name,
+            "type": self.type_name,
+            "type_code": self.type_code,
+            "address": source.base_url,
+            "database": source.space_name,
+            "created_at": source.created_at,
+            "updated_at": source.updated_at,
+            "status": "active",
+        }
+
     def create(self, config: Mapping[str, Any]) -> DataspaceSource:
         from repositories.dataspace_source_repository import insert_dataspace_source
         resolved = self._validate_connection(config)

@@ -98,6 +98,26 @@ class DataSourceProvider(ABC):
             },
         }
 
+    def list_item(self, source: Any) -> dict[str, Any]:
+        """Return the common fields used by the data-source list API.
+
+        Providers with a richer connection model should override this method
+        so that the API does not need type-specific branches.
+        """
+
+        data = source if isinstance(source, Mapping) else vars(source)
+        return {
+            "source_id": data.get("source_id", ""),
+            "name": data.get("name", ""),
+            "type": self.type_name or self.type_code,
+            "type_code": self.type_code,
+            "address": data.get("address") or data.get("endpoint") or data.get("base_url", ""),
+            "database": data.get("database") or data.get("database_name") or data.get("bucket") or data.get("space_name", ""),
+            "created_at": data.get("created_at"),
+            "updated_at": data.get("updated_at"),
+            "status": "active",
+        }
+
     def config_schema(self) -> list[dict[str, Any]]:
         """Return the Provider-owned configuration form schema."""
 

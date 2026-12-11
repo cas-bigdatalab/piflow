@@ -98,7 +98,13 @@ class DataSourceService:
         items: list[dict[str, Any]] = []
         for provider in self.registry.list():
             for source in self._legacy_list(provider.type_code):
-                items.append(self.serialize(provider.type_code, source))
+                summary = provider.list_item(source)
+                items.append(
+                    {
+                        key: self._json_value(value)
+                        for key, value in summary.items()
+                    }
+                )
         return items
 
     def validate(
