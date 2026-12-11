@@ -113,6 +113,9 @@ class DataSourceProvider(ABC):
             "type_code": self.type_code,
             "address": data.get("address") or data.get("endpoint") or data.get("base_url", ""),
             "database": data.get("database") or data.get("database_name") or data.get("bucket") or data.get("space_name", ""),
+            # A source-level logo belongs to the provider's own table and
+            # takes precedence over the provider-level default logo.
+            "logo": data.get("logo") or self.logo,
             "created_at": data.get("created_at"),
             "updated_at": data.get("updated_at"),
             "status": "active",

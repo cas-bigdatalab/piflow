@@ -38,6 +38,7 @@ class S3Provider(DataSourceProvider):
             "type_code": self.type_code,
             "address": source.endpoint,
             "database": source.bucket,
+            "logo": source.logo or self.logo,
             "created_at": source.created_at,
             "updated_at": source.updated_at,
             "status": "active",

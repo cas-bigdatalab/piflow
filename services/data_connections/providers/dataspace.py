@@ -43,6 +43,7 @@ class DataSpaceProvider(DataSourceProvider):
             "type_code": self.type_code,
             "address": source.base_url,
             "database": source.space_name,
+            "logo": source.logo or self.logo,
             "created_at": source.created_at,
             "updated_at": source.updated_at,
             "status": "active",

@@ -42,6 +42,7 @@ class MySQLProvider(DataSourceProvider):
             "type_code": self.type_code,
             "address": f"{source.host}:{source.port}",
             "database": source.database_name,
+            "logo": source.logo or self.logo,
             "created_at": source.created_at,
             "updated_at": source.updated_at,
             "status": "active",
