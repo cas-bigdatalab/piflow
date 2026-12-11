@@ -51,6 +51,7 @@ services:
     ports:
       - "5181:5174"   # 唯一入口：前端 + /api/piflow/v1 同源代理
       - "8082:8081"   # 后端直连，仅调试用
+      - "50061:50061"
     volumes:
       # 源码：容器内路径固定为 /opt/flow-deepagents
       # （PYTHONPATH、nginx 配置软链都依赖这个路径，不能改）
