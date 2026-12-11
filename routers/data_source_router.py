@@ -142,6 +142,29 @@ async def validate_data_source_api(req: DataSourceValidateRequest):
         _raise_http(exc)
 
 
+@router.post("/data-sources/validate/by-id")
+async def validate_registered_data_source_api(req: DataSourceIdRequest):
+    """Validate the connection using the configuration stored for source_id."""
+
+    try:
+        result = default_data_source_service.validate_by_id(
+            source_id=req.source_id,
+        )
+        return {
+            "code": 200,
+            "result": {
+                "valid": result.valid,
+                "type_code": result.type_code,
+                "source_id": result.source_id,
+                "message": result.message,
+                "details": dict(result.details),
+                "warnings": list(result.warnings),
+            },
+        }
+    except Exception as exc:
+        _raise_http(exc)
+
+
 @router.post("/data-sources/resources/list")
 async def list_data_source_resources_api(req: DataSourceResourceListRequest):
     try:

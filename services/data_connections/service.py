@@ -112,6 +112,18 @@ class DataSourceService:
         normalized = provider.normalize_config(dict(config))
         return self._validate(provider, normalized, source_id=source_id)
 
+    def validate_by_id(self, *, source_id: str) -> ValidationResult:
+        """Validate the persisted configuration for a registered source."""
+
+        source_id = self._required(source_id, "source_id")
+        type_code, source = self._find_source(source_id)
+        provider = self.registry.get(type_code)
+        normalized = provider.normalize_config(
+            self._as_dict(source),
+            current=source,
+        )
+        return self._validate(provider, normalized, source_id=source_id)
+
     def list_resources(
         self,
         *,
