@@ -7,6 +7,7 @@ from typing import Any
 from psycopg2.extras import RealDictCursor
 
 from database.postgres import get_connection
+from repositories.data_source_master_repository import insert_data_source_master
 
 
 def initialize_dataspace_source_schema() -> None:
@@ -69,6 +70,12 @@ def insert_dataspace_source(
     with closing(get_connection()) as conn:
         with conn:
             with conn.cursor(cursor_factory=RealDictCursor) as cursor:
+                insert_data_source_master(
+                    cursor,
+                    source_id=source_id,
+                    name=name,
+                    type_code="dataspace",
+                )
                 cursor.execute(
                     """
                     INSERT INTO piflow_dataspace_source (
