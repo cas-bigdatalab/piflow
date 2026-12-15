@@ -4,7 +4,9 @@ from infra.errors import ServiceError, raise_service_error
 from schemas.user_schema import (
     AdminUpdateUserRequest,
     AssignRolesRequest,
+    ResetPasswordRequest,
     RoleCreateRequest,
+    RoleDeleteRequest,
     RoleStatusRequest,
     RoleUpdateRequest,
     UpdateUserStatusRequest,
@@ -44,15 +46,14 @@ async def get_user_api(
         raise_service_error(exc)
 
 
-@router.post("/users/{user_id}/update")
+@router.post("/users/update")
 async def update_user_api(
-    user_id: str,
     req: AdminUpdateUserRequest,
     context: dict = Depends(require_permission("users.edit")),
 ):
     try:
         return admin_service.update_user(
-            user_id,
+            req.user_id,
             nickname=req.nickname,
             unit=req.unit,
             email=req.email,
@@ -62,37 +63,35 @@ async def update_user_api(
         raise_service_error(exc)
 
 
-@router.post("/users/{user_id}/assignRoles")
+@router.post("/users/assignRoles")
 async def assign_roles_api(
-    user_id: str,
     req: AssignRolesRequest,
     context: dict = Depends(require_permission("users.assign")),
 ):
     try:
-        return admin_service.set_user_roles(user_id, req.role_ids)
+        return admin_service.set_user_roles(req.user_id, req.role_ids)
     except ServiceError as exc:
         raise_service_error(exc)
 
 
-@router.post("/users/{user_id}/setStatus")
+@router.post("/users/setStatus")
 async def update_user_status_api(
-    user_id: str,
     req: UpdateUserStatusRequest,
     context: dict = Depends(require_permission("users.toggle")),
 ):
     try:
-        return admin_service.set_user_status(user_id, req.enabled)
+        return admin_service.set_user_status(req.user_id, req.enabled)
     except ServiceError as exc:
         raise_service_error(exc)
 
 
-@router.post("/users/{user_id}/resetPassword")
+@router.post("/users/resetPassword")
 async def reset_user_password_api(
-    user_id: str,
+    req: ResetPasswordRequest,
     context: dict = Depends(require_permission("users.resetPwd")),
 ):
     try:
-        return admin_service.reset_user_password(user_id)
+        return admin_service.reset_user_password(req.user_id)
     except ServiceError as exc:
         raise_service_error(exc)
 
@@ -128,15 +127,14 @@ async def create_role_api(
         raise_service_error(exc)
 
 
-@router.post("/roles/{role_id}/update")
+@router.post("/roles/update")
 async def update_role_api(
-    role_id: str,
     req: RoleUpdateRequest,
     context: dict = Depends(require_permission("roles.edit")),
 ):
     try:
         return admin_service.update_role(
-            role_id,
+            req.role_id,
             role_name=req.role_name,
             description=req.description,
             permission_codes=req.permission_codes,
@@ -145,25 +143,24 @@ async def update_role_api(
         raise_service_error(exc)
 
 
-@router.post("/roles/{role_id}/setStatus")
+@router.post("/roles/setStatus")
 async def update_role_status_api(
-    role_id: str,
     req: RoleStatusRequest,
     context: dict = Depends(require_permission("roles.toggle")),
 ):
     try:
-        return admin_service.set_role_status(role_id, req.enabled)
+        return admin_service.set_role_status(req.role_id, req.enabled)
     except ServiceError as exc:
         raise_service_error(exc)
 
 
-@router.post("/roles/{role_id}/delete")
+@router.post("/roles/delete")
 async def delete_role_api(
-    role_id: str,
+    req: RoleDeleteRequest,
     context: dict = Depends(require_permission("roles.delete")),
 ):
     try:
-        admin_service.delete_role(role_id)
+        admin_service.delete_role(req.role_id)
     except ServiceError as exc:
         raise_service_error(exc)
 

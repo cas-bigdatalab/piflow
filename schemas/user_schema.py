@@ -35,6 +35,7 @@ class CloseAccountRequest(BaseModel):
 
 
 class AdminUpdateUserRequest(BaseModel):
+    user_id: str
     nickname: str | None = None
     unit: str | None = None
     email: str | None = None
@@ -42,11 +43,17 @@ class AdminUpdateUserRequest(BaseModel):
 
 
 class AssignRolesRequest(BaseModel):
+    user_id: str
     role_ids: list[str] = Field(default_factory=list)
 
 
 class UpdateUserStatusRequest(BaseModel):
+    user_id: str
     enabled: bool
+
+
+class ResetPasswordRequest(BaseModel):
+    user_id: str
 
 
 class RoleCreateRequest(BaseModel):
@@ -57,10 +64,16 @@ class RoleCreateRequest(BaseModel):
 
 
 class RoleUpdateRequest(BaseModel):
+    role_id: str
     role_name: str | None = None
     description: str | None = None
     permission_codes: list[str] | None = None
 
 
 class RoleStatusRequest(BaseModel):
+    role_id: str
     enabled: bool
+
+
+class RoleDeleteRequest(BaseModel):
+    role_id: str
