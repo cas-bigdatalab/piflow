@@ -1,4 +1,4 @@
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Depends, HTTPException, Query
 
 from infra.errors import ServiceError, raise_service_error
 from schemas.user_schema import (
@@ -26,6 +26,12 @@ async def list_users_api(
     page_size: int = Query(default=20, ge=1, le=100),
     context: dict = Depends(require_permission("users.view")),
 ):
+    if status is not None and status not in {"active", "disabled", "closed"}:
+        raise HTTPException(
+            status_code=400,
+            detail="status 仅支持 active/disabled/closed",
+        )
+
     return admin_service.list_users(
         keyword=keyword,
         status=status,

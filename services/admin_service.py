@@ -18,6 +18,7 @@ from security.password_handler import hash_password
 from security.permissions import (
     ALL_PERMISSION_CODES,
     PERMISSION_GROUPS,
+    PERMISSION_NAME_MAP,
     SUPER_ADMIN_ROLE_CODE,
     is_valid_permission_code,
 )
@@ -67,6 +68,7 @@ def _serialize_user(user: dict, roles: list[dict]) -> dict:
         "closed_at": user.get("closed_at"),
         "remark": user.get("remark"),
         "roles": roles,
+        "role_codes": [role["role_code"] for role in roles],
         "create_time": user.get("create_time"),
         "update_time": user.get("update_time"),
         "password_changed_at": user.get("password_changed_at"),
@@ -125,9 +127,10 @@ def update_user(user_id: str, *, nickname=None, unit=None, email=None, remark=No
 
     if nickname is not None:
         nickname = nickname.strip()
+        # 空串视为“不修改”，避免前端表单原样提交时报错
         if not nickname:
-            raise ServiceError("显示名称不能为空")
-        if len(nickname) > 128:
+            nickname = None
+        elif len(nickname) > 128:
             raise ServiceError("显示名称长度不能超过 128 个字符")
 
     if unit is not None and len(unit.strip()) > 120:
@@ -138,11 +141,15 @@ def update_user(user_id: str, *, nickname=None, unit=None, email=None, remark=No
 
     if email is not None:
         email = normalize_email(email)
-        if not is_valid_email(email):
-            raise ServiceError("邮箱格式不正确")
-        exist_user = get_user_by_email(email)
-        if exist_user and exist_user["user_id"] != user_id:
-            raise ServiceError("邮箱已被其他账号使用")
+        if email:
+            if not is_valid_email(email):
+                raise ServiceError("邮箱格式不正确")
+            exist_user = get_user_by_email(email)
+            if exist_user and exist_user["user_id"] != user_id:
+                raise ServiceError("邮箱已被其他账号使用")
+        else:
+            # 空串视为“不修改”（邮箱不支持清空）
+            email = None
 
     update_user_profile(
         user_id,
@@ -222,10 +229,20 @@ def reset_user_password(user_id: str) -> dict:
     }
 
 
+def _attach_permissions(role: dict) -> dict:
+    codes = role_repo.get_role_permission_codes(role["role_id"])
+    role["permissions"] = codes
+    role["permission_items"] = [
+        {"code": code, "name": PERMISSION_NAME_MAP.get(code, code)}
+        for code in codes
+    ]
+    return role
+
+
 def list_roles(include_disabled: bool = True) -> list[dict]:
     roles = role_repo.list_roles(include_disabled=include_disabled)
     for role in roles:
-        role["permissions"] = role_repo.get_role_permission_codes(role["role_id"])
+        _attach_permissions(role)
     return roles
 
 
@@ -329,7 +346,7 @@ def _role_detail(role_id: str) -> dict:
     if not role:
         raise ServiceError("角色不存在", status_code=404)
 
-    role["permissions"] = role_repo.get_role_permission_codes(role_id)
+    _attach_permissions(role)
     role["user_count"] = role_repo.count_users_by_role(role_id)
     return role
 

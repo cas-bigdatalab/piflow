@@ -10,7 +10,7 @@ input_params:
     role: input_data
     type: jsonl_file
     required: true
-    description: "MD图文对提取输出的 JSONL"
+    description: "图文对提取输出的 JSONL，figures 为扁平列表（MD）或按页字典（OCR）均可"
   - name: output_jsonl
     name_zh: "输出JSONL路径"
     role: output_data
@@ -71,6 +71,7 @@ publisher: COMMUNITY
 
 - 按图片宽高、纵横比、图注 token 数与引用段落数过滤图文对
 - 同步裁剪 parquet_records 与 figures，保持两者一致
+- 兼容两种 figures 结构：MD 扁平列表、OCR 按页字典（按 graphic_ref 裁剪 pages[].images）
 - 全部被过滤时将 processing_success 置为 false 并写入原因
 
 ## 处理逻辑

@@ -78,6 +78,7 @@ def build_profile(user: dict) -> dict:
         "create_time": user.get("create_time"),
         "password_changed_at": user.get("password_changed_at"),
         "roles": roles,
+        "role_codes": [role["role_code"] for role in roles],
         "permissions": resolve_permissions(user),
     }
 
@@ -204,9 +205,10 @@ def update_account_profile(
 
     if nickname is not None:
         nickname = nickname.strip()
+        # 空串视为“不修改”，避免前端表单原样提交时报错
         if not nickname:
-            raise ServiceError("显示名称不能为空")
-        if len(nickname) > 128:
+            nickname = None
+        elif len(nickname) > 128:
             raise ServiceError("显示名称长度不能超过 128 个字符")
 
     if unit is not None:
@@ -324,8 +326,11 @@ def close_account(user_id: str, password: str) -> None:
 
     result = check_account_closure(user_id)
     if not result["can_close"]:
+        detail = "、".join(
+            f"{item['label']}（{item['count']}）" for item in result["blocks"]
+        )
         raise ServiceError(
-            "存在未处理事项，暂时无法注销",
+            f"存在未处理事项，暂时无法注销：{detail}",
             status_code=400,
             extra={"blocks": result["blocks"]},
         )

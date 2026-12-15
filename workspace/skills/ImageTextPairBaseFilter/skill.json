@@ -2,7 +2,7 @@
   "name": "ImageTextPairBaseFilter",
   "display_name_en": "ImageTextPairBaseFilter",
   "version": "1.0.0",
-  "description": "读取图文对提取结果 JSONL，按图片最小边长、最大纵横比、图注单词数或文内引用段落数过滤，并同步裁剪 figures。当用户需要对图文对做基础质量过滤时使用此 skill。",
+  "description": "读取图文对提取结果 JSONL，按图片最小边长、最大纵横比、图注单词数或文内引用段落数过滤，并同步裁剪 figures（兼容 MD 扁平列表与 OCR 按页字典两种结构）。当用户需要对图文对做基础质量过滤时使用此 skill。",
   "language": "python",
   "script_path": "scripts/run_image_text_pair_base_filter.py",
   "entrypoint": "python scripts/run_image_text_pair_base_filter.py",
@@ -13,7 +13,7 @@
       "role": "input_data",
       "type": "jsonl_file",
       "required": true,
-      "description": "MD图文对提取输出的 JSONL"
+      "description": "图文对提取输出的 JSONL，figures 为扁平列表（MD）或按页字典（OCR）均可"
     },
     {
       "name": "output_jsonl",
