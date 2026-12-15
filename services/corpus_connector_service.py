@@ -1282,6 +1282,7 @@ def _fetch_remote_resource(remote_grpc_target: str) -> dict[str, Any]:
     return {
         "cpu_cores": float(resource.cpu_cores),
         "memory_gb": float(resource.memory_gb),
+        "available_memory_gb": float(resource.available_memory_gb),
         "free_disk_gb": float(resource.free_disk_gb),
         "hostname": str(resource.hostname),
         "latency_ms": latency_ms,
@@ -1306,6 +1307,7 @@ def _empty_remote_resource() -> dict[str, Any]:
     return {
         "cpu_cores": None,
         "memory_gb": None,
+        "available_memory_gb": None,
         "free_disk_gb": None,
         "hostname": None,
         "latency_ms": None,
@@ -1410,7 +1412,7 @@ def _resource_is_available(resource: Any) -> bool:
     return (
         isinstance(resource, dict)
         and resource.get("cpu_cores") is not None
-        and resource.get("memory_gb") is not None
+        and resource.get("available_memory_gb") is not None
         and resource.get("free_disk_gb") is not None
     )
 
@@ -1418,7 +1420,7 @@ def _resource_is_available(resource: Any) -> bool:
 def _resource_sort_key(resource: dict[str, Any]) -> tuple[float, float, float]:
     return (
         float(resource.get("cpu_cores") or 0.0),
-        float(resource.get("memory_gb") or 0.0),
+        float(resource.get("available_memory_gb") or 0.0),
         float(resource.get("free_disk_gb") or 0.0),
     )
 

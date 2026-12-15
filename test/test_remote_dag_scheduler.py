@@ -336,8 +336,8 @@ def test_schedule_frontend_dag_uses_custom_resource_resolver():
             if param.get("param_name") == "node_id"
         )
         if node_id == "10.0.0.1":
-            return type("R", (), {"node_id": node_id, "cpu_cores": 2.0, "memory_gb": 4.0, "free_disk_gb": 10.0})()
-        return type("R", (), {"node_id": node_id, "cpu_cores": 8.0, "memory_gb": 16.0, "free_disk_gb": 100.0})()
+            return type("R", (), {"node_id": node_id, "remote_grpc_target": f"{node_id}:50061", "cpu_cores": 2.0, "available_memory_gb": 4.0, "free_disk_gb": 10.0})()
+        return type("R", (), {"node_id": node_id, "remote_grpc_target": f"{node_id}:50061", "cpu_cores": 8.0, "available_memory_gb": 16.0, "free_disk_gb": 100.0})()
 
     plan = schedule_frontend_dag(dag_definition, resource_resolver=resource_resolver)
 

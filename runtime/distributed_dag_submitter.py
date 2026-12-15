@@ -27,7 +27,7 @@ def create_remote_execution_client(remote_grpc_target: str):
 def submit_cross_domain_dag(
     definition_json: dict[str, Any],
     *,
-    remote_grpc_target: str,
+    remote_grpc_target: str | None = None,
     execution_node_id: str | None = None,
     random_seed: int | None = None,
     workspace_root: str | Path | None = None,
@@ -35,8 +35,6 @@ def submit_cross_domain_dag(
     python_home: str | None = None,
 ) -> CrossDomainSubmitResult:
     remote_target = str(remote_grpc_target or "").strip()
-    if not remote_target:
-        raise ValueError("remote_grpc_target must not be empty")
 
     resource_resolver = _build_remote_resource_resolver()
     plan = schedule_frontend_dag(
@@ -46,9 +44,11 @@ def submit_cross_domain_dag(
         resource_resolver=resource_resolver,
     )
 
-    # The caller has already decided to use remote submission. This submitter
-    # therefore skips local-node checks and directly hands the scheduled root
-    # DAG to the chosen remote client endpoint.
+    if remote_grpc_target is None:
+        remote_target = plan.remote_grpc_target.strip()
+        if not remote_target:
+            raise ValueError(f"no remote_grpc_target for execution node {plan.execution_node_id}")
+
     client = create_remote_execution_client(remote_target)
     try:
         response = client.submit_remote_root_dag(
@@ -101,7 +101,7 @@ def _build_remote_resource_resolver():
             resolved_resource = RemoteNodeResource(
                 node_id=connector_id,
                 cpu_cores=float(resource.get("cpu_cores", 0.0) or 0.0),
-                memory_gb=float(resource.get("memory_gb", 0.0) or 0.0),
+                available_memory_gb=float(resource.get("available_memory_gb", 0.0) or 0.0),
                 free_disk_gb=float(resource.get("free_disk_gb", 0.0) or 0.0),
                 remote_grpc_target=remote_target,
             )
@@ -115,8 +115,9 @@ def _build_remote_resource_resolver():
             return RemoteNodeResource(
                 node_id=node_id,
                 cpu_cores=cached.cpu_cores,
-                memory_gb=cached.memory_gb,
+                available_memory_gb=cached.available_memory_gb,
                 free_disk_gb=cached.free_disk_gb,
+                remote_grpc_target=remote_target,
             )
 
         client = create_remote_execution_client(remote_target)
@@ -128,7 +129,7 @@ def _build_remote_resource_resolver():
         resolved = RemoteNodeResource(
             node_id=node_id,
             cpu_cores=float(resource.cpu_cores),
-            memory_gb=float(resource.memory_gb),
+            available_memory_gb=float(resource.available_memory_gb),
             free_disk_gb=float(resource.free_disk_gb),
             remote_grpc_target=remote_target,
         )

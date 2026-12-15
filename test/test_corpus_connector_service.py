@@ -180,6 +180,7 @@ def test_build_rustfs_mount_info_keeps_suffix_for_mount_file_name(monkeypatch):
 class _FakeRemoteResource:
     cpu_cores = 8.0
     memory_gb = 16.0
+    available_memory_gb = 8.0
     free_disk_gb = 128.0
     hostname = "node-1"
 
@@ -676,6 +677,7 @@ def test_list_connector_details_with_resources_returns_null_resource_when_grpc_f
     assert result["items"][0]["resource"] == {
         "cpu_cores": None,
         "memory_gb": None,
+        "available_memory_gb": None,
         "free_disk_gb": None,
         "hostname": None,
     }
@@ -722,6 +724,7 @@ def test_list_connector_details_with_resources_returns_null_resource_when_host_m
     assert result["items"][0]["resource"] == {
         "cpu_cores": None,
         "memory_gb": None,
+        "available_memory_gb": None,
         "free_disk_gb": None,
         "hostname": None,
     }
@@ -1374,3 +1377,11 @@ def test_corpus_connector_proxy_requests(monkeypatch):
 
     assert get_corpus_connector_tree()["data"]["ok"] is True
     assert seen["url"] == "http://10.0.82.213:7003/dataset.connector.tree"
+
+
+def test_connector_ranking_prefers_available_memory():
+    from services.corpus_connector_service import _resource_sort_key
+
+    busy = dict(cpu_cores=8, memory_gb=32, available_memory_gb=0, free_disk_gb=100)
+    idle = dict(cpu_cores=8, memory_gb=8, available_memory_gb=24, free_disk_gb=10)
+    assert _resource_sort_key(idle) > _resource_sort_key(busy)

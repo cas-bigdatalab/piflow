@@ -22,13 +22,14 @@ REMOTE_SUBDAG_SOURCE_BUNDLE = (
 class ScheduledDagPlan:
     execution_node_id: str
     dag_definition: dict[str, Any]
+    remote_grpc_target: str = ""
 
 
 @dataclass(frozen=True)
 class RemoteNodeResource:
     node_id: str
     cpu_cores: float
-    memory_gb: float
+    available_memory_gb: float
     free_disk_gb: float
     remote_grpc_target: str = ""
 
@@ -59,7 +60,8 @@ def schedule_frontend_dag(
         random_seed=random_seed,
     )
 
-    node_by_id = {node["node_id"]: node for node in nodes}
+    root_resource = resource_by_node_id.get(chosen_node_id)
+    root_target = root_resource.remote_grpc_target if root_resource else ""
     incoming: dict[str, set[str]] = {node["node_id"]: set() for node in nodes}
     outgoing: dict[str, set[str]] = {node["node_id"]: set() for node in nodes}
     for edge in edges:
@@ -74,8 +76,8 @@ def schedule_frontend_dag(
     added_edges: list[dict[str, Any]] = []
     added_bindings: list[dict[str, Any]] = []
 
-    for source in remote_sources:
-        source_runtime_node_id = _resolve_source_runtime_node_id(source)
+    for source, resource in zip(remote_sources, candidate_resources):
+        source_runtime_node_id = resource.node_id
         if source_runtime_node_id == chosen_node_id:
             continue
 
@@ -127,7 +129,7 @@ def schedule_frontend_dag(
                 )
 
     if not nodes_to_remove:
-        return ScheduledDagPlan(execution_node_id=chosen_node_id, dag_definition=definition)
+        return ScheduledDagPlan(chosen_node_id, definition, root_target)
 
     definition["nodes"] = [
         node for node in nodes if node["node_id"] not in nodes_to_remove
@@ -145,7 +147,7 @@ def schedule_frontend_dag(
         and str(binding.get("to_node_id", "")) not in nodes_to_remove
     ] + added_bindings
 
-    return ScheduledDagPlan(execution_node_id=chosen_node_id, dag_definition=definition)
+    return ScheduledDagPlan(chosen_node_id, definition, root_target)
 
 
 def _collect_remote_branch(
@@ -257,15 +259,6 @@ def _require_remote_node_id(node: dict[str, Any]) -> str:
     raise ValueError(f"remote source node missing node_id param: {node.get('node_id')}")
 
 
-def _resolve_source_runtime_node_id(node: dict[str, Any]) -> str:
-    skill = node.get("skill") or {}
-    skill_id = str(skill.get("skill_id", "") or "")
-    skill_name = str(skill.get("skill_name", "") or "")
-    if skill_id == CORPUS_DATASET_SOURCE_BUNDLE or skill_name == "corpus_dataset_source_stop":
-        return _read_corpus_dataset_source_resource(node).node_id
-    return _require_remote_node_id(node)
-
-
 def _read_remote_node_resource(node: dict[str, Any]) -> RemoteNodeResource:
     skill = node.get("skill") or {}
     skill_id = str(skill.get("skill_id", "") or "")
@@ -282,7 +275,7 @@ def _read_remote_node_resource(node: dict[str, Any]) -> RemoteNodeResource:
     return RemoteNodeResource(
         node_id=node_id,
         cpu_cores=_read_numeric_param(values, "cpu_cores", legacy_keys=("cpu",)),
-        memory_gb=_read_numeric_param(values, "memory_gb", legacy_keys=("memory",)),
+        available_memory_gb=_read_numeric_param(values, "available_memory_gb"),
         free_disk_gb=_read_numeric_param(
             values,
             "free_disk_gb",
@@ -311,7 +304,7 @@ def _read_corpus_dataset_source_resource(node: dict[str, Any]) -> RemoteNodeReso
     return RemoteNodeResource(
         node_id=connector_id,
         cpu_cores=float(resource.get("cpu_cores", 0.0) or 0.0),
-        memory_gb=float(resource.get("memory_gb", 0.0) or 0.0),
+        available_memory_gb=float(resource.get("available_memory_gb", 0.0) or 0.0),
         free_disk_gb=float(resource.get("free_disk_gb", 0.0) or 0.0),
         remote_grpc_target=remote_grpc_target,
     )
@@ -373,7 +366,7 @@ def _choose_execution_node_id(
         resources,
         key=lambda item: (
             item.cpu_cores,
-            item.memory_gb,
+            item.available_memory_gb,
             item.free_disk_gb,
         ),
         reverse=True,
@@ -383,7 +376,7 @@ def _choose_execution_node_id(
         item for item in ranked
         if (
             item.cpu_cores == best.cpu_cores
-            and item.memory_gb == best.memory_gb
+            and item.available_memory_gb == best.available_memory_gb
             and item.free_disk_gb == best.free_disk_gb
         )
     ]
