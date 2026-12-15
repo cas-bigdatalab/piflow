@@ -37,6 +37,39 @@ def _load_list(value):
         return []
 
 
+def _load_figures(value):
+    """解析 figures：MD 来源是扁平列表，OCR 来源是 {pdf_path, pages[]} 字典。"""
+    if isinstance(value, (list, dict)):
+        return value
+    if not value:
+        return []
+    try:
+        return json.loads(value)
+    except (TypeError, ValueError, json.JSONDecodeError):
+        return []
+
+
+def _filter_page_figures(figures, kept_refs):
+    """OCR 来源：按 graphic_ref 裁剪 pages[].images，整页删空时移除该页。"""
+    pages = []
+    for page in figures.get("pages") or []:
+        if not isinstance(page, dict):
+            continue
+        images = [
+            image
+            for image in page.get("images") or []
+            if isinstance(image, dict) and str(image.get("graphic_ref") or "") in kept_refs
+        ]
+        if not images:
+            continue
+        kept_page = dict(page)
+        kept_page["images"] = images
+        pages.append(kept_page)
+    filtered = dict(figures)
+    filtered["pages"] = pages
+    return filtered
+
+
 def run(
     input_jsonl,
     output_jsonl,
@@ -83,7 +116,11 @@ def run(
         for row in rows:
             summary["row_count"] += 1
             records = _load_list(row.get("parquet_records"))
-            figures = _load_list(row.get("figures"))
+            figures_value = _load_figures(row.get("figures"))
+            figures_by_page = isinstance(figures_value, dict) and isinstance(
+                figures_value.get("pages"), list
+            )
+            figures = figures_value if isinstance(figures_value, list) else []
             summary["records_before_filter"] += len(records)
 
             if not row.get("processing_success", True):
@@ -120,7 +157,13 @@ def run(
                     kept_figures.append(figure)
 
             row["parquet_records"] = json.dumps(kept_records, ensure_ascii=False)
-            row["figures"] = json.dumps(kept_figures, ensure_ascii=False)
+            if figures_by_page:
+                kept_refs = {str(record.get("graphic_ref") or "") for record in kept_records}
+                row["figures"] = json.dumps(
+                    _filter_page_figures(figures_value, kept_refs), ensure_ascii=False
+                )
+            else:
+                row["figures"] = json.dumps(kept_figures, ensure_ascii=False)
             if kept_records:
                 row["processing_success"] = True
                 row["processing_error"] = ""
