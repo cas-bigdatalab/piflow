@@ -1,6 +1,6 @@
 ---
 name: ImageTextPairBatchStore
-description: "读取图文对 JSONL，按 paper_id 边界切分 Parquet 并附加 batch_id，最终把所有 Parquet 打包为输出 ZIP。当用户需要把图文对记录批量落成 Parquet 时使用此 skill。"
+description: "读取图文对 JSONL，按 paper_id 边界切分 Parquet 并附加 batch_id，最终把所有 Parquet 打包为输出 ZIP；自动识别图片、页面、公式、表格四种字段结构。当用户需要把图文对记录批量落成 Parquet 时使用此 skill。"
 name_zh: "图文对批量存储"
 version: 1.0.0
 tag: "格式转换"
@@ -64,6 +64,7 @@ publisher: COMMUNITY
 
 - 逐行读取 JSONL，跳过 processing_success=false 或空记录
 - 解析 parquet_records，按字段规范化为 Parquet 行
+- 按记录字段自动判定结构：fig_caption→图片、page_text→页面、formula_latex→公式、table_html→表格
 - 在 paper_id 边界切分批次，设置 batch_id
 - 写 Parquet 到内存并作为条目写入输出 ZIP
 - 没有可写记录时删除空 ZIP 并返回失败

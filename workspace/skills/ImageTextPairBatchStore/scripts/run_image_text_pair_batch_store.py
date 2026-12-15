@@ -59,6 +59,24 @@ FORMULA_SCHEMA = pa.schema(
     ]
 )
 
+TABLE_SCHEMA = pa.schema(
+    [
+        ("paper_id", pa.string()),
+        ("pair_id", pa.string()),
+        ("graphic_ref", pa.string()),
+        ("table_caption", pa.string()),
+        ("table_footnote", pa.string()),
+        ("table_html", pa.string()),
+        ("img_width", pa.int32()),
+        ("img_height", pa.int32()),
+        ("caption_tokens", pa.int32()),
+        ("inline_reference_num", pa.int32()),
+        ("inline_references", pa.string()),
+        ("subject", pa.string()),
+        ("batch_id", pa.string()),
+    ]
+)
+
 
 def _as_int(value, default=0):
     try:
@@ -135,6 +153,27 @@ def _normalize_formula_record(record):
     }
 
 
+def _normalize_table_record(record):
+    inline_references = record.get("inline_references", "")
+    if not isinstance(inline_references, str):
+        inline_references = json.dumps(inline_references, ensure_ascii=False)
+    return {
+        "paper_id": str(record.get("paper_id", "")),
+        "pair_id": str(record.get("pair_id", "")),
+        "graphic_ref": str(record.get("graphic_ref", "")),
+        "table_caption": str(record.get("table_caption", "")),
+        "table_footnote": str(record.get("table_footnote", "")),
+        "table_html": str(record.get("table_html", "")),
+        "img_width": _as_int(record.get("img_width")),
+        "img_height": _as_int(record.get("img_height")),
+        "caption_tokens": _as_int(record.get("caption_tokens")),
+        "inline_reference_num": _as_int(record.get("inline_reference_num")),
+        "inline_references": inline_references,
+        "subject": str(record.get("subject", "")),
+        "batch_id": "",
+    }
+
+
 def run(input_jsonl, output_zip, min_rows_per_file=5000, file_prefix="part"):
     summary = {
         "status": "failed",
@@ -170,6 +209,7 @@ def run(input_jsonl, output_zip, min_rows_per_file=5000, file_prefix="part"):
 
     page_mode = False
     formula_mode = False
+    table_mode = False
     for row in rows:
         for record in _load_list(row.get("parquet_records")):
             if not isinstance(record, dict):
@@ -178,6 +218,8 @@ def run(input_jsonl, output_zip, min_rows_per_file=5000, file_prefix="part"):
                 page_mode = True
             elif "formula_latex" in record:
                 formula_mode = True
+            elif "table_html" in record:
+                table_mode = True
         if page_mode:
             break
     if page_mode:
@@ -188,6 +230,10 @@ def run(input_jsonl, output_zip, min_rows_per_file=5000, file_prefix="part"):
         schema = FORMULA_SCHEMA
         normalize = _normalize_formula_record
         summary["schema"] = "formula"
+    elif table_mode:
+        schema = TABLE_SCHEMA
+        normalize = _normalize_table_record
+        summary["schema"] = "table"
     else:
         schema = SCHEMA
         normalize = _normalize_record

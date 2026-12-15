@@ -2,7 +2,7 @@
   "name": "ImageTextPairBatchStore",
   "display_name_en": "ImageTextPairBatchStore",
   "version": "1.0.0",
-  "description": "读取图文对 JSONL，按 paper_id 边界切分 Parquet 并附加 batch_id，最终把所有 Parquet 打包为输出 ZIP。当用户需要把图文对记录批量落成 Parquet 时使用此 skill。",
+  "description": "读取图文对 JSONL，按 paper_id 边界切分 Parquet 并附加 batch_id，最终把所有 Parquet 打包为输出 ZIP；自动识别图片、页面、公式、表格四种字段结构。当用户需要把图文对记录批量落成 Parquet 时使用此 skill。",
   "language": "python",
   "script_path": "scripts/run_image_text_pair_batch_store.py",
   "entrypoint": "python scripts/run_image_text_pair_batch_store.py",
