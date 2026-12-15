@@ -211,3 +211,39 @@ def test_scheduler_can_load_dag_from_file(tmp_path: Path) -> None:
     )
 
     assert plan.dag_definition["nodes"][0]["node_id"] == "node-1"
+
+
+def test_snapshot_keeps_original_nodes_and_tracks_selected_server(monkeypatch):
+    from unittest.mock import MagicMock
+    from chemical import piflow_adapter
+    from chemical.runtime_keys import CHEMICAL_RESOURCE_RESERVATION_KEY
+
+    dag = {"nodes": [_node("openbabel", "local"), _node("multiwfn", "remote")], "bindings": []}
+    service = MagicMock()
+    service.get_effective_config.return_value = _config()
+    monkeypatch.setattr(piflow_adapter, "get_chemical_service", lambda: service)
+    monkeypatch.setattr(piflow_adapter, "submit_frontend_dag", lambda **kwargs: kwargs)
+    monkeypatch.setattr(
+        piflow_adapter, "schedule_chemical_dag",
+        lambda dag, **kwargs: schedule_chemical_dag(
+            dag, skill_json_resolver=lambda skill: {"required_software": skill}, **kwargs
+        ),
+    )
+    submission = piflow_adapter.submit_chemical_dag(dag)
+    assert submission["definition_json"]["nodes"][1]["skill"]["skill_name"] == "chemical_remote_pipeline_stop"
+    assert submission["snapshot_definition"]["nodes"] == [
+        {**dag["nodes"][0], "execution_server": "10.0.0.1:50061"},
+        {**dag["nodes"][1], "execution_server": None},
+    ]
+    assert "execution_server" not in dag["nodes"][0]
+    listener = submission["additional_listeners"][0]
+    tracker = MagicMock()
+    listener._tracker = tracker
+    tracker.reserve_candidates_until_available.return_value = (("remote", "multiwfn", 3),)
+    ctx = MagicMock()
+    ctx.get.return_value = submission["stop_runtime_metadata"]["remote"]
+    listener.on_job_started(ctx)
+    assert tracker.start_candidate_job.call_args.kwargs["node_id"] == "remote"
+    assert tracker.start_candidate_job.call_args.kwargs["execution_server"] == "10.0.0.2:50061"
+    assert ctx.put.call_args.args[0] == CHEMICAL_RESOURCE_RESERVATION_KEY
+    assert ctx.put.call_args.args[1]["target_server"] == "10.0.0.2:50061"

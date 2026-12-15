@@ -122,8 +122,19 @@ class ChemicalResourceTrackingListener(RunnerListener):
         else:
             reservations = self._tracker.reserve_until_available(bindings=bindings)
         try:
+            selected_node = reservations[0][0]
+            selected_server = next(
+                (
+                    str(item.get("server") or "").strip()
+                    or _format_server(item.get("ip"), item.get("port"))
+                )
+                for item in candidate_nodes
+                if str(item.get("node_name")) == selected_node
+            ) if candidate_nodes else ""
             if candidate_nodes:
                 started = self._tracker.start_candidate_job(
+                    node_id=metadata["node_id"],
+                    execution_server=selected_server,
                     process_id=process_id,
                     job_id=job_id,
                     bindings=reservations,
@@ -146,15 +157,6 @@ class ChemicalResourceTrackingListener(RunnerListener):
             raise
         with self._lock:
             self._active[(process_id, job_id)] = {"bindings": reservations}
-        selected_node = reservations[0][0]
-        selected_server = next(
-            (
-                str(item.get("server") or "").strip()
-                or _format_server(item.get("ip"), item.get("port"))
-            )
-            for item in candidate_nodes
-            if str(item.get("node_name")) == selected_node
-        ) if candidate_nodes else ""
         ctx.put(
             CHEMICAL_RESOURCE_RESERVATION_KEY,
             {

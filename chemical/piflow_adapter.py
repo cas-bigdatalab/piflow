@@ -63,8 +63,19 @@ def submit_chemical_dag(
         config=chemical_config,
         main_capacity_checker=service.has_available_software_bindings,
     )
+    # Keep the submitted operators intact even when execution uses wrapper stops.
+    targets = {decision.node_id: decision.execution_target or None for decision in plan.decisions}
+    snapshot = {
+        **definition_json,
+        "nodes": [
+            {**node, "execution_server": targets[str(node.get("node_id", ""))]}
+            if isinstance(node, dict) else node
+            for node in definition_json.get("nodes", [])
+        ],
+    }
     runtime_metadata = {
         decision.node_id: {
+            "node_id": decision.node_id,
             "resource_node_name": decision.resource_node_name,
             "required_software": decision.required_software,
             "resource_bindings": decision.resource_bindings,
@@ -87,6 +98,7 @@ def submit_chemical_dag(
 
     return submit_frontend_dag(
         definition_json=plan.dag_definition,
+        snapshot_definition=snapshot,
         run_type=run_type,
         workspace_root=workspace_root,
         user_id=user_id,

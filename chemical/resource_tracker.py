@@ -96,6 +96,8 @@ class ChemicalResourceTracker:
     def start_candidate_job(
         self,
         *,
+        node_id: str,
+        execution_server: str,
         process_id: str,
         job_id: str,
         bindings: Iterable[tuple[str, str, int]],
@@ -103,6 +105,8 @@ class ChemicalResourceTracker:
         with get_connection() as connection:
             return start_candidate_running_jobs(
                 connection,
+                node_id=node_id,
+                execution_server=execution_server,
                 process_id=process_id,
                 job_id=job_id,
                 bindings=bindings,

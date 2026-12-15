@@ -60,6 +60,7 @@ def submit_frontend_dag(
     workspace_root: str | Path | None = None,
     user_id: str | None = None,
     python_home: str | None = None,
+    snapshot_definition: dict[str, Any] | None = None,
     additional_listeners: list[Any] | None = None,
     stop_runtime_metadata: dict[str, dict[str, Any]] | None = None,
 ) -> Any:
@@ -106,7 +107,9 @@ def submit_frontend_dag(
                 unregister_running_process(ctx.get_process().pid())
                 self._closing_run_store.close()
 
-    definition_snapshot = copy.deepcopy(definition_json)
+    definition_snapshot = copy.deepcopy(
+        definition_json if snapshot_definition is None else snapshot_definition
+    )
     resolve_dag_json = resolve_dag_definition_skills(definition_json)
     piflow_json = convert_frontend_dag_to_piflow(resolve_dag_json)
     flow = FlowBean.from_dict(piflow_json).construct_flow()
