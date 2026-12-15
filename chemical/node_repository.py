@@ -1074,6 +1074,8 @@ def start_running_jobs(
 def start_candidate_running_jobs(
     connection,
     *,
+    node_id: str,
+    execution_server: str,
     process_id: str,
     job_id: str,
     bindings: Iterable[tuple[str, str, int]],
@@ -1097,7 +1099,28 @@ def start_candidate_running_jobs(
                 (node_name, instance_id, process_id, job_id, software_key),
             )
             updated += cursor.rowcount
-    return updated == len(normalized)
+        if updated != len(normalized):
+            return False
+        # Apply only this node's address to the current row so parallel jobs
+        # cannot overwrite each other's assignments.
+        cursor.execute(
+            """
+            UPDATE piflow_flow_run AS run
+            SET definition_json = jsonb_set(
+                run.definition_json,
+                ARRAY['nodes', (
+                    SELECT (position_index - 1)::text
+                    FROM jsonb_array_elements(run.definition_json->'nodes')
+                         WITH ORDINALITY AS nodes(node, position_index)
+                    WHERE node->>'node_id' = %s
+                ), 'execution_server'],
+                to_jsonb(%s::text)
+            )
+            WHERE run.process_id = %s
+            """,
+            (node_id, execution_server, process_id),
+        )
+    return True
 
 
 def finish_running_job(

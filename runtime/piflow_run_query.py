@@ -192,7 +192,7 @@ def get_piflow_run_detail(process_id: str) -> dict[str, Any] | None:
 
 
 def get_piflow_run_definition_snapshot(process_id: str) -> dict[str, Any] | None:
-    """Return the immutable definition snapshot captured for a run."""
+    """Return the submitted definition with execution addresses assigned so far."""
     with closing(get_connection()) as conn:
         with conn.cursor(cursor_factory=RealDictCursor) as cursor:
             cursor.execute(
