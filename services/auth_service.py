@@ -44,15 +44,26 @@ def build_login_payload(user: dict) -> dict:
 
     roles = get_user_roles(user["user_id"])
 
+    if user.get("closed_at"):
+        status = "closed"
+    elif not user.get("is_enabled"):
+        status = "disabled"
+    else:
+        status = "active"
+
     return {
         "access_token": token,
         "token_type": "bearer",
         "user_id": user["user_id"],
         "user_name": user["username"],
+        "username": user["username"],
         "nickname": user.get("nickname"),
         "email": user.get("email"),
+        "unit": user.get("unit"),
+        "status": status,
         "is_admin": is_admin,
-        "roles": [role["role_code"] for role in roles],
+        "roles": roles,
+        "role_codes": [role["role_code"] for role in roles],
         "role_names": [role["role_name"] for role in roles],
         "permissions": permissions,
     }

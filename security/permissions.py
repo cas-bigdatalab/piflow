@@ -90,6 +90,12 @@ ALL_PERMISSION_CODES = [
     for item in group["permissions"]
 ]
 
+PERMISSION_NAME_MAP = {
+    item["code"]: item["name"]
+    for group in PERMISSION_GROUPS
+    for item in group["permissions"]
+}
+
 ADMIN_PERMISSION_CODES = [
     "users.view",
     "users.edit",
