@@ -19,6 +19,7 @@ from agents.subagent.workflow_advisor.factory import AdvisorAgentFactory
 from infra.config_loader import get_settings
 from infra.env_loader import load_dotenv_file
 from infra.logging import init_logging
+from database.user_schema import init_auth_db, seed_auth_roles
 from mcp_runtime.mcp_runtime import MCPRuntime
 from runtime.chat_store import ensure_thread_access, save_message, save_message_payload, update_thread_time, init_db, \
     get_content_messages, get_chat_files_by_message
@@ -592,9 +593,11 @@ class AgentEngine:
 
         init_db()
         init_dag_db()
+        init_auth_db()
         init_piflow_run_tracking_db()
         init_dag_skills_to_database()
         init_default_user()
+        seed_auth_roles()
         init_workflow_template_db()
         init_schedule_tables()
         init_dataset_table()

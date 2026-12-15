@@ -57,3 +57,6 @@ agents:
 source_resolver:
   enabled: true
   llm_tier_enabled: false
+
+auth:
+  compat_lock_default_user: true

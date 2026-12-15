@@ -15,6 +15,8 @@ from runtime.engine import AgentEngine
 from runtime.planner_engine import PlannerEngine
 
 from routers.auth_router import router as auth_router
+from routers.account_router import router as account_router
+from routers.admin_router import router as admin_router
 from routers.chat_router import router as chat_router
 from routers.community_router import router as community_router
 from routers.corpus_router import router as corpus_router
@@ -130,6 +132,8 @@ api_router.include_router(dag_runtime_router)
 api_router.include_router(data_source_router)
 api_router.include_router(storage_router)
 api_router.include_router(user_router)
+api_router.include_router(account_router)
+api_router.include_router(admin_router)
 api_router.include_router(workspace_router)
 api_router.include_router(workflow_template_router)
 api_router.include_router(workflow_advisor_router)

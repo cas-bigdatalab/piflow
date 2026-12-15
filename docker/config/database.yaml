@@ -1,5 +1,5 @@
 host: "postgres"
 port: 5432
-user: "piflow"
+user: "piflow"d
 password: "piflow123"
 name: "piflow"

@@ -127,6 +127,11 @@ class DefaultUserConfig(BaseModel):
     password: str
     nickname: str
 
+
+class AuthConfig(BaseModel):
+    # 迁移兼容期：禁止停用/注销/重置默认管理员账号
+    compat_lock_default_user: bool = True
+
 class MineruConfig(BaseModel):
     api_key: str
 
@@ -153,4 +158,5 @@ class Settings(BaseModel):
     policy: PolicyConfig = Field(default_factory=PolicyConfig)
     database: DatabaseConfig = Field(default_factory=DatabaseConfig)
     default_user: DefaultUserConfig = Field(default_factory=DefaultUserConfig)
+    auth: AuthConfig = Field(default_factory=AuthConfig)
     mineru: MineruConfig = Field(default_factory=MineruConfig)
