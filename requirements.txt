@@ -45,3 +45,17 @@ grpcio
 protobuf
 rdkit>=2024.3
 pymupdf
+
+# 算子脚本运行依赖（workspace/skills 内的脚本直接 import，缺了对应算子会运行失败）
+beautifulsoup4
+dask
+faker
+imageio
+langdetect
+onnxruntime
+py7zr
+rarfile
+rapidfuzz
+reportlab
+scipy>=1.10
+scikit-learn
