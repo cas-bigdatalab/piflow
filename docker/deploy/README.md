@@ -93,7 +93,7 @@ bash docker/deploy/znbpzs/pack-backend.sh
 # 产物：/home/renhao/piflow/piflow-dev/packs/piflow-app-znbpzs-<时间>.tar.gz（内含 DEPLOY_INFO.txt）
 ```
 
-### 2.5 整理前端包
+### 2.5 整理前端包(可跳过)
 
 ```bash
 bash docker/deploy/znbpzs/pack-frontend.sh /path/to/dist
