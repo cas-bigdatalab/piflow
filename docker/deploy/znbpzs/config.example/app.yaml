@@ -1,0 +1,56 @@
+# 应用配置（客户专属，随服务长期保留，升级包不会覆盖本目录）
+#
+# 下面的对象存储 / 对接系统地址沿用现有部署包中的默认值，保证服务能正常启动；
+# 部署到新客户环境时按实际情况修改。用不到的功能保留原值即可（仅实际调用时才连接）。
+app:
+  app_name: Flow DeepAgent
+  debug: false
+  log_level: INFO
+  log_to_console: true
+  log_file: app.log
+  log_max_bytes: 5242880
+  log_backup_count: 5
+  # 容器内后端端口，与 nginx.conf 的反代目标一致，不要改
+  port: 8081
+
+workspace:
+  root: ./workspace
+
+  dirs:
+    artifacts: artifacts
+    outputs: outputs
+    temp: temp
+    logs: logs
+
+piflow_engine:
+  sandbox_enabled: false
+
+minio:
+  endpoint: "10.0.82.141:9998"
+  access_key: "6wrkUf48t46XJd8KV1c8"
+  secret_key: "PoFt8Dm2VcPQq6VqRPZIDewQTajXgdjWfa6d9a2S"
+  secure: false
+  base_prefix: "corpus/output/piflow"
+
+community_server:
+  base_url: "10.0.87.111:8099"
+
+juicefs:
+  endpoint: "10.0.86.244:9000"
+  access_key: "minioadmin"
+  secret_key: "minioadmin"
+  secure: false
+  base_prefix: "corpus/output/piflow"
+
+corpus_route:
+  base_url: "http://10.0.82.213:7003"
+
+# 数据集文件存储（不用数据集功能时也建议保留，避免初始化时校验失败）
+rustfs_admin:
+  base_url: "http://10.0.85.201:9001"
+  access_key: "rustfsadmin"
+  secret_key: "rustfsadmin"
+  session_token: ""
+  service: "s3"
+  region: "us-east-1"
+  timeout_seconds: 30

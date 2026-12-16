@@ -1,0 +1,55 @@
+# 智能编排助手（znbpzs）运行时镜像
+#
+# 只装运行环境：Python 依赖 + nginx + 启动脚本。
+# 不含业务代码、不含前端产物、不含化工专业软件（Gaussian / Multiwfn 均不需要）。
+#
+# 构建（在仓库根目录执行）：
+#   bash docker/deploy/znbpzs/build-runtime-image.sh 20261216
+# 或：
+#   docker build -f docker/deploy/znbpzs/Dockerfile.runtime -t piflow-run:20261216 .
+
+FROM python:3.11-slim
+
+ENV PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1 \
+    PIP_NO_CACHE_DIR=1
+
+WORKDIR /opt/flow-deepagents
+
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    build-essential \
+    pandoc \
+    poppler-utils \
+    curl \
+    nginx \
+    # rdkit / pdf 渲染相关运行时库
+    libxrender1 \
+    libxext6 \
+    libsm6 \
+    && rm -rf /var/lib/apt/lists/* \
+    && rm -f /etc/nginx/sites-enabled/default /etc/nginx/conf.d/default.conf
+
+# --copies：物理复制 python 二进制，避免 PiFlow 执行引擎 resolve() 展开为系统 python
+# 导致找不到 venv 内安装的依赖
+ENV VIRTUAL_ENV=/opt/venv
+RUN python3 -m venv --copies "$VIRTUAL_ENV"
+ENV PATH="$VIRTUAL_ENV/bin:$PATH"
+
+# torch 使用 CPU 版：本项目只做 CPU 推理，默认源会带入约 4~5GB 的 CUDA 依赖
+COPY requirements.txt /tmp/requirements.txt
+RUN python -m pip install --upgrade pip \
+    && python -m pip install torch --index-url https://download.pytorch.org/whl/cpu \
+    && python -m pip install -r /tmp/requirements.txt \
+    && rm -f /tmp/requirements.txt
+
+# 业务代码、前端 dist、config、workspace、storage、logs 全部运行时挂载，
+# 更新代码/前端只需要覆盖宿主机文件 + 重启容器，不需要重建镜像
+ENV PYTHONPATH=/opt/flow-deepagents
+
+COPY docker/deploy/znbpzs/start-app.sh /start-app.sh
+RUN chmod +x /start-app.sh
+
+# 容器内：nginx 监听 5174（对外唯一入口），uvicorn 监听 127.0.0.1:8081
+EXPOSE 5174
+
+CMD ["/start-app.sh"]

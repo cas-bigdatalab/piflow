@@ -2,6 +2,9 @@
 # 不进入主构建上下文
 docs/
 
+# 本地模型权重（数 GB），运行时挂载或单独交付，不打进构建上下文
+scientific_agents/models/
+
 # 前端项目（独立 nginx 代理，不进后端镜像）
 vue-web/
 *.web/

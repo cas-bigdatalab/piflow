@@ -1,0 +1,26 @@
+# 大模型配置：provider 必须与 .env 中填写的 Key 对应
+#   deepseek  -> DEEPSEEK_API_KEY
+#   dashscope -> DASHSCOPE_API_KEY
+#   cstcloud  -> CSTCLOUD_API_KEY
+#   openai    -> GLM_API_KEY（智谱兼容 OpenAI 协议）
+llm:
+  provider: deepseek
+  model: deepseek-v4.1-flash
+  temperature: 0
+
+providers:
+  dashscope:
+    base_url: https://dashscope.aliyuncs.com/compatible-mode/v1
+    api_key_env: DASHSCOPE_API_KEY
+
+  cstcloud:
+    base_url: https://uni-api.cstcloud.cn/v1
+    api_key_env: CSTCLOUD_API_KEY
+
+  openai:
+    base_url: https://open.bigmodel.cn/api/paas/v4
+    api_key_env: GLM_API_KEY
+
+  deepseek:
+    base_url: https://api.relayrouter.ai/v1
+    api_key_env: DEEPSEEK_API_KEY

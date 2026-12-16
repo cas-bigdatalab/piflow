@@ -1,0 +1,177 @@
+# 智能编排助手（znbpzs）部署与更新
+
+适用形态：**运行时镜像只装依赖，代码 / 前端 / 配置 / 数据全部挂载**。
+日常更新只需替换文件 + 重启，不重建镜像、不重新打包前端进镜像。
+不含任何化工专业软件（Gaussian / Multiwfn 均不涉及）。
+
+## 1. 文件说明
+
+| 文件 | 作用 | 在哪执行 |
+|---|---|---|
+| `Dockerfile.runtime` | 运行时镜像（python 依赖 + nginx + 启动脚本，无代码） | 构建机 |
+| `build-runtime-image.sh` | 构建并推送镜像 | 构建机 |
+| `start-app.sh` | 容器入口（uvicorn + nginx） | 打进镜像 |
+| `pack-backend.sh` | 打后端代码包（排除文档/数据/前端工程） | 构建机 |
+| `pack-frontend.sh` | 整理并打前端 dist 包（清理 BUILD_INFO/.map/.env） | 构建机/客户机 |
+| `bootstrap.sh` | 客户机建目录、铺配置模板、生成 .env | 客户机 |
+| `update-backend.sh` | 覆盖代码 + 同步算子资源 + 重启 | 客户机 |
+| `update-frontend.sh` | 覆盖 dist（不重启） | 客户机 |
+| `docker-compose.yml` | 编排（postgres + app） | 客户机 |
+| `nginx.conf` | 前端 + `/api/piflow/v1` 同源反代 + SSE 规则 | 客户机 |
+| `config.example/` | 6 个配置模板 | 客户机 |
+| `.env.example` | 镜像 tag、端口、模型 Key | 客户机 |
+
+## 2. 客户机目录结构
+
+```
+/data/piflow/znbpzs/
+├── app/            后端源码           -> /opt/flow-deepagents
+├── dist/           前端产物           -> /usr/share/nginx/html（只读）
+├── config/         客户配置           -> /opt/flow-deepagents/config（只读）
+├── workspace/      用户数据
+├── storage/        图标等静态文件
+├── logs/           应用日志
+├── postgres-data/  数据库数据
+├── backup/         更新前自动备份
+├── docker-compose.yml
+├── nginx.conf
+└── .env
+```
+
+容器：`piflow-app-znbpzs`、`piflow-postgres-znbpzs`，网络 `piflow-znbpzs-net`。
+对外端口：宿主机 `5179`（可用 `.env` 的 `APP_PORT` 改）→ 容器 `5174`。
+
+## 3. 构建机：镜像 + 后端包 + 前端包
+
+### 3.1 运行时镜像（两套服务可共用，仅依赖变化时重建）
+
+```bash
+cd <仓库根目录>
+bash docker/deploy/znbpzs/build-runtime-image.sh 20261216
+```
+
+要求构建机能访问 PyPI 与 `download.pytorch.org`（CPU 版 torch）。
+
+### 3.2 后端代码包
+
+```bash
+cd <仓库根目录>          # 已切到目标分支（如 dev）并 git pull
+bash docker/deploy/znbpzs/pack-backend.sh /tmp
+```
+
+- 自动排除：`docs/`、`vue-web/`、`workspace` 运行数据、`config/`、`.git`、`scientific_agents/models`、缓存与日志；
+- 自动保留：`workspace/skills`、`workspace/online`、`workspace/dag_system_node`、`workspace/menu`；
+- 包内附 `DEPLOY_INFO.txt`（分支、commit、打包时间、未提交改动清单）；
+- 未提交的改动也会进包，打包前会打印工作区状态，注意确认。
+
+### 3.3 前端 dist 包
+
+前端同事按 `docs/前端打包交付说明.md` 产出 dist 后：
+
+```bash
+bash docker/deploy/znbpzs/pack-frontend.sh /path/to/dist /tmp
+```
+
+会删除 `BUILD_INFO.txt`、`*.map`、`.env*`，并检查绝对 IP 与 `/api/piflow/v1` 前缀。
+
+## 4. 客户机：首次部署
+
+```bash
+# 1) 拷贝本目录到客户机后执行（可重复执行，不覆盖已有配置）
+bash bootstrap.sh /data/piflow/znbpzs
+
+# 2) 填配置
+vi /data/piflow/znbpzs/.env                 # APP_IMAGE、DEEPSEEK_API_KEY
+vi /data/piflow/znbpzs/config/llm.yaml      # provider 与 Key 对应
+vi /data/piflow/znbpzs/config/app.yaml      # 对接系统地址（minio/corpus 等，不用可留空）
+
+# 3) 放代码与前端
+bash update-backend.sh /tmp/piflow-app-znbpzs-xxxx.tar.gz /data/piflow/znbpzs
+bash update-frontend.sh /tmp/piflow-dist-znbpzs-xxxx.tar.gz /data/piflow/znbpzs
+
+# 4) 启动
+cd /data/piflow/znbpzs
+docker compose up -d
+docker compose ps
+docker compose logs --tail 60 app
+```
+
+首次启动会自动建表（数据源、S3、MySQL 等表在首次调用时 `CREATE TABLE IF NOT EXISTS`），无需手工迁移。
+
+### 从旧镜像模式迁移（保留数据）
+
+```bash
+# 停旧容器（不要 down -v）
+docker stop piflow-app-znbp piflow-postgres-znbp
+
+# 按新结构就位，把旧数据搬到新目录
+mkdir -p /data/piflow/znbpzs/{app,dist,config,workspace,storage,logs,postgres-data,backup}
+rsync -a <旧workspace>/ /data/piflow/znbpzs/workspace/
+rsync -a <旧storage>/   /data/piflow/znbpzs/storage/
+rsync -a <旧postgres-data>/ /data/piflow/znbpzs/postgres-data/    # 必要时 sudo
+cp -a <旧docker/config>/*.yaml /data/piflow/znbpzs/config/
+
+# 之后按上面第 2~4 步执行
+```
+
+旧容器与旧镜像先保留，验证稳定后再清理。
+
+## 5. 日常更新
+
+| 改动 | 操作 | 是否重启 |
+|---|---|---|
+| 前端 | `update-frontend.sh` + 浏览器强刷 | 否 |
+| 后端代码/提示词/算子 | `update-backend.sh`（自动重启） | 是（秒级） |
+| 配置 | 改 `config/*.yaml` 后 `docker compose restart app` | 是 |
+| 依赖 `requirements.txt` | 重建镜像 → push → 改 `.env` 的 `APP_IMAGE` → `docker compose pull app && docker compose up -d app` | 重建容器 |
+
+## 6. 回滚
+
+| 场景 | 操作 |
+|---|---|
+| 前端异常 | 解压 `backup/dist-*.tar.gz` 到 dist 后强刷 |
+| 后端异常 | 解压 `backup/app-*.tar.gz` 覆盖 app 后 `docker compose restart app` |
+| 镜像异常 | `.env` 改回旧 tag，`docker compose pull app && up -d app` |
+
+## 7. 验证
+
+```bash
+cd /data/piflow/znbpzs
+curl -s -o /dev/null -w 'ui:%{http_code}\n'      http://127.0.0.1:5179/
+curl -s -o /dev/null -w 'api:%{http_code}\n'     http://127.0.0.1:5179/api/piflow/v1/
+curl -s -o /dev/null -w 'storage:%{http_code}\n' http://127.0.0.1:5179/storage/icon/logo.png
+docker compose logs --tail 50 app | grep -E 'Application startup complete|Uvicorn running'
+docker exec piflow-app-znbpzs ls /opt/flow-deepagents/workspace/skills | wc -l
+docker exec piflow-app-znbpzs sh -c 'curl -s http://127.0.0.1:8081/openapi.json | grep -c getTaskByThread'
+```
+
+浏览器：F12 → Network 过滤 404，走一遍「新建对话 → 生成 DAG → 打开画板 → 切换历史会话 → 保存」，
+预期无 404（若出现 `/dataspace/...`、`/s3/...` 的 404，说明打开了未启用的数据源功能，属预期）。
+
+## 8. 已知坑
+
+1. **不要 `docker compose down -v`**：会删除数据库数据。
+2. **不要 `rm -rf dist`**：dist 是 bind mount 源，删目录会让 nginx 403，只能清空内容（脚本已处理）。
+3. **浏览器缓存**：dist 文件名可能不变，必须 `Ctrl+Shift+R`。
+4. **改 `.env` 的 environment 需 `up -d app`**，仅 `restart` 不生效；端口变更同理（Docker 不支持热加端口）。
+5. **SELinux**：`postgres-data` 已带 `:z`；若宿主机为 Enforcing 且仍报权限，检查挂载标签。
+6. **容器反复重启且无日志**：放开 compose 里的 `security_opt: [seccomp:unconfined]`。
+7. **前端包不要包含绝对地址**：`VITE_API_BASE=/api/piflow/v1`、`VITE_PREFIX_BASE` 留空，dist 才能一套包通用。
+8. **附件上传 413**：`nginx.conf` 已设 `client_max_body_size 200m`，若客户另有前置网关需同步放宽。
+9. **新增 SSE 接口**：nginx 需要加同样的无缓冲 location，否则前端会“卡住不吐字”。
+10. **未收录算子/提示词更新**：`workspace/skills`、`workspace/online` 由 `update-backend.sh` 单独同步，勿只覆盖 app/。
+11. **脚本换行符**：若在 Linux 报 `$'\r': command not found`，说明文件被转成 CRLF，执行 `sed -i 's/\r$//' *.sh` 修正。
+12. **config 模板里的内网地址**：`config.example/app.yaml` 沿用现有部署包的默认值，仅为保证启动不报错；部署到新客户时按实际环境替换。
+
+## 9. 与化工部署的区别
+
+- 不挂载 Gaussian / Multiwfn，镜像里也不安装，`Dockerfile.runtime` 不含相关 ENV 与目录；
+- 不引入 chemical 专用依赖（idaes、openbabel-wheel 等），依赖以仓库 `requirements.txt` 为准（含 rdkit，来自通用依赖）；
+- 配置模板只保留通用 6 个 yaml，无化工专用配置项。
+
+## 10. 另一套服务（自动化流水线编排）
+
+结构完全一致，复制本目录为 `docker/deploy/zdh/` 后修改：
+容器名（`piflow-app-zdh`、`piflow-postgres-zdh`）、网络名（`piflow-zdh-net`）、`APP_PORT`（如 5177）、
+脚本里的包名前缀与部署目录默认值（`/data/piflow/zdh`）。
+镜像可直接复用同一个运行时镜像。

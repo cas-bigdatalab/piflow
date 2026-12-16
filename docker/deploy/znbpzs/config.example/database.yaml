@@ -1,0 +1,7 @@
+# 数据库配置：host 必须等于 docker-compose.yml 中的服务名 postgres
+# 若修改了 compose 里的 POSTGRES_* 变量，这里需要同步修改
+host: "postgres"
+port: 5432
+user: "piflow"
+password: "piflow123"
+name: "piflow"
