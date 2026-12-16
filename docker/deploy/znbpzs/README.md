@@ -94,10 +94,10 @@ bash docker/deploy/znbpzs/pack-deploy.sh
 ## 4. 客户机：首次部署
 
 ```bash
-# 1) 解压部署套件（三个包一起拷入 /data/transfer）
-mkdir -p /data/transfer/znbpzs-deploy
-tar xzf /data/transfer/piflow-deploy-znbpzs-*.tar.gz -C /data/transfer/znbpzs-deploy
-DPL=/data/transfer/znbpzs-deploy
+# 1) 三个包拷进工具箱目录并解压套件（客户机上只保留这两个目录）
+mkdir -p /data/piflow/znbpzs-deploy
+tar xzf /data/piflow/znbpzs-deploy/piflow-deploy-znbpzs-*.tar.gz -C /data/piflow/znbpzs-deploy
+DPL=/data/piflow/znbpzs-deploy
 
 # 2) 初始化目录（可重复执行，不覆盖已有配置）
 bash "$DPL/bootstrap.sh" /data/piflow/znbpzs
@@ -107,9 +107,9 @@ vi /data/piflow/znbpzs/.env                 # APP_IMAGE、DEEPSEEK_API_KEY
 vi /data/piflow/znbpzs/config/llm.yaml      # provider 与 Key 对应
 vi /data/piflow/znbpzs/config/app.yaml      # 对接系统地址（minio/corpus 等）
 
-# 4) 放代码与前端（直接用拷入的包）
-bash "$DPL/update-backend.sh"  /data/transfer/piflow-app-znbpzs-*.tar.gz /data/piflow/znbpzs
-bash "$DPL/update-frontend.sh" /data/transfer/piflow-dist-*.tar.gz        /data/piflow/znbpzs
+# 4) 放代码与前端（直接用工具箱里的包）
+bash "$DPL/update-backend.sh"  "$DPL"/piflow-app-znbpzs-*.tar.gz /data/piflow/znbpzs
+bash "$DPL/update-frontend.sh" "$DPL"/piflow-dist-*.tar.gz        /data/piflow/znbpzs
 
 # 5) 启动
 cd /data/piflow/znbpzs

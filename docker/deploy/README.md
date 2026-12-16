@@ -36,13 +36,12 @@
 | 角色 | 路径 | 说明 |
 |---|---|---|
 | 构建机 | 仓库克隆目录（如 `/home/renhao/piflow/piflow-bpzs/flow-deepagents`） | 有 `docker/deploy`，负责打镜像、打代码包、整理前端包 |
-| 客户机运行目录 | `/data/piflow/znbpzs/` | 跑服务用：app/dist/config/workspace/storage/postgres-data + compose + nginx.conf + .env |
-| 客户机工具箱 | `/data/transfer/znbpzs-deploy/`（部署套件包解压得到） | 只有脚本和模板（bootstrap / update-* / config.example 等），不参与运行 |
-| 模板 | 只在仓库 `docker/deploy/znbpzs/` | 只读参考，客户机上是复制后的正式文件 |
+| 客户机运行目录 | `/data/piflow/znbpzs/` | **唯一长期运行目录**：app/dist/config/workspace/storage/logs/postgres-data/backup + compose + nginx.conf + .env |
+| 客户机工具箱 | `/data/piflow/znbpzs-deploy/` | 只有脚本和模板；解压/覆盖完的压缩包也放这里，用完删除 |
 
-> 部署套件解压目录与 `/data/piflow/znbpzs` 是两回事：前者是「工具」，后者是「服务运行目录」。
-> 工具固定解压在 `/data/transfer/znbpzs-deploy`，用参数指定运行目录（默认 `/data/piflow/znbpzs`）；
-> 不要把 `config.example`、脚本混进运行目录，避免与正式的 `config/` 混淆。
+> **客户机上只保留两个目录**：运行目录 + 工具箱。
+> 三个包（部署套件、后端代码包、前端包）直接放进工具箱目录，不再需要 `/data/transfer` 这类中转目录；用完删包。
+> 旧环境目录在验证通过后即可删除，`backup/` 在运行目录内，不额外占地方。
 
 ---
 
@@ -136,11 +135,11 @@ gunzip -c piflow-postgres-15.tar.gz  | docker load
 ## 3. 客户机：首次部署
 
 ```bash
-# 3.0 放置交付文件（客户机与构建机不直连，全部内部拷贝）
-# 拷入 /data/transfer：部署套件包、后端代码包、前端包
-mkdir -p /data/transfer/znbpzs-deploy
-tar xzf /data/transfer/piflow-deploy-znbpzs-*.tar.gz -C /data/transfer/znbpzs-deploy
-DPL=/data/transfer/znbpzs-deploy
+# 3.0 三个包直接拷进工具箱目录（内部拷贝，不走 scp / 外网）
+mkdir -p /data/piflow/znbpzs-deploy
+# 放入：piflow-deploy-znbpzs-*.tar.gz、piflow-app-znbpzs-*.tar.gz、前端包
+tar xzf /data/piflow/znbpzs-deploy/piflow-deploy-znbpzs-*.tar.gz -C /data/piflow/znbpzs-deploy
+DPL=/data/piflow/znbpzs-deploy
 ls "$DPL"         # bootstrap.sh update-*.sh docker-compose.yml nginx.conf config.example ...
 ```
 
@@ -163,9 +162,9 @@ vi /data/piflow/znbpzs/config/llm.yaml   # provider 必须与 Key 对应
 vi /data/piflow/znbpzs/config/app.yaml   # 对接系统地址（minio/corpus 等），按客户环境改
 # 5179 被占用时改 .env 的 APP_PORT（容器内固定 5174，不动）
 
-# 3.4 用拷入的代码包与前端包覆盖
-bash "$DPL/update-backend.sh"  /data/transfer/piflow-app-znbpzs-*.tar.gz /data/piflow/znbpzs
-bash "$DPL/update-frontend.sh" /data/transfer/piflow-dist-*.tar.gz        /data/piflow/znbpzs
+# 3.4 用工具箱里的代码包与前端包覆盖
+bash "$DPL/update-backend.sh"  "$DPL"/piflow-app-znbpzs-*.tar.gz /data/piflow/znbpzs
+bash "$DPL/update-frontend.sh" "$DPL"/piflow-dist-*.tar.gz        /data/piflow/znbpzs
 # 前端包可以是前端同事直接给的 tar.gz（根目录含 index.html 即可）
 
 # 3.5 启动
@@ -174,6 +173,9 @@ docker compose config >/dev/null && echo "compose 校验通过"
 docker compose up -d
 docker compose ps
 docker compose logs --tail 60 app
+
+# 3.6 验证通过后清理压缩包（工具箱目录与运行目录各留一个即可）
+rm -f "$DPL"/*.tar.gz
 ```
 
 首次启动会自动建表，不需要手工迁移。
@@ -216,9 +218,9 @@ cp -a <旧docker/config>/*.yaml /data/piflow/znbpzs/config/
 
 ```bash
 # 1) 解压部署套件并初始化目录（不会覆盖已有 config/）
-mkdir -p /data/transfer/znbpzs-deploy
-tar xzf /data/transfer/piflow-deploy-znbpzs-*.tar.gz -C /data/transfer/znbpzs-deploy
-DPL=/data/transfer/znbpzs-deploy
+mkdir -p /data/piflow/znbpzs-deploy
+tar xzf /data/piflow/znbpzs-deploy/piflow-deploy-znbpzs-*.tar.gz -C /data/piflow/znbpzs-deploy
+DPL=/data/piflow/znbpzs-deploy
 bash "$DPL/bootstrap.sh" /data/piflow/znbpzs
 
 # 2) 关键：旧配置里的数据库地址要改成 compose 服务名 postgres
@@ -227,8 +229,8 @@ grep -E '^(host|port|user|password|name):' /data/piflow/znbpzs/config/database.y
 #    必须与旧库一致（以旧 database.yaml 为准），否则 app 连不上
 
 # 3) 放代码与前端（此时容器还没起，脚本会提示用 up -d 启动）
-bash "$DPL/update-backend.sh"  /data/transfer/piflow-app-znbpzs-*.tar.gz /data/piflow/znbpzs
-bash "$DPL/update-frontend.sh" /data/transfer/piflow-dist-*.tar.gz        /data/piflow/znbpzs
+bash "$DPL/update-backend.sh"  "$DPL"/piflow-app-znbpzs-*.tar.gz /data/piflow/znbpzs
+bash "$DPL/update-frontend.sh" "$DPL"/piflow-dist-*.tar.gz        /data/piflow/znbpzs
 
 # 4) 启动
 cd /data/piflow/znbpzs && docker compose up -d
