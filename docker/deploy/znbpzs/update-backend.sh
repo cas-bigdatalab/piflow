@@ -63,7 +63,12 @@ for d in skills online dag_system_node menu; do
   fi
 done
 
-# 5) 重启并输出日志
-docker compose restart app
-sleep 3
-docker compose logs --tail 40 app
+# 5) 重启（首次部署时容器还不存在，提示用 up -d）
+if [ -n "$(docker compose ps -q app 2>/dev/null)" ]; then
+  docker compose restart app
+  sleep 3
+  docker compose logs --tail 40 app
+else
+  echo "代码已就位，容器尚未创建，首次启动请执行："
+  echo "  cd $DEPLOY_DIR && docker compose up -d"
+fi

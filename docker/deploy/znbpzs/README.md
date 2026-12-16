@@ -13,6 +13,7 @@
 | `start-app.sh` | 容器入口（uvicorn + nginx） | 打进镜像 |
 | `pack-backend.sh` | 打后端代码包（排除文档/数据/前端工程） | 构建机 |
 | `pack-frontend.sh` | 整理并打前端 dist 包（清理 BUILD_INFO/.map/.env） | 构建机/客户机 |
+| `pack-deploy.sh` | 打包部署套件（compose/nginx/配置模板/脚本，一次拷到客户机） | 构建机 |
 | `bootstrap.sh` | 客户机建目录、铺配置模板、生成 .env | 客户机 |
 | `update-backend.sh` | 覆盖代码 + 同步算子资源 + 重启 | 客户机 |
 | `update-frontend.sh` | 覆盖 dist（不重启） | 客户机 |
@@ -141,6 +142,9 @@ docker exec -i piflow-postgres-znbpzs psql -U piflow -d piflow < /tmp/piflow.sql
 
 - `postgres-data` 内文件属主为 `999:999`，`rm -rf` / `mv` / `rsync` 不加 `sudo` 会 Permission denied，属正常现象；
 - 不要把属主改回登录用户，否则 postgres 报 `data directory has wrong ownership` 并反复重启；
+- 迁移数据目录时，compose 里 `POSTGRES_DB/USER/PASSWORD` 只在首次初始化生效，**必须与旧库一致**
+  （以旧 `database.yaml` 为准），否则 app 连接失败；
+- `config/database.yaml` 的 `host` 要改成 compose 服务名 `postgres`；
 - 严禁容器运行中拷贝数据目录，必须先 `stop`；
 - 旧目录确认无用后再删：`sudo rm -rf <旧POSTGRES_DATA>`；
 - 旧容器与旧镜像先保留，验证稳定后再清理。

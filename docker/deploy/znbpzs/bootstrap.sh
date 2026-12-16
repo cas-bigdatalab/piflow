@@ -13,13 +13,18 @@ DEPLOY_DIR="${1:-/data/piflow/znbpzs}"
 echo "部署目录：$DEPLOY_DIR"
 mkdir -p "$DEPLOY_DIR"/{app,dist,workspace,storage,logs,postgres-data,backup}
 
-# 配置模板 -> config（已存在则跳过）
-if [ ! -d "$DEPLOY_DIR/config" ]; then
-  cp -a "$SCRIPT_DIR/config.example" "$DEPLOY_DIR/config"
-  echo "已生成 config/（请按客户环境修改 app.yaml / llm.yaml 等）"
-else
-  echo "config/ 已存在，跳过"
-fi
+# 配置模板 -> config：逐个文件补齐，已存在的保持不动
+# （旧环境迁移时 config 目录已存在但可能缺 mcp_servers.yaml / mineru.yaml 等新文件）
+mkdir -p "$DEPLOY_DIR/config"
+for f in "$SCRIPT_DIR"/config.example/*; do
+  base="$(basename "$f")"
+  if [ ! -f "$DEPLOY_DIR/config/$base" ]; then
+    cp -a "$f" "$DEPLOY_DIR/config/$base"
+    echo "已补 config/$base"
+  else
+    echo "config/$base 已存在，跳过"
+  fi
+done
 
 # .env
 if [ ! -f "$DEPLOY_DIR/.env" ]; then
