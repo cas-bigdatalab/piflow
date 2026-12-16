@@ -95,23 +95,30 @@ bash docker/deploy/znbpzs/pack-deploy.sh
 
 ## 4. 客户机：首次部署
 
+> 顺序：**建工具箱并放包 → 解压套件 → 初始化 → 填配置 → 放代码/前端 → 启动 → 验证**。
+
 ```bash
-# 1) 三个包拷进工具箱目录并解压套件（客户机上只保留这两个目录）
+# 0) 前置：先建工具箱目录并放入三件套（部署套件 / 后端包 / 前端包），镜像已 pull 或 load
 mkdir -p /data/piflow/znbpzs-deploy
+
+# 1) 解压套件
 tar xzf /data/piflow/znbpzs-deploy/piflow-deploy-znbpzs-*.tar.gz -C /data/piflow/znbpzs-deploy
-DPL=/data/piflow/znbpzs-deploy
+DPL_ZNBPZS=/data/piflow/znbpzs-deploy   # 本服务专用变量，另一套用 DPL_ZDH，不要复用
+echo "$DPL_ZNBPZS"
+ls "$DPL_ZNBPZS"
 
 # 2) 初始化目录（可重复执行，不覆盖已有配置）
-bash "$DPL/bootstrap.sh" /data/piflow/znbpzs
+bash "$DPL_ZNBPZS/bootstrap.sh" /data/piflow/znbpzs
 
 # 3) 填配置
-vi /data/piflow/znbpzs/.env                 # APP_IMAGE、DEEPSEEK_API_KEY
+vi /data/piflow/znbpzs/.env                 # APP_IMAGE、APP_PORT、DEEPSEEK_API_KEY
 vi /data/piflow/znbpzs/config/llm.yaml      # provider 与 Key 对应
 vi /data/piflow/znbpzs/config/app.yaml      # 对接系统地址（minio/corpus 等）
+vi /data/piflow/znbpzs/config/database.yaml # host 必须是 postgres
 
 # 4) 放代码与前端（直接用工具箱里的包）
-bash "$DPL/update-backend.sh"  "$DPL"/piflow-app-znbpzs-*.tar.gz /data/piflow/znbpzs
-bash "$DPL/update-frontend.sh" "$DPL"/piflow-dist-*.tar.gz        /data/piflow/znbpzs
+bash "$DPL_ZNBPZS/update-backend.sh"  "$DPL_ZNBPZS"/piflow-app-znbpzs-*.tar.gz /data/piflow/znbpzs
+bash "$DPL_ZNBPZS/update-frontend.sh" "$DPL_ZNBPZS"/piflow-dist-*.tar.gz        /data/piflow/znbpzs
 
 # 5) 启动
 cd /data/piflow/znbpzs
@@ -119,6 +126,10 @@ docker compose up -d
 docker compose ps
 docker compose logs --tail 60 app
 ```
+
+**镜像版本只在一个地方改**：`/data/piflow/znbpzs/.env` 的 `APP_IMAGE`。
+改完后必须 `docker compose pull app && docker compose up -d app`（`restart` 不会换镜像）；
+离线环境先 `docker load`，再把 `APP_IMAGE` 写成加载后的本地 tag；回滚把 tag 改回旧的即可。
 
 首次启动会自动建表（数据源、S3、MySQL 等表在首次调用时 `CREATE TABLE IF NOT EXISTS`），无需手工迁移。
 
@@ -134,8 +145,8 @@ docker inspect <旧pg容器> --format '{{.Config.Image}}'
 # 1) 停旧容器（不要 down -v），确认旧库已停止写入
 docker stop piflow-app-znbp piflow-postgres-znbp
 
-# 2) 建新目录（普通用户即可；$DPL 为部署套件解压目录）
-bash "$DPL/bootstrap.sh" /data/piflow/znbpzs
+# 2) 建新目录（普通用户即可；$DPL_ZNBPZS 为部署套件解压目录）
+bash "$DPL_ZNBPZS/bootstrap.sh" /data/piflow/znbpzs
 
 # 3) 搬数据库：postgres 数据目录属主是容器内 uid 999，
 #    必须用 root 并保留数字属主，否则会 Permission denied 或起不来
@@ -185,7 +196,7 @@ docker exec -i piflow-postgres-znbpzs psql -U piflow -d piflow < /tmp/piflow.sql
 
 ```bash
 cd /data/piflow/znbpzs
-bash "$DPL/update-backend.sh" "$DPL"/piflow-app-znbpzs-*.tar.gz /data/piflow/znbpzs
+bash "$DPL_ZNBPZS/update-backend.sh" "$DPL_ZNBPZS"/piflow-app-znbpzs-*.tar.gz /data/piflow/znbpzs
 ```
 
 备份到 `backup/app-<时间>.tar.gz`；覆盖 `app/` 并镜像同步 `workspace/{skills,online,dag_system_node,menu}`；自动重启。
@@ -194,7 +205,7 @@ bash "$DPL/update-backend.sh" "$DPL"/piflow-app-znbpzs-*.tar.gz /data/piflow/znb
 
 ```bash
 cd /data/piflow/znbpzs
-bash "$DPL/update-frontend.sh" "$DPL"/piflow-dist-*.tar.gz /data/piflow/znbpzs
+bash "$DPL_ZNBPZS/update-frontend.sh" "$DPL_ZNBPZS"/piflow-dist-*.tar.gz /data/piflow/znbpzs
 ```
 
 备份到 `backup/dist-<时间>.tar.gz`；只清空 `dist/` 内容；**无需重启**，浏览器强刷。
