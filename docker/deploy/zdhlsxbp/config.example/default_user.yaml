@@ -1,0 +1,5 @@
+# 默认用户（首次启动自动创建，仅当库中没有该用户时生效）
+default_user:
+  name: admin
+  password: admin123
+  nickname: admin

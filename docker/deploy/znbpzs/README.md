@@ -56,9 +56,11 @@ bash docker/deploy/znbpzs/build-runtime-image.sh 20261216
 ### 3.2 后端代码包
 
 ```bash
-cd <仓库根目录>          # 已切到目标分支（如 dev）并 git pull
+cd <仓库根目录>          # 两套服务后端统一使用 dev 分支
+git fetch origin && git checkout dev && git pull
 bash docker/deploy/znbpzs/pack-backend.sh
 # 产物：/home/renhao/piflow/piflow-dev/packs/piflow-app-znbpzs-<时间>.tar.gz
+# 该包可直接给 zdhlsxbp 使用，两套后端代码相同
 ```
 
 - 自动排除：`docs/`、`vue-web/`、`workspace` 运行数据、`config/`、`.git`、`scientific_agents/models`、缓存与日志；
@@ -179,6 +181,44 @@ docker exec -i piflow-postgres-znbpzs psql -U piflow -d piflow < /tmp/piflow.sql
 | 配置 | 改 `config/*.yaml` 后 `docker compose restart app` | 是 |
 | 依赖 `requirements.txt` | 重建镜像 → push → 改 `.env` 的 `APP_IMAGE` → `docker compose pull app && docker compose up -d app` | 重建容器 |
 
+### 5.1 单独更新后端
+
+```bash
+cd /data/piflow/znbpzs
+bash "$DPL/update-backend.sh" "$DPL"/piflow-app-znbpzs-*.tar.gz /data/piflow/znbpzs
+```
+
+备份到 `backup/app-<时间>.tar.gz`；覆盖 `app/` 并镜像同步 `workspace/{skills,online,dag_system_node,menu}`；自动重启。
+
+### 5.2 单独更新前端
+
+```bash
+cd /data/piflow/znbpzs
+bash "$DPL/update-frontend.sh" "$DPL"/piflow-dist-*.tar.gz /data/piflow/znbpzs
+```
+
+备份到 `backup/dist-<时间>.tar.gz`；只清空 `dist/` 内容；**无需重启**，浏览器强刷。
+
+### 5.3 容器启停与日志
+
+```bash
+cd /data/piflow/znbpzs
+
+docker compose ps                      # 状态 / 健康检查
+docker compose up -d                   # 启动全部
+docker compose up -d app               # 只启动或重建 app
+docker compose stop app                # 停 app（保留 postgres）
+docker compose restart app             # 重启 app（改 config 后）
+docker compose down                    # 删除容器（数据保留）
+# 严禁 docker compose down -v         # 会删库
+
+docker compose logs -f --tail 100 app
+docker exec -it piflow-app-znbpzs bash
+docker exec -it piflow-postgres-znbpzs psql -U piflow -d piflow
+```
+
+改 `.env` 的 environment/端口需 `docker compose up -d app`，仅 `restart` 不生效。
+
 ## 6. 回滚
 
 | 场景 | 操作 |
@@ -218,15 +258,20 @@ docker exec piflow-app-znbpzs sh -c 'curl -s http://127.0.0.1:8081/openapi.json 
 12. **config 模板里的内网地址**：`config.example/app.yaml` 沿用现有部署包的默认值，仅为保证启动不报错；部署到新客户时按实际环境替换。
 13. **`postgres-data` 属主是 `999:999`**：普通用户删不掉也移不动，需 `sudo rm -rf` / `sudo mv`；迁移见第 4 节的 `sudo rsync -aHAX --numeric-ids` + `chown -R 999:999`，改回本人属主会导致 postgres 无法启动。
 
-## 9. 与化工部署的区别
+## 9. 另一套服务（自动化编排流水线）
 
-- 不挂载 Gaussian / Multiwfn，镜像里也不安装，`Dockerfile.runtime` 不含相关 ENV 与目录；
-- 不引入 chemical 专用依赖（idaes、openbabel-wheel 等），依赖以仓库 `requirements.txt` 为准（含 rdkit，来自通用依赖）；
-- 配置模板只保留通用 6 个 yaml，无化工专用配置项。
+已单独成套：`docker/deploy/zdhlsxbp/`（说明见其 `README.md`）。
 
-## 10. 另一套服务（自动化流水线编排）
+| 项 | 本服务（智能编排助手） | 自动化编排流水线 |
+|---|---|---|
+| 客户机运行目录 | `/data/piflow/znbpzs/` | `/data/piflow/zdhlsxbp/` |
+| 工具箱 | `/data/piflow/znbpzs-deploy/` | `/data/piflow/zdhlsxbp-deploy/` |
+| 容器名 | `piflow-app-znbpzs` / `piflow-postgres-znbpzs` | `piflow-app-zdhlsxbp` / `piflow-postgres-zdhlsxbp` |
+| 网络 | `piflow-znbpzs-net` | `piflow-zdhlsxbp-net` |
+| 端口 | 5179 | 5177 |
+| 包名前缀 | `piflow-*-znbpzs-*` | `piflow-*-zdhlsxbp-*` |
+| 后端代码 | 当前 `dev` 分支 | 当前 `dev` 分支（同一份） |
+| 配置 | `/data/piflow/znbpzs/config` + `.env` | `/data/piflow/zdhlsxbp/config` + `.env` |
 
-结构完全一致，复制本目录为 `docker/deploy/zdh/` 后修改：
-容器名（`piflow-app-zdh`、`piflow-postgres-zdh`）、网络名（`piflow-zdh-net`）、`APP_PORT`（如 5177）、
-脚本里的包名前缀与部署目录默认值（`/data/piflow/zdh`）。
-镜像可直接复用同一个运行时镜像。
+运行时镜像、postgres 镜像、后端代码包、脚本逻辑完全一致，可复用；
+但**两套配置完全独立**：各自的 `config/*.yaml` 与 `.env`（大模型 Key、对接地址、端口）、各自的 postgres 容器与数据目录，不共用任何文件；两套前端也不要混用。

@@ -1,0 +1,74 @@
+# 自动化编排流水线（zdhlsxbp）部署编排
+#
+# 目录约定（默认 /data/piflow/zdhlsxbp）：
+#   app/            后端源码（挂载到 /opt/flow-deepagents）
+#   dist/           前端产物（挂载到 /usr/share/nginx/html，只读）
+#   config/         客户配置（挂载到 /opt/flow-deepagents/config，只读）
+#   workspace/      用户数据（会话、产物、算子 temp）
+#   storage/        图标等静态文件
+#   logs/           应用日志
+#   postgres-data/  数据库数据
+#   nginx.conf      nginx 配置（本文件同目录）
+#
+# 启动：docker compose up -d
+# 更新代码：覆盖 app/ 后 docker compose restart app
+# 更新前端：覆盖 dist/ 内容后浏览器强刷，无需重启
+#
+# 注意：不要执行 docker compose down -v（会删除数据库数据）。
+
+services:
+  postgres:
+    image: registry.cn-hangzhou.aliyuncs.com/cnic-piflow/postgres:15
+    container_name: piflow-postgres-zdhlsxbp
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: piflow
+      POSTGRES_USER: piflow
+      POSTGRES_PASSWORD: piflow123
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U piflow -d piflow"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 10s
+    volumes:
+      - ./postgres-data:/var/lib/postgresql/data:z
+    # 数据库不对外暴露端口；需要排障时：
+    # docker exec -it piflow-postgres-zdhlsxbp psql -U piflow -d piflow
+
+  app:
+    image: ${APP_IMAGE:-registry.cn-hangzhou.aliyuncs.com/cnic-piflow/piflow-run:latest}
+    container_name: piflow-app-zdhlsxbp
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      DASHSCOPE_API_KEY: ${DASHSCOPE_API_KEY:-}
+      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+      CSTCLOUD_API_KEY: ${CSTCLOUD_API_KEY:-}
+      DEEPSEEK_API_KEY: ${DEEPSEEK_API_KEY:-}
+      GLM_API_KEY: ${GLM_API_KEY:-}
+    ports:
+      - "${APP_PORT:-5177}:5174"
+    volumes:
+      - ./app:/opt/flow-deepagents
+      - ./dist:/usr/share/nginx/html:ro
+      - ./workspace:/opt/flow-deepagents/workspace
+      - ./storage:/opt/flow-deepagents/storage
+      - ./logs:/opt/flow-deepagents/logs
+      - ./config:/opt/flow-deepagents/config:ro
+      - ./nginx.conf:/etc/nginx/conf.d/default.conf:ro
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS -o /dev/null http://127.0.0.1:5174/ || exit 1"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 120s
+    # 容器反复重启且日志无异常时，可放开下面一行规避宿主机安全策略
+    # security_opt:
+    #   - seccomp:unconfined
+
+networks:
+  default:
+    name: piflow-zdhlsxbp-net

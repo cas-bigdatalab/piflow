@@ -1,7 +1,31 @@
-# 外部署操作手册（智能编排助手 · znbpzs）
+# 外部署操作手册（两套服务）
 
 > 形态：运行时镜像只装依赖，代码 / 前端 / 配置 / 数据全部挂载。
-> 详细原理与排障见 `docker/deploy/znbpzs/README.md`，本文只讲「谁放在哪、按什么顺序敲什么命令」。
+> 两套服务共用同一个运行时镜像与部署脚本，**只有标识和端口不同**：
+
+| 项 | 智能编排助手 | 自动化编排流水线 |
+|---|---|---|
+| 套件目录 | `docker/deploy/znbpzs/` | `docker/deploy/zdhlsxbp/` |
+| 组件说明 | `docker/deploy/znbpzs/README.md` | `docker/deploy/zdhlsxbp/README.md` |
+| 客户机运行目录 | `/data/piflow/znbpzs/` | `/data/piflow/zdhlsxbp/` |
+| 客户机工具箱 | `/data/piflow/znbpzs-deploy/` | `/data/piflow/zdhlsxbp-deploy/` |
+| 容器名 | `piflow-app-znbpzs` / `piflow-postgres-znbpzs` | `piflow-app-zdhlsxbp` / `piflow-postgres-zdhlsxbp` |
+| 网络 | `piflow-znbpzs-net` | `piflow-zdhlsxbp-net` |
+| 宿主机端口 | 5179 | 5177 |
+| 包名前缀 | `piflow-{app,dist,deploy}-znbpzs-*` | `piflow-{app,dist,deploy}-zdhlsxbp-*` |
+| 后端代码 | 当前 `dev` 分支 | 当前 `dev` 分支（同一份） |
+| 配置目录 | `/data/piflow/znbpzs/config` + `.env` | `/data/piflow/zdhlsxbp/config` + `.env` |
+
+> 本文正文以**智能编排助手**为例；部署另一套时，把命令里的 `znbpzs` 换成 `zdhlsxbp`、`5179` 换成 `5177` 即可，
+> 各服务的定制差异见上表对应目录的 README。
+
+**两套服务的配置完全独立，不共用任何文件**：
+
+- 各自一份 `config/*.yaml`（大模型 provider、Key、对接地址可不同）与 `.env`（`APP_PORT`、`APP_IMAGE`、API Key）；
+- 各自一个 postgres 容器和数据目录，互不访问；
+- 只共用**运行时镜像**与**后端代码包**：两套后端都是当前 `dev` 分支代码，内容相同，
+  可以直接把同一份 `piflow-app-*.tar.gz` 分别给两套用（脚本不校验包名前缀）；
+- 前端包不同（各自由前端同事定制），不要混用。
 
 ---
 
@@ -28,6 +52,7 @@
 3. `*.example` 只是模板：**不要**在客户机上直接改 `config.example/`、`.env.example`；
    正式生效的是 `bootstrap.sh` 复制出来的 `config/` 和 `.env`。
 4. `.gitignore` 目前忽略 `.env` 但不忽略 `.env.example`（已验证），可以正常入库。
+5. 以上规则对 `znbpzs` 与 `zdhlsxbp` 完全相同，只是目录名、包名前缀、端口不同（见顶部对照表）。
 
 ---
 
@@ -88,9 +113,13 @@ docker images | grep piflow-run
 
 ### 2.4 打后端代码包
 
+两套服务后端都用当前 `dev` 分支代码，**打一次即可复用**（包名只影响文件前缀，脚本不校验）：
+
 ```bash
+git checkout dev && git pull
 bash docker/deploy/znbpzs/pack-backend.sh
 # 产物：/home/renhao/piflow/piflow-dev/packs/piflow-app-znbpzs-<时间>.tar.gz（内含 DEPLOY_INFO.txt）
+# 另一套服务可直接使用同一个包，或执行 docker/deploy/zdhlsxbp/pack-backend.sh 生成 zdhlsxbp 前缀的同内容包
 ```
 
 ### 2.5 整理前端包(可跳过)
@@ -238,22 +267,88 @@ cd /data/piflow/znbpzs && docker compose up -d
 
 ---
 
-## 4. 日常更新（客户机）
+## 4. 日常运维（客户机）
 
-| 改动 | 命令 | 重启 |
-|---|---|---|
-| 前端 | `bash "$DPL/update-frontend.sh" <前端包.tar.gz> /data/piflow/znbpzs` | 否（浏览器强刷） |
-| 后端/算子 | `bash "$DPL/update-backend.sh" <后端包.tar.gz> /data/piflow/znbpzs` | 自动 restart |
-| 配置 | 改 `/data/piflow/znbpzs/config/*.yaml` 后 `docker compose restart app` | 是 |
-| 依赖变化 | 构建机重打镜像 → `.env` 改 `APP_IMAGE` → `docker compose pull app && docker compose up -d app` | 重建容器 |
+> 以下命令默认在 `/data/piflow/znbpzs` 执行，工具箱记为 `DPL=/data/piflow/znbpzs-deploy`。
+
+### 4.1 单独更新后端（代码 / 提示词 / 算子）
+
+```bash
+cd /data/piflow/znbpzs
+bash "$DPL/update-backend.sh" "$DPL"/piflow-app-znbpzs-*.tar.gz /data/piflow/znbpzs
+```
+
+- 自动备份到 `backup/app-<时间>.tar.gz`；
+- 覆盖 `app/`，并镜像同步 `workspace/{skills,online,dag_system_node,menu}`（含删除）；
+- 自动 `restart app`，末尾打印 40 行日志；
+- 不碰 `config/ workspace` 运行数据、`storage`、`logs`、数据库。
+
+### 4.2 单独更新前端
+
+```bash
+cd /data/piflow/znbpzs
+bash "$DPL/update-frontend.sh" "$DPL"/piflow-dist-*.tar.gz /data/piflow/znbpzs
+```
+
+- 自动备份到 `backup/dist-<时间>.tar.gz`；
+- 只清空 `dist/` 内容再覆盖，不删除 `dist` 目录本身；
+- **不需要重启容器**，浏览器 `Ctrl+Shift+R` 强刷。
+
+### 4.3 容器启停与日志
+
+```bash
+cd /data/piflow/znbpzs
+
+docker compose ps                     # 查看状态与健康检查
+docker compose up -d                  # 启动全部（postgres + app）
+docker compose up -d app              # 只启动 / 重建 app
+docker compose stop app               # 停 app（postgres 继续跑）
+docker compose stop                   # 停全部（数据保留）
+docker compose restart app            # 重启 app（改 config/*.yaml 后用这个）
+docker compose down                   # 停止并删除容器（数据保留）
+# 严禁 docker compose down -v        # 会删除数据库数据！
+
+docker compose logs -f --tail 100 app # 跟踪日志
+docker compose logs --tail 100 postgres
+docker exec -it piflow-app-znbpzs bash                 # 进容器
+docker exec -it piflow-postgres-znbpzs psql -U piflow -d piflow   # 进数据库
+```
+
+### 4.4 配置变更
+
+改 `/data/piflow/znbpzs/config/*.yaml` 或 `nginx.conf` 后：
+
+```bash
+docker compose restart app      # config 生效
+docker compose up -d app        # 改了 .env 的 environment / 端口才需要
+```
+
+### 4.5 镜像升级（依赖变化时）
+
+```bash
+# 构建机：重打并推送新 tag
+bash docker/deploy/znbpzs/build-runtime-image.sh 20261216e
+
+# 客户机：切 tag 并重建 app 容器
+sed -i 's#^APP_IMAGE=.*#APP_IMAGE=registry.cn-hangzhou.aliyuncs.com/cnic-piflow/piflow-run:20261216e#' /data/piflow/znbpzs/.env
+cd /data/piflow/znbpzs && docker compose pull app && docker compose up -d app
+```
+
+离线环境先用 `docker load` 导入新镜像，`.env` 写本地 tag。旧镜像确认稳定后再 `docker rmi`。
+
+### 4.6 回滚
+
+| 场景 | 操作 |
+|---|---|
+| 前端异常 | `tar xzf backup/dist-<时间>.tar.gz -C dist`，浏览器强刷 |
+| 后端异常 | `tar xzf backup/app-<时间>.tar.gz -C .`，`docker compose restart app` |
+| 镜像异常 | `.env` 改回旧 tag，`docker compose pull app && docker compose up -d app` |
 
 > 每次更新同样是「构建机出新包（套件/后端包/前端包各自独立）→ 内部拷贝到客户机 → 解压或直接使用 → 执行 update-*」，不经过 scp / 外网。
 > 前端包由前端同事单独交付，不随 dev 分支代码变化。
 
 `update-backend.sh` 只镜像同步 `workspace/skills`、`online`、`dag_system_node`、`menu` 这 4 个目录（以发布包为准，含删除），
 `workspace` 下 temp/users/outputs/artifacts/conversation_history/dataset 等运行数据不会被覆盖。
-
-回滚：`backup/` 下有每次更新前的 `app-*.tar.gz`、`dist-*.tar.gz`，解压覆盖后重启/强刷即可。
 
 ---
 

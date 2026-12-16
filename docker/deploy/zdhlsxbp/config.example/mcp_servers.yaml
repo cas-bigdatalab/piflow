@@ -1,0 +1,13 @@
+# MCP 服务配置（按客户环境填写）
+runtime:
+  timeout: 10
+  retry_interval: 5
+  health_check_interval: 30
+
+# 不使用外部 MCP 服务时保持空列表，避免无谓的连接失败
+servers: []
+# 示例：
+# servers:
+#   - name: EcoflowMCP
+#     url: http://127.0.0.1:8000/mcp
+#     enabled: true
