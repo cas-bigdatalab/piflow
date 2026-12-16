@@ -3,13 +3,13 @@
 #
 # 用法：
 #   bash docker/deploy/znbpzs/pack-backend.sh [输出目录] [标签]
-# 默认输出到 /tmp，标签为时间戳。
+# 默认输出到 /home/renhao/piflow/piflow-dev/packs/，标签为时间戳。
 #
 # 包内结构 = 仓库根目录内容，可直接 rsync 覆盖到客户机 app/。
 # 不包含：config（客户专属）、workspace 运行数据、前端工程、文档、依赖包缓存、git 元数据。
 set -euo pipefail
 
-OUT_DIR="${1:-/tmp}"
+OUT_DIR="${1:-/home/renhao/piflow/piflow-dev/packs}"
 TAG="${2:-$(date +%Y%m%d_%H%M)}"
 NAME="piflow-app-znbpzs-$TAG.tar.gz"
 
@@ -71,6 +71,5 @@ echo
 echo "代码包：$OUT_DIR/$NAME（$(du -h "$OUT_DIR/$NAME" | cut -f1)）"
 echo "包含 commit：$(git rev-parse --short HEAD 2>/dev/null || echo unknown)"
 echo
-echo "上传并更新："
-echo "  scp $OUT_DIR/$NAME user@client:/tmp/"
-echo "  bash update-backend.sh /tmp/$NAME"
+echo "把压缩包拷到客户机后执行："
+echo "  bash update-backend.sh <代码包.tar.gz> [部署目录，默认 /data/piflow/znbpzs]"

@@ -100,21 +100,50 @@ docker compose logs --tail 60 app
 
 ### 从旧镜像模式迁移（保留数据）
 
+前提：旧库镜像必须同为 postgres 15，物理拷贝不跨大版本：
+
 ```bash
-# 停旧容器（不要 down -v）
-docker stop piflow-app-znbp piflow-postgres-znbp
-
-# 按新结构就位，把旧数据搬到新目录
-mkdir -p /data/piflow/znbpzs/{app,dist,config,workspace,storage,logs,postgres-data,backup}
-rsync -a <旧workspace>/ /data/piflow/znbpzs/workspace/
-rsync -a <旧storage>/   /data/piflow/znbpzs/storage/
-rsync -a <旧postgres-data>/ /data/piflow/znbpzs/postgres-data/    # 必要时 sudo
-cp -a <旧docker/config>/*.yaml /data/piflow/znbpzs/config/
-
-# 之后按上面第 2~4 步执行
+docker inspect <旧pg容器> --format '{{.Config.Image}}'
 ```
 
-旧容器与旧镜像先保留，验证稳定后再清理。
+```bash
+# 1) 停旧容器（不要 down -v），确认旧库已停止写入
+docker stop piflow-app-znbp piflow-postgres-znbp
+
+# 2) 建新目录（普通用户即可）
+bash ~/znbpzs-deploy/bootstrap.sh /data/piflow/znbpzs
+
+# 3) 搬数据库：postgres 数据目录属主是容器内 uid 999，
+#    必须用 root 并保留数字属主，否则会 Permission denied 或起不来
+sudo rsync -aHAX --numeric-ids <旧POSTGRES_DATA>/ /data/piflow/znbpzs/postgres-data/
+sudo chown -R 999:999 /data/piflow/znbpzs/postgres-data
+sudo chmod 700 /data/piflow/znbpzs/postgres-data
+
+# 4) 其余目录普通用户即可
+rsync -a <旧workspace>/ /data/piflow/znbpzs/workspace/
+rsync -a <旧storage>/   /data/piflow/znbpzs/storage/
+cp -a <旧docker/config>/*.yaml /data/piflow/znbpzs/config/
+```
+
+跨版本或换过镜像（uid 不一致）时，改用逻辑备份更稳：
+
+```bash
+# 旧库临时启动后导出
+docker start piflow-postgres-znbp
+docker exec piflow-postgres-znbp pg_dump -U piflow -d piflow > /tmp/piflow.sql
+
+# 新库启动后导入
+docker compose up -d postgres
+docker exec -i piflow-postgres-znbpzs psql -U piflow -d piflow < /tmp/piflow.sql
+```
+
+注意：
+
+- `postgres-data` 内文件属主为 `999:999`，`rm -rf` / `mv` / `rsync` 不加 `sudo` 会 Permission denied，属正常现象；
+- 不要把属主改回登录用户，否则 postgres 报 `data directory has wrong ownership` 并反复重启；
+- 严禁容器运行中拷贝数据目录，必须先 `stop`；
+- 旧目录确认无用后再删：`sudo rm -rf <旧POSTGRES_DATA>`；
+- 旧容器与旧镜像先保留，验证稳定后再清理。
 
 ## 5. 日常更新
 
@@ -159,9 +188,10 @@ docker exec piflow-app-znbpzs sh -c 'curl -s http://127.0.0.1:8081/openapi.json 
 7. **前端包不要包含绝对地址**：`VITE_API_BASE=/api/piflow/v1`、`VITE_PREFIX_BASE` 留空，dist 才能一套包通用。
 8. **附件上传 413**：`nginx.conf` 已设 `client_max_body_size 200m`，若客户另有前置网关需同步放宽。
 9. **新增 SSE 接口**：nginx 需要加同样的无缓冲 location，否则前端会“卡住不吐字”。
-10. **未收录算子/提示词更新**：`workspace/skills`、`workspace/online` 由 `update-backend.sh` 单独同步，勿只覆盖 app/。
+10. **`workspace/skills`、`online`、`dag_system_node`、`menu` 以发布包为准镜像覆盖**（`rsync --delete`，新版删除的算子会一并移除）；`workspace` 其余运行数据（temp/users/outputs/artifacts/conversation_history/dataset）不会被触碰。该服务未开放算子生成，故可用 `--delete`；若以后开放，需去掉该参数改为增量覆盖。
 11. **脚本换行符**：若在 Linux 报 `$'\r': command not found`，说明文件被转成 CRLF，执行 `sed -i 's/\r$//' *.sh` 修正。
 12. **config 模板里的内网地址**：`config.example/app.yaml` 沿用现有部署包的默认值，仅为保证启动不报错；部署到新客户时按实际环境替换。
+13. **`postgres-data` 属主是 `999:999`**：普通用户删不掉也移不动，需 `sudo rm -rf` / `sudo mv`；迁移见第 4 节的 `sudo rsync -aHAX --numeric-ids` + `chown -R 999:999`，改回本人属主会导致 postgres 无法启动。
 
 ## 9. 与化工部署的区别
 

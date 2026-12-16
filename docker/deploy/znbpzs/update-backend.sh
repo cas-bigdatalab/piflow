@@ -45,12 +45,21 @@ rsync -a --delete \
   "$TMP/" "$DEPLOY_DIR/app/"
 echo "代码已覆盖：$DEPLOY_DIR/app"
 
-# 4) 同步算子静态资源（这些在 workspace 数据目录里，必须单独覆盖）
+# 4) 同步算子与系统节点：以发布包为准做镜像式覆盖（新版删除的算子也会被移除）
+#    该服务未开放算子生成功能，客户现场不存在自建算子，因此可以安全使用 --delete。
+#    若以后开放算子生成，去掉 --delete 改为增量覆盖。
+#    注意：workspace 下仅同步以下 4 个目录，temp/users/outputs/artifacts/
+#    conversation_history/dataset 等运行数据完全不触碰。
+[ -d "$TMP/workspace/skills" ] || { echo "代码包缺少 workspace/skills，终止同步" >&2; exit 1; }
+SKILL_COUNT="$(find "$TMP/workspace/skills" -mindepth 1 -maxdepth 1 -type d | wc -l | tr -d ' ')"
+[ "$SKILL_COUNT" -ge 1 ] || { echo "代码包 workspace/skills 为空，终止同步" >&2; exit 1; }
+echo "包内算子目录：$SKILL_COUNT 个"
+
 for d in skills online dag_system_node menu; do
   if [ -d "$TMP/workspace/$d" ]; then
     mkdir -p "$DEPLOY_DIR/workspace/$d"
-    rsync -a "$TMP/workspace/$d/" "$DEPLOY_DIR/workspace/$d/"
-    echo "已同步 workspace/$d"
+    rsync -a --delete "$TMP/workspace/$d/" "$DEPLOY_DIR/workspace/$d/"
+    echo "已镜像同步 workspace/$d（$(find "$DEPLOY_DIR/workspace/$d" -mindepth 1 -maxdepth 1 | wc -l) 项）"
   fi
 done
 

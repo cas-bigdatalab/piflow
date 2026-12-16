@@ -56,7 +56,7 @@ ss -lntp | grep -E ':5179|:5174'   # 端口占用检查
 ### 2.2 打运行时镜像
 
 ```bash
-cd /home/renhao/piflow/piflow-bpzs/flow-deepagents
+cd /home/renhao/piflow/piflow-dev/flow-deepagents/
 git fetch origin && git checkout dev && git pull
 
 docker build -f docker/deploy/znbpzs/Dockerfile.runtime -t piflow-run:20261216 .
@@ -85,8 +85,8 @@ docker images | grep piflow-run
 ### 2.4 打后端代码包
 
 ```bash
-bash docker/deploy/znbpzs/pack-backend.sh /tmp
-# 产物：/tmp/piflow-app-znbpzs-<时间>.tar.gz（内含 DEPLOY_INFO.txt）
+bash docker/deploy/znbpzs/pack-backend.sh
+# 产物：/home/renhao/piflow/piflow-dev/packs/piflow-app-znbpzs-<时间>.tar.gz（内含 DEPLOY_INFO.txt）
 ```
 
 ### 2.5 整理前端包
@@ -139,7 +139,8 @@ vi /data/piflow/znbpzs/config/app.yaml   # 对接系统地址（minio/corpus 等
 # 5179 被占用时改 .env 的 APP_PORT（容器内固定 5174，不动）
 
 # 3.4 上传代码包与前端包后覆盖
-scp /tmp/piflow-app-znbpzs-*.tar.gz /tmp/piflow-dist-znbpzs-*.tar.gz user@client:/tmp/
+scp /home/renhao/piflow/piflow-dev/packs/piflow-app-znbpzs-*.tar.gz user@client:/tmp/
+scp /tmp/piflow-dist-znbpzs-*.tar.gz user@client:/tmp/
 bash ~/znbpzs-deploy/update-backend.sh  /tmp/piflow-app-znbpzs-*.tar.gz  /data/piflow/znbpzs
 bash ~/znbpzs-deploy/update-frontend.sh /tmp/piflow-dist-znbpzs-*.tar.gz /data/piflow/znbpzs
 
@@ -167,10 +168,25 @@ docker compose logs --tail 50 app | grep -E 'Application startup complete|Uvicor
 ### 从旧镜像模式迁移（保留历史数据）
 
 ```bash
-docker stop piflow-app-znbp piflow-postgres-znbp      # 不要 down -v
-# 把旧 workspace / storage / postgres-data / config 搬到 /data/piflow/znbpzs 对应目录
+# 1) 停旧容器（不要 down -v）；旧库镜像必须同为 postgres 15
+docker stop piflow-app-znbp piflow-postgres-znbp
+docker inspect <旧pg容器> --format '{{.Config.Image}}'
+
+# 2) 搬数据库：数据目录属主是容器内 uid 999，必须 root + 保留数字属主
+sudo rsync -aHAX --numeric-ids <旧POSTGRES_DATA>/ /data/piflow/znbpzs/postgres-data/
+sudo chown -R 999:999 /data/piflow/znbpzs/postgres-data
+sudo chmod 700 /data/piflow/znbpzs/postgres-data
+
+# 3) 其余目录普通用户即可
+rsync -a <旧workspace>/ /data/piflow/znbpzs/workspace/
+rsync -a <旧storage>/   /data/piflow/znbpzs/storage/
+cp -a <旧docker/config>/*.yaml /data/piflow/znbpzs/config/
 # 然后从 3.3 继续
 ```
+
+跨版本或 uid 不一致时改用逻辑备份：旧库 `pg_dump -U piflow -d piflow > /tmp/piflow.sql`，
+新库起来后 `docker exec -i piflow-postgres-znbpzs psql -U piflow -d piflow < /tmp/piflow.sql`。
+细节见 `docker/deploy/znbpzs/README.md` 第 4 节。
 
 ---
 
@@ -182,6 +198,9 @@ docker stop piflow-app-znbp piflow-postgres-znbp      # 不要 down -v
 | 后端/算子 | `bash ~/znbpzs-deploy/update-backend.sh /tmp/piflow-app-*.tar.gz /data/piflow/znbpzs` | 自动 restart |
 | 配置 | 改 `/data/piflow/znbpzs/config/*.yaml` 后 `docker compose restart app` | 是 |
 | 依赖变化 | 构建机重打镜像 → `.env` 改 `APP_IMAGE` → `docker compose pull app && docker compose up -d app` | 重建容器 |
+
+`update-backend.sh` 只镜像同步 `workspace/skills`、`online`、`dag_system_node`、`menu` 这 4 个目录（以发布包为准，含删除），
+`workspace` 下 temp/users/outputs/artifacts/conversation_history/dataset 等运行数据不会被覆盖。
 
 回滚：`backup/` 下有每次更新前的 `app-*.tar.gz`、`dist-*.tar.gz`，解压覆盖后重启/强刷即可。
 
@@ -198,4 +217,5 @@ docker stop piflow-app-znbp piflow-postgres-znbp      # 不要 down -v
 7. **两套服务同时部署**：容器名、网络名已在 compose 中区分（`piflow-app-znbpzs` / `piflow-znbpzs-net`），端口用 `APP_PORT` 错开（如 5179 / 5177）；必要时用 `docker compose -p piflow-znbpzs up -d` 指定项目名。
 8. **阿里云推送失败**：先确认 `docker login` 的账号对 `cnic-piflow` 命名空间有写权限；网络受限时走 2.6 离线 `docker save` / `docker load`。
 9. **`.gitignore` 当前忽略了 `vue-web/package-lock.json`**，这是前端 lock 无法入库、构建不可复现的原因；后续建议把该行去掉并提交 lock。
-10. 其他排障（403/413/图标缺失/容器反复重启）见 `docker/deploy/znbpzs/README.md` 第 8 节。
+10. **`postgres-data` 属主是容器内 `999:999`**：普通用户 `rm -rf` / `mv` / `rsync` 会 Permission denied，需 `sudo`；迁移拷贝时用 `sudo rsync -aHAX --numeric-ids` 并 `chown -R 999:999`，不要改回登录用户，否则 postgres 报 `data directory has wrong ownership` 反复重启。
+11. 其他排障（403/413/图标缺失/容器反复重启）见 `docker/deploy/znbpzs/README.md` 第 8 节。
