@@ -6,9 +6,9 @@
 #   bash docker/deploy/znbpzs/pack-deploy.sh [输出目录]
 # 默认输出到 /home/renhao/piflow/piflow-dev/packs/
 #
-# 客户机解压：
-#   mkdir -p ~/znbpzs-deploy
-#   tar xzf piflow-deploy-znbpzs-<时间>.tar.gz -C ~/znbpzs-deploy
+# 客户机解压（与交付包一起内部拷贝过去）：
+#   mkdir -p /data/transfer/deploy
+#   tar xzf piflow-deploy-znbpzs-<时间>.tar.gz -C /data/transfer/deploy
 set -euo pipefail
 
 OUT_DIR="${1:-/home/renhao/piflow/piflow-dev/packs}"
@@ -23,4 +23,4 @@ tar czf "$OUT_DIR/$NAME" -C "$SCRIPT_DIR" .
 echo
 echo "部署套件：$OUT_DIR/$NAME（$(du -h "$OUT_DIR/$NAME" | cut -f1)）"
 echo "客户机执行："
-echo "  mkdir -p ~/znbpzs-deploy && tar xzf $NAME -C ~/znbpzs-deploy"
+echo "  mkdir -p /data/transfer/deploy && tar xzf $NAME -C /data/transfer/deploy"

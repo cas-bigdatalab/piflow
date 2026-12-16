@@ -13,7 +13,8 @@
 | `start-app.sh` | 容器入口（uvicorn + nginx） | 打进镜像 |
 | `pack-backend.sh` | 打后端代码包（排除文档/数据/前端工程） | 构建机 |
 | `pack-frontend.sh` | 整理并打前端 dist 包（清理 BUILD_INFO/.map/.env） | 构建机/客户机 |
-| `pack-deploy.sh` | 打包部署套件（compose/nginx/配置模板/脚本，一次拷到客户机） | 构建机 |
+| `pack-deploy.sh` | 打包部署套件（compose/nginx/配置模板/脚本） | 构建机 |
+| `pack-release.sh` | 汇总离线交付包（套件 + 后端包 + 前端包 + 安装说明） | 构建机 |
 | `bootstrap.sh` | 客户机建目录、铺配置模板、生成 .env | 客户机 |
 | `update-backend.sh` | 覆盖代码 + 同步算子资源 + 重启 | 客户机 |
 | `update-frontend.sh` | 覆盖 dist（不重启） | 客户机 |
@@ -77,31 +78,45 @@ bash docker/deploy/znbpzs/pack-frontend.sh /path/to/dist
 
 会删除 `BUILD_INFO.txt`、`*.map`、`.env*`，并检查绝对 IP 与 `/api/piflow/v1` 前缀。
 
-### 3.4 部署套件包
+前端已直接提供 `piflow-dist-*.tar.gz`（根目录含 `index.html`）时可跳过本步，直接用于第 4 节；
+`update-frontend.sh` 兼容外层多一层 `dist/` 的包，并会自动删除 `BUILD_INFO.txt`。
+
+### 3.4 部署套件包 / 离线交付包
 
 ```bash
+# 可选：只打部署套件
 bash docker/deploy/znbpzs/pack-deploy.sh
 # 产物：/home/renhao/piflow/piflow-dev/packs/piflow-deploy-znbpzs-<时间>.tar.gz
+
+# 推荐：汇总成一个离线交付包（套件 + 后端包 + 前端包 + 安装说明）
+bash docker/deploy/znbpzs/pack-release.sh
+# 产物：/home/renhao/piflow/piflow-dev/packs/piflow-release-znbpzs-<日期>.tar.gz
 ```
 
-三个包都只落在构建机 `packs/` 目录，脚本不会自动上传；客户机侧解压/覆盖命令见第 4 节。
+客户机与构建机不直连，**所有产物通过交付包内部拷贝**，不使用 scp / 外网下载；
+客户机解压后按第 4 节执行。
 
 ## 4. 客户机：首次部署
 
 ```bash
-# 1) 拷贝本目录到客户机后执行（可重复执行，不覆盖已有配置）
-bash bootstrap.sh /data/piflow/znbpzs
+# 1) 解压交付包（客户机与构建机不直连，内部拷贝过来）
+mkdir -p /data/transfer
+tar xzf piflow-release-znbpzs-<日期>.tar.gz -C /data/transfer
+REL=/data/transfer/piflow-release-znbpzs-<日期>
 
-# 2) 填配置
+# 2) 初始化目录（可重复执行，不覆盖已有配置）
+bash "$REL/deploy/bootstrap.sh" /data/piflow/znbpzs
+
+# 3) 填配置
 vi /data/piflow/znbpzs/.env                 # APP_IMAGE、DEEPSEEK_API_KEY
 vi /data/piflow/znbpzs/config/llm.yaml      # provider 与 Key 对应
-vi /data/piflow/znbpzs/config/app.yaml      # 对接系统地址（minio/corpus 等，不用可留空）
+vi /data/piflow/znbpzs/config/app.yaml      # 对接系统地址（minio/corpus 等）
 
-# 3) 放代码与前端
-bash update-backend.sh /tmp/piflow-app-znbpzs-xxxx.tar.gz /data/piflow/znbpzs
-bash update-frontend.sh /tmp/piflow-dist-znbpzs-xxxx.tar.gz /data/piflow/znbpzs
+# 4) 放代码与前端（直接用交付包内文件）
+bash "$REL/deploy/update-backend.sh"  "$REL"/packs/piflow-app-znbpzs-*.tar.gz  /data/piflow/znbpzs
+bash "$REL/deploy/update-frontend.sh" "$REL"/packs/piflow-dist-*.tar.gz        /data/piflow/znbpzs
 
-# 4) 启动
+# 5) 启动
 cd /data/piflow/znbpzs
 docker compose up -d
 docker compose ps
@@ -122,8 +137,8 @@ docker inspect <旧pg容器> --format '{{.Config.Image}}'
 # 1) 停旧容器（不要 down -v），确认旧库已停止写入
 docker stop piflow-app-znbp piflow-postgres-znbp
 
-# 2) 建新目录（普通用户即可）
-bash ~/znbpzs-deploy/bootstrap.sh /data/piflow/znbpzs
+# 2) 建新目录（普通用户即可；$REL 为交付包解压目录）
+bash "$REL/deploy/bootstrap.sh" /data/piflow/znbpzs
 
 # 3) 搬数据库：postgres 数据目录属主是容器内 uid 999，
 #    必须用 root 并保留数字属主，否则会 Permission denied 或起不来

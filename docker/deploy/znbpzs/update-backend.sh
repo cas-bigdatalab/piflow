@@ -11,13 +11,15 @@ PKG="${1:?用法: update-backend.sh <代码包.tar.gz> [部署目录]}"
 DEPLOY_DIR="${2:-/data/piflow/znbpzs}"
 
 [ -f "$PKG" ] || { echo "找不到代码包：$PKG" >&2; exit 1; }
-[ -d "$DEPLOY_DIR/app" ] || { echo "部署目录不完整：$DEPLOY_DIR/app 不存在，先执行 bootstrap.sh" >&2; exit 1; }
+[ -d "$DEPLOY_DIR" ] || { echo "部署目录不存在：$DEPLOY_DIR（先执行 bootstrap.sh）" >&2; exit 1; }
 command -v rsync >/dev/null || { echo "缺少 rsync，请先安装：apt-get install -y rsync" >&2; exit 1; }
 
 cd "$DEPLOY_DIR"
 
+# 首次部署时目录可能还没建，直接补齐
+mkdir -p app backup
+
 # 1) 备份当前代码（不含运行数据）
-mkdir -p backup
 BK="backup/app-$(date +%F-%H%M).tar.gz"
 tar czf "$BK" \
   --exclude='app/workspace' --exclude='app/storage' --exclude='app/logs' \

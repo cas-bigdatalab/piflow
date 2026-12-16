@@ -13,9 +13,10 @@ PKG="${1:?用法: update-frontend.sh <dist包.tar.gz|dist.zip> [部署目录]}"
 DEPLOY_DIR="${2:-/data/piflow/znbpzs}"
 
 [ -f "$PKG" ] || { echo "找不到前端包：$PKG" >&2; exit 1; }
-[ -d "$DEPLOY_DIR/dist" ] || { echo "部署目录不完整：$DEPLOY_DIR/dist 不存在，先执行 bootstrap.sh" >&2; exit 1; }
+[ -d "$DEPLOY_DIR" ] || { echo "部署目录不存在：$DEPLOY_DIR（先执行 bootstrap.sh）" >&2; exit 1; }
 
 cd "$DEPLOY_DIR"
+mkdir -p dist backup
 
 # 1) 备份当前前端
 mkdir -p backup
