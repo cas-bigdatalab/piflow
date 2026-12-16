@@ -42,7 +42,7 @@
 容器：`piflow-app-znbpzs`、`piflow-postgres-znbpzs`，网络 `piflow-znbpzs-net`。
 对外端口：宿主机 `5179`（可用 `.env` 的 `APP_PORT` 改）→ 容器 `5174`。
 
-## 3. 构建机：镜像 + 后端包 + 前端包
+## 3. 构建机：镜像 + 后端包 + 前端包 + 套件包
 
 ### 3.1 运行时镜像（两套服务可共用，仅依赖变化时重建）
 
@@ -57,7 +57,8 @@ bash docker/deploy/znbpzs/build-runtime-image.sh 20261216
 
 ```bash
 cd <仓库根目录>          # 已切到目标分支（如 dev）并 git pull
-bash docker/deploy/znbpzs/pack-backend.sh /tmp
+bash docker/deploy/znbpzs/pack-backend.sh
+# 产物：/home/renhao/piflow/piflow-dev/packs/piflow-app-znbpzs-<时间>.tar.gz
 ```
 
 - 自动排除：`docs/`、`vue-web/`、`workspace` 运行数据、`config/`、`.git`、`scientific_agents/models`、缓存与日志；
@@ -70,10 +71,20 @@ bash docker/deploy/znbpzs/pack-backend.sh /tmp
 前端同事按 `docs/前端打包交付说明.md` 产出 dist 后：
 
 ```bash
-bash docker/deploy/znbpzs/pack-frontend.sh /path/to/dist /tmp
+bash docker/deploy/znbpzs/pack-frontend.sh /path/to/dist
+# 产物：/home/renhao/piflow/piflow-dev/packs/piflow-dist-znbpzs-<时间>.tar.gz
 ```
 
 会删除 `BUILD_INFO.txt`、`*.map`、`.env*`，并检查绝对 IP 与 `/api/piflow/v1` 前缀。
+
+### 3.4 部署套件包
+
+```bash
+bash docker/deploy/znbpzs/pack-deploy.sh
+# 产物：/home/renhao/piflow/piflow-dev/packs/piflow-deploy-znbpzs-<时间>.tar.gz
+```
+
+三个包都只落在构建机 `packs/` 目录，脚本不会自动上传；客户机侧解压/覆盖命令见第 4 节。
 
 ## 4. 客户机：首次部署
 

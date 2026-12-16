@@ -36,8 +36,13 @@
 | 角色 | 路径 | 说明 |
 |---|---|---|
 | 构建机 | 仓库克隆目录（如 `/home/renhao/piflow/piflow-bpzs/flow-deepagents`） | 有 `docker/deploy`，负责打镜像、打代码包、整理前端包 |
-| 客户机 | `/data/piflow/znbpzs/` | 运行目录，由 `bootstrap.sh` 生成，**没有** `docker/deploy` |
+| 客户机运行目录 | `/data/piflow/znbpzs/` | 跑服务用：app/dist/config/workspace/storage/postgres-data + compose + nginx.conf + .env |
+| 客户机工具箱 | `~/znbpzs-deploy/`（或任意目录，如 `/data/piflow/deploy-znbpzs/`） | 只有脚本和模板（bootstrap / update-* / config.example 等），不参与运行 |
 | 模板 | 只在仓库 `docker/deploy/znbpzs/` | 只读参考，客户机上是复制后的正式文件 |
+
+> `~/znbpzs-deploy` 与 `/data/piflow/znbpzs` 是两回事：前者是「工具」，后者是「服务运行目录」。
+> 工具放哪都行，只要脚本执行时用参数指定运行目录（默认 `/data/piflow/znbpzs`）；
+> 不要把 `config.example`、脚本混进运行目录，避免与正式的 `config/` 混淆。
 
 ---
 
@@ -92,8 +97,8 @@ bash docker/deploy/znbpzs/pack-backend.sh
 ### 2.5 整理前端包
 
 ```bash
-bash docker/deploy/znbpzs/pack-frontend.sh /path/to/dist /tmp
-# 产物：/tmp/piflow-dist-znbpzs-<时间>.tar.gz
+bash docker/deploy/znbpzs/pack-frontend.sh /path/to/dist
+# 产物：/home/renhao/piflow/piflow-dev/packs/piflow-dist-znbpzs-<时间>.tar.gz
 ```
 
 > `pack-backend.sh` 会把未提交改动一起打包，并在开头打印工作区状态；只想要干净包就先 `git status` 确认。
@@ -105,6 +110,8 @@ bash docker/deploy/znbpzs/pack-deploy.sh
 # 产物：/home/renhao/piflow/piflow-dev/packs/piflow-deploy-znbpzs-<时间>.tar.gz
 # 内含 compose / nginx.conf / config 模板 / .env 模板 / 全部脚本
 ```
+
+> 产物只落在构建机的 `packs/` 目录，脚本不会自动传到客户机。
 
 ### 2.7 离线交付（客户机访问不到镜像仓库时）
 
@@ -133,10 +140,13 @@ docker pull registry.cn-hangzhou.aliyuncs.com/cnic-piflow/postgres:15
 ```
 
 ```bash
-# 3.1 部署套件打包 + 客户机解压（只需一次，后续更新不用再拷脚本）
-# 构建机
+# 3.1 部署套件打包（构建机）→ 自行拷到客户机 → 解压
+# 【构建机】
 bash docker/deploy/znbpzs/pack-deploy.sh
-# 客户机（把包传上去后解压）
+# 产物固定输出到：/home/renhao/piflow/piflow-dev/packs/piflow-deploy-znbpzs-<时间>.tar.gz
+# 注意：脚本只负责生成本地文件，不会自动传到客户机，需自己 scp/页面拷贝
+
+# 【客户机】先把包放到客户机任意目录（下例 /tmp），再解压
 mkdir -p ~/znbpzs-deploy
 tar xzf /tmp/piflow-deploy-znbpzs-<时间>.tar.gz -C ~/znbpzs-deploy
 
@@ -151,8 +161,13 @@ vi /data/piflow/znbpzs/config/app.yaml   # 对接系统地址（minio/corpus 等
 # 5179 被占用时改 .env 的 APP_PORT（容器内固定 5174，不动）
 
 # 3.4 上传代码包与前端包后覆盖
-scp /home/renhao/piflow/piflow-dev/packs/piflow-app-znbpzs-*.tar.gz user@client:/tmp/
-scp /tmp/piflow-dist-znbpzs-*.tar.gz user@client:/tmp/
+# 【构建机】两个包的本地位置都在 packs 目录：
+#   /home/renhao/piflow/piflow-dev/packs/piflow-app-znbpzs-*.tar.gz
+#   /home/renhao/piflow/piflow-dev/packs/piflow-dist-znbpzs-*.tar.gz
+scp /home/renhao/piflow/piflow-dev/packs/piflow-app-znbpzs-*.tar.gz  user@client:/tmp/
+scp /home/renhao/piflow/piflow-dev/packs/piflow-dist-znbpzs-*.tar.gz user@client:/tmp/
+
+# 【客户机】覆盖（/tmp/ 为包在客户机上的位置）
 bash ~/znbpzs-deploy/update-backend.sh  /tmp/piflow-app-znbpzs-*.tar.gz  /data/piflow/znbpzs
 bash ~/znbpzs-deploy/update-frontend.sh /tmp/piflow-dist-znbpzs-*.tar.gz /data/piflow/znbpzs
 
@@ -204,6 +219,7 @@ cp -a <旧docker/config>/*.yaml /data/piflow/znbpzs/config/
 
 ```bash
 # 1) 放部署套件并初始化目录（不会覆盖已有 config/）
+#    下面的 tar.gz 是已拷到客户机的包（构建机产物在 /home/renhao/piflow/piflow-dev/packs/）
 mkdir -p ~/znbpzs-deploy && tar xzf /tmp/piflow-deploy-znbpzs-*.tar.gz -C ~/znbpzs-deploy
 bash ~/znbpzs-deploy/bootstrap.sh /data/piflow/znbpzs
 

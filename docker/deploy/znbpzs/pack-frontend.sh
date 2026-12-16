@@ -3,6 +3,7 @@
 #
 # 用法：
 #   bash pack-frontend.sh <dist目录> [输出目录]
+# 输出目录默认 /home/renhao/piflow/piflow-dev/packs
 #
 # 处理内容：
 #   - 删除 BUILD_INFO.txt（避免被公网直接下载，泄露分支/构建人信息）
@@ -12,7 +13,7 @@
 set -euo pipefail
 
 SRC="${1:?用法: pack-frontend.sh <dist目录> [输出目录]}"
-OUT_DIR="${2:-/tmp}"
+OUT_DIR="${2:-/home/renhao/piflow/piflow-dev/packs}"
 NAME="piflow-dist-znbpzs-$(date +%Y%m%d_%H%M).tar.gz"
 
 [ -f "$SRC/index.html" ] || { echo "目录内没有 index.html：$SRC" >&2; exit 1; }
