@@ -80,15 +80,15 @@ publisher: COMMUNITY
 ### 必需参数
 | 参数 | 说明 |
 |------|------|
-| `--input` | 输入文件路径 (支持 json, txt) |
-| `--output` | 输出文件路径 (支持 json, txt) |
+| `--input` | 输入文件路径 (支持 json, jsonl, txt, csv) |
+| `--output` | 输出文件路径 (支持 json, jsonl, txt, csv) |
 
 ### 可选参数
 | 参数 | 说明 | 默认值 |
 |------|------|--------|
 | `--text_key` | 文本字段的键名 | `text` |
-| `--lowercase` | 是否将文本转为小写进行比对 | `False` |
-| `--ignore_non_character` | 是否忽略非字母字符（空格、数字、标点） | `False` |
+| `--lowercase` | 是否将文本转为小写进行比对，可只写开关或显式传 `true/false` | `False` |
+| `--ignore_non_character` | 是否忽略非字母字符（空格、数字、标点），可只写开关或显式传 `true/false` | `False` |
 
 ## 支持的文件格式
 
@@ -110,24 +110,44 @@ publisher: COMMUNITY
 文档内容1
 ```
 
+### CSV 格式
+第一行为表头，文本列由 `--text_key` 指定（默认 `text`），其余列原样保留：
+```csv
+text,split
+"文档内容1",train
+"文档内容2",test
+"文档内容1",train
+```
+
 ## 使用方法
 
 ```bash
 # JSON 去重
-python scripts/run_document_deduplicator.py \
+python scripts/document_deduplicator.py \
   --input ./input.json \
   --output ./output.json
 
+# JSONL 去重
+python scripts/document_deduplicator.py \
+  --input ./input.jsonl \
+  --output ./output.jsonl
+
 # TXT 去重
-python scripts/run_document_deduplicator.py \
+python scripts/document_deduplicator.py \
   --input ./documents.txt \
   --output ./deduplicated.txt
 
-# 忽略大小写去重
-python scripts/run_document_deduplicator.py \
+# CSV 去重（保留其余列）
+python scripts/document_deduplicator.py \
+  --input ./documents.csv \
+  --output ./deduplicated.csv
+
+# 忽略大小写与非字母字符去重
+python scripts/document_deduplicator.py \
   --input ./input.json \
   --output ./output.json \
-  --lowercase True
+  --lowercase true \
+  --ignore_non_character true
 ```
 
 ## 输出示例
