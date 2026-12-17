@@ -1,5 +1,6 @@
 import argparse
 import json
+import os
 
 from data_juicer.core.data import NestedDataset as Dataset
 from data_juicer.ops.filter.character_repetition_filter import CharacterRepetitionFilter
@@ -64,6 +65,7 @@ class CharacterRepetitionFilterOp:
 
         res_list = dataset.to_list()
 
+        os.makedirs(os.path.dirname(os.path.abspath(output_path)), exist_ok=True)
         with open(output_path, 'w', encoding='utf-8') as f:
             json.dump(res_list, f, ensure_ascii=False, indent=2)
 
