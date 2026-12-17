@@ -3,6 +3,7 @@ import json
 
 from data_juicer.core.data import NestedDataset as Dataset
 from data_juicer.ops.filter.alphanumeric_filter import AlphanumericFilter
+from data_juicer.utils.constant import Fields
 
 
 class AlphanumericFilterOp:
@@ -40,14 +41,25 @@ class AlphanumericFilterOp:
 
         dataset = Dataset.from_list(samples)
 
+        if Fields.stats not in dataset.features:
+            dataset = dataset.add_column(
+                name=Fields.stats,
+                column=[{}] * dataset.num_rows
+            )
+
         op = AlphanumericFilter(
             min_ratio=self.min_ratio,
             max_ratio=self.max_ratio,
             tokenization=self.tokenization
         )
 
-        dataset = dataset.map(op.compute_stats_batched)
-        dataset = dataset.filter(op.process_batched)
+        dataset = dataset.map(op.compute_stats_batched,
+                              batched=True,
+                              batch_size=op.batch_size)
+        dataset = dataset.filter(
+            lambda batch: [bool(flag) for flag in op.process_batched(batch)],
+            batched=True,
+            batch_size=op.batch_size)
 
         res_list = dataset.to_list()
 

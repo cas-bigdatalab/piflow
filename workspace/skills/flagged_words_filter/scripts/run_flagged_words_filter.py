@@ -56,8 +56,13 @@ class FlaggedWordsFilterOp:
             use_words_aug=self.use_words_aug
         )
 
-        dataset = dataset.map(op.compute_stats_batched, batch_size=op.batch_size)
-        dataset = dataset.filter(op.process_batched, batch_size=op.batch_size)
+        dataset = dataset.map(op.compute_stats_batched,
+                              batched=True,
+                              batch_size=op.batch_size)
+        dataset = dataset.filter(
+            lambda batch: [bool(flag) for flag in op.process_batched(batch)],
+            batched=True,
+            batch_size=op.batch_size)
         dataset = dataset.select_columns(column_names=[self.text_key])
 
         res_list = dataset.to_list()

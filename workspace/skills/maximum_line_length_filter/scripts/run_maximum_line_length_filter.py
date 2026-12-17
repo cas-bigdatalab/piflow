@@ -54,10 +54,14 @@ def run_max_line_length_filter(input_path: str, output_path: str,
     if Fields.stats not in dataset.features:
         dataset = dataset.add_column(name=Fields.stats,
                                       column=[{}] * dataset.num_rows)
-    dataset = dataset.map(op.compute_stats,
+    dataset = dataset.map(op.compute_stats_batched,
+                         batched=True,
                          batch_size=batch_size,
                          fn_kwargs={'context': False})
-    dataset = dataset.filter(op.process, batch_size=batch_size)
+    dataset = dataset.filter(
+        lambda batch: [bool(flag) for flag in op.process_batched(batch)],
+        batched=True,
+        batch_size=batch_size)
 
     # 保存结果
     res_list = dataset.to_list()
