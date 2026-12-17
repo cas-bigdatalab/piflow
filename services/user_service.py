@@ -86,7 +86,7 @@ def build_profile(user: dict) -> dict:
 def register_user(
     username: str,
     password: str,
-    email: str,
+    email: str | None = None,
     nickname: str | None = None,
     unit: str | None = None,
     agreement_version: str | None = None,
@@ -97,17 +97,16 @@ def register_user(
     if len(username) > 64:
         raise ServiceError("用户名长度不能超过 64 个字符")
 
-    if not email or not email.strip():
-        raise ServiceError("邮箱不能为空")
-
-    email = normalize_email(email)
-    if not is_valid_email(email):
-        raise ServiceError("邮箱格式不正确")
+    # 邮箱选填：填写时校验格式与唯一性，未填写则存 NULL
+    email = normalize_email(email) or None
+    if email:
+        if not is_valid_email(email):
+            raise ServiceError("邮箱格式不正确")
 
     if username_exists(username):
         raise ServiceError("用户名已存在")
 
-    if get_user_by_email(email):
+    if email and get_user_by_email(email):
         raise ServiceError("邮箱已被注册")
 
     try:

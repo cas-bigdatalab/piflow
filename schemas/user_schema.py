@@ -9,7 +9,7 @@ class LoginRequest(BaseModel):
 class RegisterUserRequest(BaseModel):
     username: str = Field(min_length=1, max_length=64)
     password: str
-    email: str
+    email: str | None = None
     nickname: str | None = None
     unit: str | None = None
     agreement_version: str | None = None
