@@ -1,0 +1,79 @@
+{
+  "name": "TextLengthFilter",
+  "display_name_en": "TextLengthFilter",
+  "version": "1.0.0",
+  "description": "按字符长度过滤文本样本，保留长度在 [min_len, max_len] 区间内的记录；输入支持 json 数组与 jsonl，输出格式由扩展名决定。当用户需要按文本总长度筛除过短或过长样本时使用此 skill。",
+  "language": "python",
+  "script_path": "scripts/run_text_length_filter.py",
+  "entrypoint": "python scripts/run_text_length_filter.py",
+  "input_params": [
+    {
+      "name": "input_path",
+      "name_zh": "输入数据文件路径",
+      "role": "input_data",
+      "type": "file",
+      "required": true,
+      "description": "输入数据文件路径，支持 .json（记录数组）与 .jsonl"
+    },
+    {
+      "name": "output_path",
+      "name_zh": "输出数据文件路径",
+      "role": "output_data",
+      "type": "file",
+      "required": true,
+      "description": "输出数据文件路径，扩展名 .json 或 .jsonl 决定输出格式"
+    },
+    {
+      "name": "min_len",
+      "name_zh": "最小字符数",
+      "role": "data",
+      "type": "integer",
+      "required": false,
+      "default": 0,
+      "description": "保留样本的最小字符长度（含），默认 0"
+    },
+    {
+      "name": "max_len",
+      "name_zh": "最大字符数",
+      "role": "data",
+      "type": "integer",
+      "required": false,
+      "default": 2147483647,
+      "description": "保留样本的最大字符长度（含），默认不限制"
+    },
+    {
+      "name": "text_key",
+      "name_zh": "文本字段名",
+      "role": "data",
+      "type": "string",
+      "required": false,
+      "default": "text",
+      "description": "记录中的文本字段名，默认 text"
+    }
+  ],
+  "output_params": [
+    {
+      "name": "output_path",
+      "name_zh": "过滤结果文件",
+      "role": "output_data",
+      "type": "file",
+      "description": "保留的样本，格式与输出扩展名一致"
+    }
+  ],
+  "name_zh": "按文本长度过滤",
+  "command_template": [
+    "python",
+    "{script_path}",
+    "--input_path",
+    "{input_path}",
+    "--output_path",
+    "{output_path}",
+    "--min_len",
+    "{min_len}",
+    "--max_len",
+    "{max_len}",
+    "--text_key",
+    "{text_key}"
+  ],
+  "tag": "过滤与筛选"
+}

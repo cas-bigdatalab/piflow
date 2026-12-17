@@ -1,0 +1,123 @@
+{
+  "name": "DocumentSimhashDeduplicator",
+  "display_name_en": "DocumentSimhashDeduplicator",
+  "version": "1.0.0",
+  "description": "使用 64 位 SimHash 在文档级别做近似去重：按 space/character 分词、shingle 窗口加权、分块索引与汉明距离判定，保留首次出现的样本。输入支持 json 数组与 jsonl。当用户需要对整篇文本做近重复去重时使用此 skill。",
+  "language": "python",
+  "script_path": "scripts/run_document_simhash_deduplicator.py",
+  "entrypoint": "python scripts/run_document_simhash_deduplicator.py",
+  "input_params": [
+    {
+      "name": "input_path",
+      "name_zh": "输入数据文件路径",
+      "role": "input_data",
+      "type": "file",
+      "required": true,
+      "description": "输入数据文件路径，支持 .json（记录数组）与 .jsonl"
+    },
+    {
+      "name": "output_path",
+      "name_zh": "输出数据文件路径",
+      "role": "output_data",
+      "type": "file",
+      "required": true,
+      "description": "去重后数据文件路径，扩展名 .json 或 .jsonl 决定输出格式"
+    },
+    {
+      "name": "tokenization",
+      "name_zh": "分词方式",
+      "role": "data",
+      "type": "string",
+      "required": false,
+      "default": "space",
+      "description": "space 按空白分词，character 按字符切分"
+    },
+    {
+      "name": "window_size",
+      "name_zh": "shingle窗口大小",
+      "role": "data",
+      "type": "integer",
+      "required": false,
+      "default": 3,
+      "description": "构造 n-gram shingle 的窗口大小，默认 3"
+    },
+    {
+      "name": "lowercase",
+      "name_zh": "是否转小写",
+      "role": "data",
+      "type": "boolean",
+      "required": false,
+      "default": true,
+      "description": "计算指纹前是否统一转小写，默认 true"
+    },
+    {
+      "name": "ignore_pattern",
+      "name_zh": "忽略字符模式",
+      "role": "data",
+      "type": "string",
+      "required": false,
+      "default": "\\p{P}",
+      "description": "计算指纹前剔除的字符，\\p{P} 表示全部 Unicode 标点"
+    },
+    {
+      "name": "num_blocks",
+      "name_zh": "分块数",
+      "role": "data",
+      "type": "integer",
+      "required": false,
+      "default": 6,
+      "description": "64 位指纹的分块数量，用于候选检索，默认 6"
+    },
+    {
+      "name": "hamming_distance",
+      "name_zh": "汉明距离阈值",
+      "role": "data",
+      "type": "integer",
+      "required": false,
+      "default": 4,
+      "description": "指纹汉明距离不超过该值判定为重复，默认 4"
+    },
+    {
+      "name": "text_key",
+      "name_zh": "文本字段名",
+      "role": "data",
+      "type": "string",
+      "required": false,
+      "default": "text",
+      "description": "记录中的文本字段名，默认 text"
+    }
+  ],
+  "output_params": [
+    {
+      "name": "output_path",
+      "name_zh": "去重结果文件",
+      "role": "output_data",
+      "type": "file",
+      "description": "去重后保留的样本，字段与输入一致"
+    }
+  ],
+  "name_zh": "文档SimHash去重",
+  "command_template": [
+    "python",
+    "{script_path}",
+    "--input_path",
+    "{input_path}",
+    "--output_path",
+    "{output_path}",
+    "--tokenization",
+    "{tokenization}",
+    "--window_size",
+    "{window_size}",
+    "--lowercase",
+    "{lowercase}",
+    "--ignore_pattern",
+    "{ignore_pattern}",
+    "--num_blocks",
+    "{num_blocks}",
+    "--hamming_distance",
+    "{hamming_distance}",
+    "--text_key",
+    "{text_key}"
+  ],
+  "tag": "去重"
+}

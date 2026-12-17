@@ -3,6 +3,7 @@
 - **DC2_SpaceCleaning**: 字符串空格清理工具
 - **DC3_RoundOff**: 四舍五入数据处理工具
 - **document_deduplicator**: 文档去重工具
+- **DocumentSimhashDeduplicator**: 文档SimHash去重
 - **image_deduplicator**: 图像去重工具
 - **ImageTextPairBaseFilter**: 图文对基础过滤
 - **ray_document_deduplicator**: Ray分布式文档去重工具
@@ -75,25 +76,9 @@
 
 ## 数据筛选
 - **alphanumeric_filter**: 字母数字比例过滤器
+- **average_line_length_filter**: 平均行长度过滤器
 - **character_repetition_filter**: 字符重复比例过滤器
 - **flagged_words_filter**: 敏感词过滤器
-- **text_length_filter**: 文本长度过滤器
-- **word_repetition_filter**: 单词重复比例过滤器
-- **words_num_filter**: 单词数量过滤器
-- **token_num_filter**: Token数量过滤器
-- **stopwords_filter**: 停用词过滤器
-- **special_characters_filter**: 特殊字符过滤器
-- **perplexity_filter**: 困惑度过滤器
-- **language_id_score_filter**: 语言识别分数过滤器
-- **text_action_filter**: 文本动作词过滤器
-- **text_entity_dependency_filter**: 文本实体依赖过滤器
-- **text_pair_similarity_filter**: 文本对相似度过滤器
-- **maximum_line_length_filter**: 最大行长度过滤器
-- **average_line_length_filter**: 平均行长度过滤器
-- **suffix_filter**: 后缀过滤器
-- **specified_field_filter**: 指定字段过滤器
-- **specified_numeric_field_filter**: 指定数值字段过滤器
-- **random_selector**: 随机抽样
 - **image_aesthetics_filter**: 图像美学过滤器
 - **image_aspect_ratio_filter**: 图像长宽比过滤器
 - **image_face_count_filter**: 图像人脸数量过滤器
@@ -105,6 +90,23 @@
 - **image_text_matching_filter**: 图像文本匹配过滤器
 - **image_text_similarity_filter**: 图像文本相似度过滤器
 - **image_watermark_filter**: 图像水印过滤器
+- **language_id_score_filter**: 语言识别分数过滤器
+- **maximum_line_length_filter**: 最大行长度过滤器
+- **perplexity_filter**: 困惑度过滤器
+- **random_selector**: 随机抽样
+- **special_characters_filter**: 特殊字符过滤器
+- **specified_field_filter**: 指定字段过滤器
+- **specified_numeric_field_filter**: 指定数值字段过滤器
+- **stopwords_filter**: 停用词过滤器
+- **suffix_filter**: 后缀过滤器
+- **text_action_filter**: 文本动作词过滤器
+- **text_entity_dependency_filter**: 文本实体依赖过滤器
+- **text_length_filter**: 文本长度过滤器
+- **text_pair_similarity_filter**: 文本对相似度过滤器
+- **TextLengthFilter**: 按文本长度过滤
+- **token_num_filter**: Token数量过滤器
+- **word_repetition_filter**: 单词重复比例过滤器
+- **words_num_filter**: 单词数量过滤器
 
 ## 数据衍生
 - **Pi_AddMonotonicallyIncreasingID**: 添加单调递增ID工具
