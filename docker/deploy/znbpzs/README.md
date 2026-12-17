@@ -127,6 +127,9 @@ docker compose ps
 docker compose logs --tail 60 app
 ```
 
+> 配置字段含义、以及「沿用客户旧环境的大模型 / 请求 URL / API Key」的对照表，见 `docker/deploy/README.md` 第 6 节。
+> 核心规则：`llm.yaml` 的 `provider`、`providers.<provider>.base_url` 与 `.env` 里对应的 Key 三者必须匹配。
+
 **镜像版本只在一个地方改**：`/data/piflow/znbpzs/.env` 的 `APP_IMAGE`。
 改完后必须 `docker compose pull app && docker compose up -d app`（`restart` 不会换镜像）；
 离线环境先 `docker load`，再把 `APP_IMAGE` 写成加载后的本地 tag；回滚把 tag 改回旧的即可。
@@ -160,7 +163,7 @@ rsync -a <旧storage>/   /data/piflow/znbpzs/storage/
 cp -a <旧docker/config>/*.yaml /data/piflow/znbpzs/config/
 ```
 
-跨版本或换过镜像（uid 不一致）时，改用逻辑备份更稳：
+跨版本或换过镜像（uid 不一致）时，改用逻辑备份更稳（一般不用考虑这一步）：
 
 ```bash
 # 旧库临时启动后导出
@@ -175,13 +178,39 @@ docker exec -i piflow-postgres-znbpzs psql -U piflow -d piflow < /tmp/piflow.sql
 注意：
 
 - `postgres-data` 内文件属主为 `999:999`，`rm -rf` / `mv` / `rsync` 不加 `sudo` 会 Permission denied，属正常现象；
+
 - 不要把属主改回登录用户，否则 postgres 报 `data directory has wrong ownership` 并反复重启；
+
 - 迁移数据目录时，compose 里 `POSTGRES_DB/USER/PASSWORD` 只在首次初始化生效，**必须与旧库一致**
   （以旧 `database.yaml` 为准），否则 app 连接失败；
+  
 - `config/database.yaml` 的 `host` 要改成 compose 服务名 `postgres`；
+
 - 严禁容器运行中拷贝数据目录，必须先 `stop`；
+
 - 旧目录确认无用后再删：`sudo rm -rf <旧POSTGRES_DATA>`；
-- 旧容器与旧镜像先保留，验证稳定后再清理。
+
+- 旧容器与旧镜像先保留，验证稳定后再清理；
+
+  ## 第一次从旧版本升级需要执行下面的步骤进行库表更新（只执行一次即可，后续更新不用再删表了）
+
+- **旧库表结构落后**（启动/任务报 `column "software_key" ... does not exist`）时，按下面执行一次即可，
+  服务启动逻辑会用 `CREATE TABLE IF NOT EXISTS` 重建新结构：
+
+```bash
+cd /data/piflow/znbpzs/
+docker compose stop app
+docker exec -i piflow-postgres-znbpzs psql -U piflow -d piflow <<'SQL'
+DROP TABLE IF EXISTS chemical_node_running_jobs;
+DROP TABLE IF EXISTS chemical_node_software_instances;
+DROP TABLE IF EXISTS chemical_nodes;
+SQL
+docker compose up -d app
+```
+
+  库名以 `config/database.yaml` 的 `name` 为准（默认 `piflow`，不是化工环境的 `mydb-chemdc`）；
+  只删化学节点缓存表，不影响会话/任务/数据集；脚本幂等，仅迁移时执行一次，后续升级不用再跑。
+  脚本文件：`docker/deploy/drop_chemical_tables.sql`。
 
 ## 5. 日常更新
 
@@ -192,7 +221,7 @@ docker exec -i piflow-postgres-znbpzs psql -U piflow -d piflow < /tmp/piflow.sql
 | 配置 | 改 `config/*.yaml` 后 `docker compose restart app` | 是 |
 | 依赖 `requirements.txt` | 重建镜像 → push → 改 `.env` 的 `APP_IMAGE` → `docker compose pull app && docker compose up -d app` | 重建容器 |
 
-### 5.1 单独更新后端
+### 5.1 单独更新后端（先把新的后端tar包放到对应 $DPL_ZNBPZS 目录下）
 
 ```bash
 cd /data/piflow/znbpzs
@@ -201,7 +230,7 @@ bash "$DPL_ZNBPZS/update-backend.sh" "$DPL_ZNBPZS"/piflow-app-znbpzs-*.tar.gz /d
 
 备份到 `backup/app-<时间>.tar.gz`；覆盖 `app/` 并镜像同步 `workspace/{skills,online,dag_system_node,menu}`；自动重启。
 
-### 5.2 单独更新前端
+### 5.2 单独更新前端（先把新的前端tar包放到对应 $DPL_ZNBPZS目录下）
 
 ```bash
 cd /data/piflow/znbpzs
@@ -269,20 +298,3 @@ docker exec piflow-app-znbpzs sh -c 'curl -s http://127.0.0.1:8081/openapi.json 
 12. **config 模板里的内网地址**：`config.example/app.yaml` 沿用现有部署包的默认值，仅为保证启动不报错；部署到新客户时按实际环境替换。
 13. **`postgres-data` 属主是 `999:999`**：普通用户删不掉也移不动，需 `sudo rm -rf` / `sudo mv`；迁移见第 4 节的 `sudo rsync -aHAX --numeric-ids` + `chown -R 999:999`，改回本人属主会导致 postgres 无法启动。
 
-## 9. 另一套服务（自动化编排流水线）
-
-已单独成套：`docker/deploy/zdhlsxbp/`（说明见其 `README.md`）。
-
-| 项 | 本服务（智能编排助手） | 自动化编排流水线 |
-|---|---|---|
-| 客户机运行目录 | `/data/piflow/znbpzs/` | `/data/piflow/zdhlsxbp/` |
-| 工具箱 | `/data/piflow/znbpzs-deploy/` | `/data/piflow/zdhlsxbp-deploy/` |
-| 容器名 | `piflow-app-znbpzs` / `piflow-postgres-znbpzs` | `piflow-app-zdhlsxbp` / `piflow-postgres-zdhlsxbp` |
-| 网络 | `piflow-znbpzs-net` | `piflow-zdhlsxbp-net` |
-| 端口 | 5179 | 5177 |
-| 包名前缀 | `piflow-*-znbpzs-*` | `piflow-*-zdhlsxbp-*` |
-| 后端代码 | 当前 `dev` 分支 | 当前 `dev` 分支（同一份） |
-| 配置 | `/data/piflow/znbpzs/config` + `.env` | `/data/piflow/zdhlsxbp/config` + `.env` |
-
-运行时镜像、postgres 镜像、后端代码包、脚本逻辑完全一致，可复用；
-但**两套配置完全独立**：各自的 `config/*.yaml` 与 `.env`（大模型 Key、对接地址、端口）、各自的 postgres 容器与数据目录，不共用任何文件；两套前端也不要混用。

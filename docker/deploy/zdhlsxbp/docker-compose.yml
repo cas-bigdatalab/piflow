@@ -37,7 +37,7 @@ services:
     # docker exec -it piflow-postgres-zdhlsxbp psql -U piflow -d piflow
 
   app:
-    image: ${APP_IMAGE:-registry.cn-hangzhou.aliyuncs.com/cnic-piflow/piflow-run:latest}
+    image: ${APP_IMAGE:-registry.cn-hangzhou.aliyuncs.com/cnic-piflow/piflow-run:20261216d}
     container_name: piflow-app-zdhlsxbp
     restart: unless-stopped
     depends_on:

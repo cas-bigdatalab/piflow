@@ -6,7 +6,7 @@
 # 构建（在仓库根目录执行）：
 #   bash docker/deploy/znbpzs/build-runtime-image.sh 20261216
 # 或：
-#   docker build -f docker/deploy/znbpzs/Dockerfile.runtime -t piflow-run:20261216 .
+#   docker build -f docker/deploy/znbpzs/Dockerfile.runtime -t piflow-run:20261216d .
 
 FROM python:3.11-slim
 

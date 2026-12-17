@@ -88,7 +88,7 @@ ss -lntp | grep -E ':5179|:5174'   # 端口占用检查
 cd /home/renhao/piflow/piflow-dev/flow-deepagents/
 git fetch origin && git checkout dev && git pull
 
-docker build -f docker/deploy/znbpzs/Dockerfile.runtime -t piflow-run:20261216 .
+docker build -f docker/deploy/znbpzs/Dockerfile.runtime -t piflow-run:20261216d .
 # 等价：bash docker/deploy/znbpzs/build-runtime-image.sh 20261216（build + tag + push 一步完成）
 ```
 
@@ -100,11 +100,11 @@ docker build -f docker/deploy/znbpzs/Dockerfile.runtime -t piflow-run:20261216 .
 # 内部账号（仅内网使用）
 docker login --username=piper0315 --password='Tianyao0315@' registry.cn-hangzhou.aliyuncs.com
 
-docker tag  piflow-run:20261216 registry.cn-hangzhou.aliyuncs.com/cnic-piflow/piflow-run:20261216
-docker push registry.cn-hangzhou.aliyuncs.com/cnic-piflow/piflow-run:20261216
+docker tag  piflow-run:20261216d registry.cn-hangzhou.aliyuncs.com/cnic-piflow/piflow-run:20261216d
+docker push registry.cn-hangzhou.aliyuncs.com/cnic-piflow/piflow-run:20261216d
 
 # 只同步 latest（不重打镜像）
-docker tag    registry.cn-hangzhou.aliyuncs.com/cnic-piflow/piflow-run:20261216 \
+docker tag    registry.cn-hangzhou.aliyuncs.com/cnic-piflow/piflow-run:20261216d \
               registry.cn-hangzhou.aliyuncs.com/cnic-piflow/piflow-run:latest
 docker push   registry.cn-hangzhou.aliyuncs.com/cnic-piflow/piflow-run:latest
 
@@ -148,16 +148,16 @@ bash docker/deploy/znbpzs/pack-deploy.sh
 
 ```bash
 # 构建机（app 镜像 + postgres 镜像都要带上）
-docker save piflow-run:20261216 | gzip > /tmp/piflow-run-20261216.tar.gz
+docker save piflow-run:20261216d | gzip > /tmp/piflow-run-20261216d.tar.gz
 docker save registry.cn-hangzhou.aliyuncs.com/cnic-piflow/postgres:15 | gzip > /tmp/piflow-postgres-15.tar.gz
 # 与交付包一起内部拷贝到客户机
 
 # 客户机
-gunzip -c piflow-run-20261216.tar.gz | docker load
+gunzip -c piflow-run-20261216d.tar.gz | docker load
 gunzip -c piflow-postgres-15.tar.gz  | docker load
 ```
 
-`docker load` 后 `.env` 里 `APP_IMAGE` 直接写本地 tag（如 `piflow-run:20261216`），compose 不会再去远端拉取。
+`docker load` 后 `.env` 里 `APP_IMAGE` 直接写本地 tag（如 `piflow-run:20261216d`），compose 不会再去远端拉取。
 
 ---
 
@@ -181,9 +181,9 @@ mkdir -p /data/piflow/znbpzs-deploy
 ls /data/piflow/znbpzs-deploy/          # 应能看到三个包
 
 # 2) 镜像准备（二选一）
-docker pull registry.cn-hangzhou.aliyuncs.com/cnic-piflow/piflow-run:20261216
+docker pull registry.cn-hangzhou.aliyuncs.com/cnic-piflow/piflow-run:20261216d
 docker pull registry.cn-hangzhou.aliyuncs.com/cnic-piflow/postgres:15
-# 或：gunzip -c piflow-run-20261216.tar.gz | docker load
+# 或：gunzip -c piflow-run-20261216d.tar.gz | docker load
 
 # 3) 端口占用检查
 ss -lntp | grep 5179 || echo "5179 可用"
@@ -228,7 +228,7 @@ vi /data/piflow/znbpzs/config/database.yaml   # host 必须是 postgres（compos
 | 项 | 位置 / 做法 |
 |---|---|
 | 镜像 tag | `/data/piflow/znbpzs/.env` 的 `APP_IMAGE=registry.cn-hangzhou.aliyuncs.com/cnic-piflow/piflow-run:<tag>` |
-| 离线环境 | 先 `docker load`，`APP_IMAGE` 写本地 tag（如 `piflow-run:20261216`） |
+| 离线环境 | 先 `docker load`，`APP_IMAGE` 写本地 tag（如 `piflow-run:20261216d`） |
 | 生效方式 | `docker compose pull app && docker compose up -d app`（改 tag 必须 `up -d`，`restart` 不生效） |
 | 回滚 | 把 `APP_IMAGE` 改回旧 tag，再 `up -d app` |
 
@@ -308,6 +308,35 @@ bash "$DPL_ZNBPZS/update-frontend.sh" "$DPL_ZNBPZS"/piflow-dist-*.tar.gz        
 跨版本或 uid 不一致时改用逻辑备份：旧库 `pg_dump -U piflow -d piflow > /tmp/piflow.sql`，
 新库起来后 `docker exec -i piflow-postgres-znbpzs psql -U piflow -d piflow < /tmp/piflow.sql`。
 细节见 `docker/deploy/znbpzs/README.md` 第 4 节。
+
+### 3.9 旧库表结构不一致时（仅迁移执行一次）
+
+**现象**：启动日志或任务运行报
+`psycopg2.errors.UndefinedColumn: column "software_key" of relation "chemical_node_software_instances" does not exist`。
+
+**原因**：旧库里的表由老版本代码创建，新版本 `CREATE TABLE IF NOT EXISTS` 不会给已存在的表补列。
+
+**处理**（先停 app，删表后由启动逻辑自动重建新结构）：
+
+```bash
+cd /data/piflow/znbpzs
+docker compose stop app
+
+docker exec -i piflow-postgres-znbpzs psql -U piflow -d piflow <<'SQL'
+DROP TABLE IF EXISTS chemical_node_running_jobs;
+DROP TABLE IF EXISTS chemical_node_software_instances;
+DROP TABLE IF EXISTS chemical_nodes;
+SQL
+
+docker compose up -d app
+docker compose logs --tail 60 app | grep -i 'chemical\|error'
+```
+
+- 库名以 `config/database.yaml` 的 `name` 为准（两套外部署默认 `piflow`），**不要照抄化工环境的 `mydb-chemdc`**；
+- 只删化学节点缓存表，不涉及会话/任务/数据集；重启后按 `config` 重新同步节点；
+- 脚本使用 `IF EXISTS`，幂等；**只对旧库迁移执行一次**，全新部署不需要，后续升级也不用再执行；
+- 若还有别的表报缺列，先 `docker exec -it ... psql -c '\d 表名'` 确认，再决定删表重建或 `ALTER TABLE ... ADD COLUMN`。
+- 脚本文件：`docker/deploy/drop_chemical_tables.sql`（可直接拷到客户机执行）。
 
 ---
 
@@ -409,4 +438,51 @@ cd /data/piflow/znbpzs && docker compose pull app && docker compose up -d app
 9. **阿里云推送失败**：先确认 `docker login` 的账号对 `cnic-piflow` 命名空间有写权限；客户机拉不到镜像时走 2.7 离线 `docker save` / `docker load`。
 10. **`.gitignore` 当前忽略了 `vue-web/package-lock.json`**，这是前端 lock 无法入库、构建不可复现的原因；后续建议把该行去掉并提交 lock。
 11. **`postgres-data` 属主是容器内 `999:999`**：普通用户 `rm -rf` / `mv` / `rsync` 会 Permission denied，需 `sudo`；迁移拷贝时用 `sudo rsync -aHAX --numeric-ids` 并 `chown -R 999:999`，不要改回登录用户，否则 postgres 报 `data directory has wrong ownership` 反复重启。
-12. 其他排障（403/413/图标缺失/容器反复重启）见 `docker/deploy/znbpzs/README.md` 第 8 节。
+12. **旧库迁移后报 `column ... does not exist`**：执行 `docker/deploy/drop_chemical_tables.sql`（先 `stop app`，执行完 `up -d app`），见 3.9；只对迁移环境执行一次。
+13. 其他排障（403/413/图标缺失/容器反复重启）见 `docker/deploy/znbpzs/README.md` 第 8 节。
+
+---
+
+## 6. 配置速查（交接必看）
+
+> 总原则：**沿用客户旧环境的大模型、请求地址和 Key**，只改与容器化相关的地方（数据库 host、端口）。
+> 所有配置文件都在 `/data/piflow/<服务>/config/`，`.env` 在同级目录；改完 `docker compose restart app`（`APP_IMAGE`/`APP_PORT` 除外，见下表）。
+
+### 6.1 大模型（最常改）
+
+| 要改什么 | 文件 | 键 |
+|---|---|---|
+| 使用哪个大模型 | `config/llm.yaml` | `llm.provider` + `llm.model` |
+| 请求地址（对接 URL） | `config/llm.yaml` | `providers.<provider>.base_url`（填客户旧环境原来的地址） |
+| Key 放在哪个环境变量 | `config/llm.yaml` | `providers.<provider>.api_key_env`（默认已配好，一般不用改） |
+| Key 的值 | `.env` | 对应变量：`DEEPSEEK_API_KEY` / `DASHSCOPE_API_KEY` / `GLM_API_KEY` / `CSTCLOUD_API_KEY`，只填所用的那一个 |
+
+三者必须对应：`llm.provider: deepseek` → 用 `providers.deepseek.base_url` → 读 `.env` 的 `DEEPSEEK_API_KEY`。
+迁移时直接从旧环境拷 `llm.yaml`，再核对 `.env` 里 Key 与 provider 是否匹配即可。
+
+### 6.2 其他配置
+
+| 要改什么 | 文件 | 键 / 说明 |
+|---|---|---|
+| 数据库 | `config/database.yaml` | `host` 必须是 `postgres`；`name/user/password` 与旧库一致（迁移数据时尤其重要） |
+| 对接系统地址 | `config/app.yaml` | `minio` / `juicefs` / `corpus_route` / `rustfs_admin` / `community_server` 的地址，按客户内网填 |
+| MCP 服务 | `config/mcp_servers.yaml` | 各 server 的 `url` |
+| OCR（MinerU） | `config/mineru.yaml` | `api_key` |
+| 默认账号 | `config/default_user.yaml` | 仅全新部署生效；迁移旧库时以库内账号为准 |
+| 宿主机端口 | `.env` | `APP_PORT`（改后需 `up -d app`） |
+
+### 6.3 镜像版本
+
+| 要改什么 | 文件 | 做法 |
+|---|---|---|
+| 运行时镜像 | `.env` | `APP_IMAGE=.../piflow-run:<tag>`，改后 `docker compose pull app && docker compose up -d app`（`restart` 不换镜像） |
+
+### 6.4 旧环境迁移时的配置核对（三步）
+
+```bash
+cp -a <旧docker/config>/*.yaml /data/piflow/<服务>/config/      # 1) 先沿用旧配置
+sed -i 's/^host:.*/host: postgres/' /data/piflow/<服务>/config/database.yaml   # 2) 只改数据库 host
+diff <旧docker/config/llm.yaml> /data/piflow/<服务>/config/llm.yaml            # 3) 确认模型/地址未变
+```
+
+然后确认 `.env` 里填的是 `llm.yaml` 所选 provider 对应的 Key，`docker compose restart app` 生效。
