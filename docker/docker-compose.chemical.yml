@@ -2,6 +2,7 @@
 # 与 docker-compose.yml（piflow:2.0.2 老部署）互不影响，不要混用。
 #
 # 使用：
+#   首次启动前按下方 MinIO 注释配置 docker/config/app.yaml。
 #   docker compose -f docker-compose.chemical.yml up -d
 #
 # 可在同目录 .env 中覆盖以下变量：
@@ -35,12 +36,49 @@ services:
     # ports:
     #   - "5432:5432"
 
+  # 使用此 MinIO 时，修改宿主机 docker/config/app.yaml 的 rustfs_admin 段，保留其余字段。
+  # 同一 Compose 网络内，app 通过服务名和容器内 S3 端口访问 MinIO，无需宿主机 IP。
+  # 账号密码固定在下方，仅供可信测试环境使用，无需配置 .env。
+  # /dataset.files 返回的 url 和 hash 也使用此地址，外部浏览器通常无法解析 minio。
+  # rustfs_admin:
+  #   dataset_storage_bootstrap_enabled: false
+  #   base_url: "http://minio:9000"
+  #   access_key: "rustfsadmin"  # 与 MINIO_ROOT_USER 一致
+  #   secret_key: "rustfsadmin"
+  #   session_token: ""
+  #   service: "s3"
+  #   region: "us-east-1"
+  #   timeout_seconds: 30
+  # 首次导入时将上述开关设为 true，应用启动时会创建 dataset-files 桶并补齐数据。
+  # 导入后可改回 false。默认私有桶的下载链接需要授权。
+  minio:
+    image: ${MINIO_IMAGE:-minio/minio:RELEASE.2025-09-07T16-13-09Z}
+    container_name: chemical-minio
+    restart: unless-stopped
+    command: ["server", "/data", "--console-address", ":9001"]
+    environment:
+      MINIO_ROOT_USER: "rustfsadmin"
+      MINIO_ROOT_PASSWORD: "rustfsadmin"
+    ports:
+      - "9001:9000"  # S3 API
+      - "9002:9001"  # 管理控制台
+    volumes:
+      - chemical-minio-data:/data
+    healthcheck:
+      test: ["CMD", "mc", "ready", "local"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+      start_period: 10s
+
   app:
     image: ${CHEMICAL_IMAGE:-flow-deepagents-chemical:latest}
     container_name: flow-deepagents-chemical
     restart: unless-stopped
     depends_on:
       postgres:
+        condition: service_healthy
+      minio:
         condition: service_healthy
     environment:
       DASHSCOPE_API_KEY: ${DASHSCOPE_API_KEY:-}
@@ -67,3 +105,6 @@ services:
       - ./config/database.yaml:/opt/flow-deepagents/config/database.yaml:ro
       - ./config/llm.yaml:/opt/flow-deepagents/config/llm.yaml:ro
       - ./config/app.yaml:/opt/flow-deepagents/config/app.yaml:ro
+
+volumes:
+  chemical-minio-data:

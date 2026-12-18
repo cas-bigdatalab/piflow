@@ -1,3 +1,4 @@
+import asyncio
 import logging
 import os
 from pathlib import Path
@@ -53,6 +54,14 @@ STORAGE_DIR = PROJECT_ROOT / "storage"
 async def lifespan(app: FastAPI):
     init_logging()
     log.info("starting API mode")
+
+    if get_settings().rustfs_admin.dataset_storage_bootstrap_enabled:
+        try:
+            from services.dataset_storage_bootstrap import initialize_dataset_object_storage
+
+            await asyncio.to_thread(initialize_dataset_object_storage)
+        except Exception:
+            log.exception("failed to initialize dataset objects in RustFS")
 
     initialize_process_simulation_schema()
     engine = AgentEngine()

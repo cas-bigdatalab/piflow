@@ -62,6 +62,7 @@ class CorpusRouteConfig(BaseModel):
 
 
 class RustFSAdminConfig(BaseModel):
+    dataset_storage_bootstrap_enabled: bool = False
     base_url: str = ""
     access_key: str = ""
     secret_key: str = ""

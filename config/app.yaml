@@ -41,6 +41,8 @@ corpus_route:
   base_url: "http://10.0.82.213:7003"
 
 rustfs_admin:
+  # 开启后，应用启动时自动创建 dataset-files 桶并补齐 workspace/dataset 数据及校验文件。
+  dataset_storage_bootstrap_enabled: false
   base_url: "http://10.0.85.201:9001"
   access_key: "rustfsadmin"
   secret_key: "rustfsadmin"
