@@ -127,9 +127,9 @@ def test_schedule_frontend_dag_rewrites_remote_branch_into_remote_subdag_source(
         ],
     }
 
-    plan = schedule_frontend_dag(dag_definition, execution_node_id="10.0.0.1")
+    plan = schedule_frontend_dag(dag_definition, remote_grpc_target="10.0.0.1:50061")
 
-    assert plan.execution_node_id == "10.0.0.1"
+    assert plan.remote_grpc_target == "10.0.0.1:50061"
     node_ids = {node["node_id"] for node in plan.dag_definition["nodes"]}
     assert "A" in node_ids
     assert "D" in node_ids
@@ -272,7 +272,7 @@ def test_schedule_frontend_dag_selects_highest_resource_remote_node_when_not_exp
 
     plan = schedule_frontend_dag(dag_definition, random_seed=7)
 
-    assert plan.execution_node_id == "10.0.0.2"
+    assert plan.remote_grpc_target == "10.0.0.2:50061"
 
 
 def test_schedule_frontend_dag_uses_custom_resource_resolver():
@@ -341,4 +341,4 @@ def test_schedule_frontend_dag_uses_custom_resource_resolver():
 
     plan = schedule_frontend_dag(dag_definition, resource_resolver=resource_resolver)
 
-    assert plan.execution_node_id == "10.0.0.2"
+    assert plan.remote_grpc_target == "10.0.0.2:50061"

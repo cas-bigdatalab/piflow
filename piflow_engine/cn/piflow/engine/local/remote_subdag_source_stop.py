@@ -12,6 +12,13 @@ from piflow_engine.cn.piflow.core.stop import ConfigurableStop
 from piflow_engine.cn.piflow.core.stream import JobInputStream, JobOutputStream
 from piflow_engine.cn.piflow.engine.local.constants import RUNNER_CONTEXT_WORKSPACE_ROOT
 from piflow_engine.cn.piflow.runtime.logging.path_utils import safe_name
+from piflow_engine.cn.piflow.remote.timeouts import (
+    DEFAULT_DOWNLOAD_TIMEOUT_SECONDS,
+    DEFAULT_POLL_INTERVAL_SECONDS,
+    DEFAULT_RPC_TIMEOUT_SECONDS,
+    DEFAULT_SUBDAG_WAIT_TIMEOUT_SECONDS,
+    positive_timeout_seconds,
+)
 
 
 class RemoteExecutionGateway(Protocol):
@@ -19,7 +26,7 @@ class RemoteExecutionGateway(Protocol):
 
     def submit_remote_subdag(self, dag_definition_json: str): ...
 
-    def get_run_status(self, run_id: str): ...
+    def get_run_status(self, run_id: str, *, timeout_seconds: float | None = None): ...
 
     def get_run_result_meta(
         self,
@@ -60,6 +67,10 @@ class RemoteSubDagSourceStop(ConfigurableStop):
         super().__init__()
         self.remote_grpc_target = ""
         self.subdag_definition_json = ""
+        self.rpc_timeout_seconds = DEFAULT_RPC_TIMEOUT_SECONDS
+        self.download_timeout_seconds = DEFAULT_DOWNLOAD_TIMEOUT_SECONDS
+        self.wait_timeout_seconds = DEFAULT_SUBDAG_WAIT_TIMEOUT_SECONDS
+        self.poll_interval_seconds = DEFAULT_POLL_INTERVAL_SECONDS
         self._workspace_root: Path | None = None
 
     def set_properties(self, properties: dict[str, Any]) -> None:
@@ -71,6 +82,13 @@ class RemoteSubDagSourceStop(ConfigurableStop):
             properties.get("subdag_definition_json", ""),
             name="subdag_definition_json",
         )
+        for name in (
+            "rpc_timeout_seconds", "download_timeout_seconds",
+            "wait_timeout_seconds", "poll_interval_seconds",
+        ):
+            setattr(self, name, positive_timeout_seconds(
+                properties.get(name, getattr(self, name)), name=name
+            ))
 
     def initialize(self, ctx: ProcessContext) -> None:
         workspace_root = ctx.get(RUNNER_CONTEXT_WORKSPACE_ROOT, ".piflow/workspace")
@@ -112,17 +130,41 @@ class RemoteSubDagSourceStop(ConfigurableStop):
 
         from piflow_engine.cn.piflow.remote.client import RemoteExecutionClient
 
-        return RemoteExecutionClient(self.remote_grpc_target)
+        return RemoteExecutionClient(
+            self.remote_grpc_target,
+            rpc_timeout_seconds=self.rpc_timeout_seconds,
+            download_timeout_seconds=self.download_timeout_seconds,
+        )
 
     def _wait_for_success(self, client: RemoteExecutionGateway, run_id: str) -> None:
+        # Bound the entire polling phase, including time spent inside status RPCs.
+        deadline = time.monotonic() + self.wait_timeout_seconds
+
+        def remaining_seconds() -> float:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                # There is currently no cancel RPC. The remote run may continue.
+                raise TimeoutError(
+                    f"remote subdag wait timed out after {self.wait_timeout_seconds:g}s: "
+                    f"run_id={run_id}, remote_grpc_target={self.remote_grpc_target}. "
+                    "The remote run has not been cancelled."
+                )
+            return remaining
+
         while True:
-            status_resp = client.get_run_status(run_id)
+            timeout = min(self.rpc_timeout_seconds, remaining_seconds())
+            try:
+                status_resp = client.get_run_status(run_id, timeout_seconds=timeout)
+            except Exception:
+                remaining_seconds()
+                raise
+            remaining_seconds()
             status = str(status_resp.status or "")
             if status == "SUCCESS":
                 return
             if status in {"FAILED", "CANCELLED"}:
                 raise RuntimeError(f"remote subdag failed with status {status}: {status_resp.message}")
-            time.sleep(1.0)
+            time.sleep(min(self.poll_interval_seconds, remaining_seconds()))
 
     def _prepare_output_path(self, ctx: JobContext, file_name: str) -> Path:
         if self._workspace_root is None:

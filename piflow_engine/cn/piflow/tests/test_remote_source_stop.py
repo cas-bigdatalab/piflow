@@ -44,3 +44,9 @@ def test_remote_source_stop_outputs_file_artifact(tmp_path: Path):
     assert stop.cpu_cores == 8.0
     assert stop.memory_gb == 32.0
     assert stop.free_disk_gb == 512.0
+
+
+def test_remote_source_requires_only_address_for_routing():
+    stop = RemoteSourceStop()
+    stop.set_properties({"file_path": "input.txt", "remote_grpc_target": " a:50061 "})
+    assert stop.remote_grpc_target == "a:50061"

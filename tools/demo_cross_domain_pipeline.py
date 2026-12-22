@@ -20,9 +20,7 @@ TEXT_FILE_MERGE_BUNDLE = (
 def build_demo_dag(
     *,
     source_path: str,
-    root_node_id: str,
     root_target: str,
-    peer_node_id: str,
     peer_target: str,
     output_file_name: str,
 ) -> dict:
@@ -36,7 +34,6 @@ def build_demo_dag(
                 node_id="source-root",
                 node_name="Source Root",
                 file_path=source_path,
-                execution_node_id=root_node_id,
                 remote_grpc_target=root_target,
                 cpu_cores="8",
                 memory_gb="32",
@@ -46,7 +43,6 @@ def build_demo_dag(
                 node_id="source-peer",
                 node_name="Source Peer",
                 file_path=source_path,
-                execution_node_id=peer_node_id,
                 remote_grpc_target=peer_target,
                 cpu_cores="8",
                 memory_gb="32",
@@ -95,7 +91,6 @@ def _remote_source_node(
     node_id: str,
     node_name: str,
     file_path: str,
-    execution_node_id: str,
     remote_grpc_target: str,
     cpu_cores: str,
     memory_gb: str,
@@ -110,7 +105,6 @@ def _remote_source_node(
         },
         "input_params": [
             _manual_param("file_path", file_path),
-            _manual_param("node_id", execution_node_id),
             _manual_param("remote_grpc_target", remote_grpc_target),
             _manual_param("cpu_cores", cpu_cores),
             _manual_param("memory_gb", memory_gb),
@@ -167,10 +161,9 @@ def wait_and_download_result(
 
 def main() -> None:
     parser = argparse.ArgumentParser(description="Submit a two-node cross-domain demo DAG.")
-    parser.add_argument("--root-target", default="10.0.87.111:50061")
+    parser.add_argument("--source-target", default="10.0.87.111:50061")
+    parser.add_argument("--root-target", help="Omit to select the root by available resources.")
     parser.add_argument("--peer-target", default="10.0.87.111:50062")
-    parser.add_argument("--root-node-id", default="node-50061")
-    parser.add_argument("--peer-node-id", default="node-50062")
     parser.add_argument("--source-path", default="workspace/temp/test.txt ")
     parser.add_argument("--output-file-name", default="cross_domain_demo_result.txt")
     parser.add_argument(
@@ -188,9 +181,7 @@ def main() -> None:
 
     dag_definition = build_demo_dag(
         source_path=args.source_path,
-        root_node_id=args.root_node_id,
-        root_target=args.root_target,
-        peer_node_id=args.peer_node_id,
+        root_target=args.source_target,
         peer_target=args.peer_target,
         output_file_name=args.output_file_name,
     )
@@ -198,7 +189,6 @@ def main() -> None:
     submit_result = submit_cross_domain_dag(
         dag_definition,
         remote_grpc_target=args.root_target,
-        execution_node_id=args.root_node_id,
     )
 
     scheduled_dag_path = Path(args.dump_scheduled_dag).expanduser().resolve()
@@ -209,7 +199,6 @@ def main() -> None:
     )
 
     print(f"submitted run_id: {submit_result.process_id}")
-    print(f"scheduled execution node: {submit_result.execution_node_id}")
     print(f"root remote target: {submit_result.remote_grpc_target}")
     print(f"scheduled DAG dumped to: {scheduled_dag_path}")
 

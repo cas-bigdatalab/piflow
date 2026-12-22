@@ -7,10 +7,30 @@ from typing import Literal
 import grpc
 
 from .proto import remote_execution_pb2, remote_execution_pb2_grpc
+from .timeouts import (
+    DEFAULT_DOWNLOAD_TIMEOUT_SECONDS,
+    DEFAULT_RPC_TIMEOUT_SECONDS,
+    positive_timeout_seconds,
+)
 
 
 class RemoteExecutionClient:
-    def __init__(self, target: str):
+    def __init__(
+        self,
+        target: str,
+        *,
+        rpc_timeout_seconds: float = DEFAULT_RPC_TIMEOUT_SECONDS,
+        download_timeout_seconds: float = DEFAULT_DOWNLOAD_TIMEOUT_SECONDS,
+    ):
+        target = str(target or "").strip()
+        if not target:
+            raise ValueError("remote_grpc_target must not be empty")
+        self._rpc_timeout_seconds = positive_timeout_seconds(
+            rpc_timeout_seconds, name="rpc_timeout_seconds"
+        )
+        self._download_timeout_seconds = positive_timeout_seconds(
+            download_timeout_seconds, name="download_timeout_seconds"
+        )
         self._channel = grpc.insecure_channel(target)
         self._stub = remote_execution_pb2_grpc.RemoteExecutionServiceStub(self._channel)
 
@@ -59,14 +79,24 @@ class RemoteExecutionClient:
             raise ValueError("dag_definition_json must decode to a json object")
 
         return self._stub.SubmitDag(
-            remote_execution_pb2.SubmitDagRequest(dag_definition_json=dag_definition_json)
+            remote_execution_pb2.SubmitDagRequest(dag_definition_json=dag_definition_json),
+            timeout=self._rpc_timeout_seconds,
         )
 
-    def get_run_status(self, run_id: str) -> remote_execution_pb2.GetRunStatusResponse:
-        return self._stub.GetRunStatus(remote_execution_pb2.GetRunStatusRequest(run_id=run_id))
+    def get_run_status(
+        self, run_id: str, *, timeout_seconds: float | None = None
+    ) -> remote_execution_pb2.GetRunStatusResponse:
+        timeout = self._rpc_timeout_seconds
+        if timeout_seconds is not None:
+            timeout = min(timeout, positive_timeout_seconds(timeout_seconds, name="timeout_seconds"))
+        return self._stub.GetRunStatus(
+            remote_execution_pb2.GetRunStatusRequest(run_id=run_id), timeout=timeout
+        )
 
     def get_server_resource(self) -> remote_execution_pb2.GetServerResourceResponse:
-        return self._stub.GetServerResource(remote_execution_pb2.GetServerResourceRequest())
+        return self._stub.GetServerResource(
+            remote_execution_pb2.GetServerResourceRequest(), timeout=self._rpc_timeout_seconds
+        )
 
     def get_run_result_meta(
         self,
@@ -80,7 +110,8 @@ class RemoteExecutionClient:
                 run_id=run_id,
                 result_node_id=result_node_id,
                 result_output_name=result_output_name,
-            )
+            ),
+            timeout=self._rpc_timeout_seconds,
         )
 
     def download_result(
@@ -98,7 +129,8 @@ class RemoteExecutionClient:
                 run_id=run_id,
                 result_node_id=result_node_id,
                 result_output_name=result_output_name,
-            )
+            ),
+            timeout=self._download_timeout_seconds,
         )
         with target.open("wb") as fp:
             for chunk in stream:
@@ -117,7 +149,8 @@ class RemoteExecutionClient:
         stream = self._stub.DownloadFile(
             remote_execution_pb2.DownloadFileRequest(
                 file_path=file_path,
-            )
+            ),
+            timeout=self._download_timeout_seconds,
         )
         with target.open("wb") as fp:
             for chunk in stream:

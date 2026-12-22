@@ -98,15 +98,11 @@ def _fetch_dataset_spec(dataset_id: str) -> dict[str, str]:
         raise ValueError(f"dataset detail response invalid for {dataset_id}")
 
     cstr = str(dataset.get("cstr", "") or "").strip()
-    connector_id = str(dataset.get("connectorId", "") or "").strip()
     if not cstr:
         raise ValueError(f"dataset {dataset_id} missing cstr")
-    if not connector_id:
-        raise ValueError(f"dataset {dataset_id} missing connectorId")
 
     return {
         "dataset_id": dataset_id,
-        "connector_id": connector_id,
         "cstr": cstr,
     }
 
@@ -165,7 +161,7 @@ def wait_and_download_result(
 
 def main() -> None:
     parser = argparse.ArgumentParser(description="Submit a corpus dataset tar aggregation demo DAG.")
-    parser.add_argument("--root-target", default="10.0.82.213:50061")
+    parser.add_argument("--root-target", help="Omit to select the root by available resources.")
     parser.add_argument("--dataset-id", action="append", dest="dataset_ids", default=None)
     parser.add_argument("--output-file-name", default="result.tar")
     parser.add_argument("--download-to", default="workspace/corpus_tar_demo_result.tar")
@@ -186,7 +182,6 @@ def main() -> None:
     submit_result = submit_cross_domain_dag(
         dag_definition,
         remote_grpc_target=args.root_target,
-        execution_node_id=dataset_specs[0]["connector_id"],
     )
 
     scheduled_dag_path = Path(args.dump_scheduled_dag).expanduser().resolve()

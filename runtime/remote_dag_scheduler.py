@@ -20,24 +20,22 @@ REMOTE_SUBDAG_SOURCE_BUNDLE = (
 
 @dataclass(frozen=True)
 class ScheduledDagPlan:
-    execution_node_id: str
     dag_definition: dict[str, Any]
-    remote_grpc_target: str = ""
+    remote_grpc_target: str
 
 
 @dataclass(frozen=True)
 class RemoteNodeResource:
-    node_id: str
+    remote_grpc_target: str
     cpu_cores: float
     available_memory_gb: float
     free_disk_gb: float
-    remote_grpc_target: str = ""
 
 
 def schedule_frontend_dag(
     dag_definition: dict[str, Any],
     *,
-    execution_node_id: str | None = None,
+    remote_grpc_target: str | None = None,
     random_seed: int | None = None,
     resource_resolver: Callable[[dict[str, Any]], RemoteNodeResource] | None = None,
 ) -> ScheduledDagPlan:
@@ -52,16 +50,28 @@ def schedule_frontend_dag(
     if not remote_sources:
         raise ValueError("dag contains no supported remote source nodes")
 
-    resolver = resource_resolver or _read_remote_node_resource
-    candidate_resources = [resolver(node) for node in remote_sources]
-    resource_by_node_id = {resource.node_id: resource for resource in candidate_resources}
-    chosen_node_id = execution_node_id or _choose_execution_node_id(
-        candidate_resources,
-        random_seed=random_seed,
-    )
+    root_target = remote_grpc_target.strip() if remote_grpc_target is not None else None
+    if root_target == "":
+        raise ValueError("remote_grpc_target must not be empty")
 
-    root_resource = resource_by_node_id.get(chosen_node_id)
-    root_target = root_resource.remote_grpc_target if root_resource else ""
+    resolver = resource_resolver or _read_remote_node_resource
+    source_targets: list[str] = []
+    candidates: dict[str, RemoteNodeResource] = {}
+    for source in remote_sources:
+        # An explicit root only needs the branch addresses, not resource scores.
+        if root_target is not None and not _is_corpus_source(source):
+            source_targets.append(_read_remote_grpc_target(source))
+            continue
+        resource = resolver(source)
+        target = resource.remote_grpc_target.strip()
+        if not target:
+            raise ValueError(f"missing remote_grpc_target for source {source['node_id']}")
+        source_targets.append(target)
+        candidates.setdefault(target, resource)
+
+    if root_target is None:
+        root_target = _choose_remote_grpc_target(list(candidates.values()), random_seed=random_seed)
+
     incoming: dict[str, set[str]] = {node["node_id"]: set() for node in nodes}
     outgoing: dict[str, set[str]] = {node["node_id"]: set() for node in nodes}
     for edge in edges:
@@ -76,9 +86,8 @@ def schedule_frontend_dag(
     added_edges: list[dict[str, Any]] = []
     added_bindings: list[dict[str, Any]] = []
 
-    for source, resource in zip(remote_sources, candidate_resources):
-        source_runtime_node_id = resource.node_id
-        if source_runtime_node_id == chosen_node_id:
+    for source, source_target in zip(remote_sources, source_targets):
+        if source_target == root_target:
             continue
 
         branch_node_ids = _collect_remote_branch(
@@ -93,12 +102,7 @@ def schedule_frontend_dag(
             branch_node_ids=branch_node_ids,
         )
         synthetic_node = _build_remote_subdag_source_node(
-            source_runtime_node_id=source_runtime_node_id,
-            source_remote_grpc_target=_require_remote_resource(
-                resource_by_node_id,
-                source_runtime_node_id,
-                node_name=str(source.get("node_name", source["node_id"])),
-            ).remote_grpc_target,
+            source_remote_grpc_target=source_target,
             subdag_definition=subdag,
             source_node=source,
         )
@@ -129,7 +133,7 @@ def schedule_frontend_dag(
                 )
 
     if not nodes_to_remove:
-        return ScheduledDagPlan(chosen_node_id, definition, root_target)
+        return ScheduledDagPlan(definition, root_target)
 
     definition["nodes"] = [
         node for node in nodes if node["node_id"] not in nodes_to_remove
@@ -147,7 +151,7 @@ def schedule_frontend_dag(
         and str(binding.get("to_node_id", "")) not in nodes_to_remove
     ] + added_bindings
 
-    return ScheduledDagPlan(chosen_node_id, definition, root_target)
+    return ScheduledDagPlan(definition, root_target)
 
 
 def _collect_remote_branch(
@@ -196,7 +200,6 @@ def _build_subdag(
 
 def _build_remote_subdag_source_node(
     *,
-    source_runtime_node_id: str,
     source_remote_grpc_target: str,
     subdag_definition: dict[str, Any],
     source_node: dict[str, Any],
@@ -237,6 +240,12 @@ def _manual_param(name: str, value: str) -> dict[str, Any]:
     }
 
 
+def _is_corpus_source(node: dict[str, Any]) -> bool:
+    skill = node.get("skill") or {}
+    return (skill.get("skill_id") == CORPUS_DATASET_SOURCE_BUNDLE
+            or skill.get("skill_name") == "corpus_dataset_source_stop")
+
+
 def _is_remote_source(node: dict[str, Any]) -> bool:
     skill = node.get("skill") or {}
     skill_id = str(skill.get("skill_id", "") or "")
@@ -244,26 +253,12 @@ def _is_remote_source(node: dict[str, Any]) -> bool:
     return (
         skill_id == REMOTE_SOURCE_BUNDLE
         or skill_name == "remote_source_stop"
-        or skill_id == CORPUS_DATASET_SOURCE_BUNDLE
-        or skill_name == "corpus_dataset_source_stop"
+        or _is_corpus_source(node)
     )
 
 
-def _require_remote_node_id(node: dict[str, Any]) -> str:
-    for param in node.get("input_params", []) or []:
-        if param.get("param_name") == "node_id":
-            value = str(param.get("param_value", "") or "").strip()
-            if value:
-                return value
-            break
-    raise ValueError(f"remote source node missing node_id param: {node.get('node_id')}")
-
-
 def _read_remote_node_resource(node: dict[str, Any]) -> RemoteNodeResource:
-    skill = node.get("skill") or {}
-    skill_id = str(skill.get("skill_id", "") or "")
-    skill_name = str(skill.get("skill_name", "") or "")
-    if skill_id == CORPUS_DATASET_SOURCE_BUNDLE or skill_name == "corpus_dataset_source_stop":
+    if _is_corpus_source(node):
         return _read_corpus_dataset_source_resource(node)
 
     params = node.get("input_params", []) or []
@@ -271,9 +266,7 @@ def _read_remote_node_resource(node: dict[str, Any]) -> RemoteNodeResource:
         str(param.get("param_name", "") or ""): param.get("param_value", "")
         for param in params
     }
-    node_id = _require_remote_node_id(node)
     return RemoteNodeResource(
-        node_id=node_id,
         cpu_cores=_read_numeric_param(values, "cpu_cores", legacy_keys=("cpu",)),
         available_memory_gb=_read_numeric_param(values, "available_memory_gb"),
         free_disk_gb=_read_numeric_param(
@@ -290,19 +283,12 @@ def _read_corpus_dataset_source_resource(node: dict[str, Any]) -> RemoteNodeReso
     from services.corpus_connector_service import get_dataset_connector_detail_with_resource
 
     resolved = get_dataset_connector_detail_with_resource(dataset_id)
-    connector = resolved.get("connector") or {}
     resource = resolved.get("resource") or {}
-    connector_id = str(resolved.get("dataset", {}).get("connectorId", "") or "").strip()
     remote_grpc_target = str(resolved.get("remote_grpc_target", "") or "").strip()
-    if not connector_id:
-        connector_id = str(connector.get("connectorId", "") or "").strip()
-    if not connector_id:
-        raise ValueError(f"dataset_id {dataset_id} does not resolve to a connectorId")
     if not remote_grpc_target:
         raise ValueError(f"dataset_id {dataset_id} does not resolve to a remote_grpc_target")
 
     return RemoteNodeResource(
-        node_id=connector_id,
         cpu_cores=float(resource.get("cpu_cores", 0.0) or 0.0),
         available_memory_gb=float(resource.get("available_memory_gb", 0.0) or 0.0),
         free_disk_gb=float(resource.get("free_disk_gb", 0.0) or 0.0),
@@ -327,9 +313,7 @@ def _read_remote_grpc_target(node: dict[str, Any]) -> str:
             if value:
                 return value
             break
-    # Backward compatibility for older DAG definitions that only carried
-    # node_id and implicitly reused it as the remote submission target.
-    return _require_remote_node_id(node)
+    raise ValueError(f"remote source node missing remote_grpc_target param: {node.get('node_id')}")
 
 
 def _read_numeric_param(
@@ -354,7 +338,7 @@ def _read_numeric_param(
     return 0.0
 
 
-def _choose_execution_node_id(
+def _choose_remote_grpc_target(
     resources: list[RemoteNodeResource],
     *,
     random_seed: int | None,
@@ -380,16 +364,4 @@ def _choose_execution_node_id(
             and item.free_disk_gb == best.free_disk_gb
         )
     ]
-    return random.Random(random_seed).choice(tied).node_id
-
-
-def _require_remote_resource(
-    resource_by_node_id: dict[str, RemoteNodeResource],
-    node_id: str,
-    *,
-    node_name: str,
-) -> RemoteNodeResource:
-    resource = resource_by_node_id.get(node_id)
-    if resource is None:
-        raise ValueError(f"remote source resource not found for node={node_name}, node_id={node_id}")
-    return resource
+    return random.Random(random_seed).choice(tied).remote_grpc_target.strip()
