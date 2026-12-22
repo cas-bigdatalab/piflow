@@ -149,12 +149,14 @@ def test_schedule_frontend_dag_rewrites_remote_branch_into_remote_subdag_source(
     assert params["remote_grpc_target"] == "10.0.0.2:50061"
     subdag = json.loads(params["subdag_definition_json"])
     subdag_node_ids = {node["node_id"] for node in subdag["nodes"]}
-    assert subdag_node_ids == {"B", "C"}
+    assert subdag_node_ids == {"B", "C", "file_save__C__output"}
+    assert json.loads(params["outport_list"]) == ["C__output"]
 
     bindings = plan.dag_definition["bindings"]
     assert any(
         binding["from_node_id"] == synthetic["node_id"]
         and binding["to_node_id"] == "D"
+        and binding["from_param_name"] == "C__output"
         and binding["to_param_name"] == "right"
         for binding in bindings
     )

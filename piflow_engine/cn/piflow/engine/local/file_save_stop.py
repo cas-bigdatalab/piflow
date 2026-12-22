@@ -15,15 +15,27 @@ from piflow_engine.cn.piflow.engine.local.constants import (
 )
 
 
+def result_save_node_id(port: str) -> str:
+    """Shared identity for a scheduled file output and its run record."""
+    if (not isinstance(port, str) or not port or port != port.strip()
+            or port in {".", ".."} or any(c in port for c in ("/", "\\", "\x00"))):
+        raise ValueError(f"invalid result_output_name: {port!r}")
+    node_id = f"file_save__{port}"
+    if len(node_id) > 128 or len(node_id.encode()) > 255:
+        raise ValueError(f"result save node id too long: {node_id}")
+    return node_id
+
+
 class FileSaveStop(ConfigurableStop):
     author_email = ""
-    description = "Save one input file to an absolute path."
+    description = "Save one input file to an explicit path or a named run output."
     inport_list = [DEFAULT_PORT]
     outport_list = [DEFAULT_PORT]
 
     def __init__(self) -> None:
         super().__init__()
         self.absolute_path = ""
+        self.result_output_name = ""
         self.overwrite = False
         self._workspace_root: Path | None = None
         self._user_id: str | None = None
@@ -39,14 +51,23 @@ class FileSaveStop(ConfigurableStop):
             raise TypeError("file save absolute_path must be a string")
 
         self.absolute_path = raw_path
+        self.result_output_name = properties.get("result_output_name", "")
+        if self.result_output_name:
+            result_save_node_id(self.result_output_name)
+            if self.absolute_path:
+                raise ValueError("specify only one of absolute_path and result_output_name")
         self.overwrite = _parse_bool(properties.get("overwrite", False))
 
     def initialize(self, ctx: ProcessContext) -> None:
-        if not self.absolute_path:
+        if not self.absolute_path and not self.result_output_name:
             raise ValueError("file save absolute_path must not be empty")
         workspace_root = ctx.get(RUNNER_CONTEXT_WORKSPACE_ROOT, None)
         if workspace_root:
             self._workspace_root = Path(str(workspace_root)).expanduser().resolve()
+        if self.result_output_name:
+            if self._workspace_root is None:
+                raise RuntimeError("workspace root is required for named file outputs")
+            return
         user_id = ctx.get(RUNNER_CONTEXT_USER_ID, None)
         if user_id:
             self._user_id = str(user_id).strip() or None
@@ -61,7 +82,16 @@ class FileSaveStop(ConfigurableStop):
         ctx: JobContext,
     ) -> None:
         source_path = self._read_input_file(inputs)
-        destination = self._resolve_destination()
+        if self.result_output_name:
+            if self._workspace_root is None:
+                raise RuntimeError("workspace root is not initialized")
+            run_id = ctx.get_process_context().get_process().pid()
+            directory = self._workspace_root / run_id / "output" / self.result_output_name
+            destination = directory / source_path.name
+            if destination.resolve() != destination:
+                raise ValueError("named file output cannot traverse symbolic links")
+        else:
+            destination = self._resolve_destination()
 
         if destination.exists() and not self.overwrite:
             raise FileExistsError(f"target file already exists: {destination}")

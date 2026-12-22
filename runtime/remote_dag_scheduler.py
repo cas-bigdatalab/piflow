@@ -6,7 +6,10 @@ import random
 from dataclasses import dataclass
 from typing import Any, Callable
 
+from piflow_engine.cn.piflow.engine.local.file_save_stop import result_save_node_id
 
+
+FILE_SAVE_BUNDLE = "piflow_engine.cn.piflow.engine.local.file_save_stop.FileSaveStop"
 REMOTE_SOURCE_BUNDLE = (
     "piflow_engine.cn.piflow.engine.local.remote_source_stop.RemoteSourceStop"
 )
@@ -101,11 +104,17 @@ def schedule_frontend_dag(
             definition=definition,
             branch_node_ids=branch_node_ids,
         )
+        outputs = _collect_subdag_outputs(subdag, bindings, branch_node_ids)
+        _append_output_file_save_stops(subdag, outputs)
         synthetic_node = _build_remote_subdag_source_node(
+            outports=list(outputs.values()),
             source_remote_grpc_target=source_target,
             subdag_definition=subdag,
             source_node=source,
         )
+        synthetic_id = synthetic_node["node_id"]
+        if synthetic_id in incoming or len(synthetic_id) > 128:
+            raise ValueError(f"conflicting or oversized remote source id: {synthetic_id}")
         added_nodes.append(synthetic_node)
 
         for binding in bindings:
@@ -117,13 +126,17 @@ def schedule_frontend_dag(
                         **binding,
                         "binding_id": f"binding-{synthetic_node['node_id']}-{to_node_id}-{binding.get('to_param_name', 'input')}",
                         "from_node_id": synthetic_node["node_id"],
-                        "from_param_name": "output",
+                        "from_param_name": outputs[_binding_source(binding)],
                     }
                 )
+        connected: set[str] = set()
         for edge in edges:
             from_node_id = str(edge.get("from_node_id", ""))
             to_node_id = str(edge.get("to_node_id", ""))
             if from_node_id in branch_node_ids and to_node_id not in branch_node_ids:
+                if to_node_id in connected:
+                    continue
+                connected.add(to_node_id)
                 added_edges.append(
                     {
                         **edge,
@@ -198,13 +211,76 @@ def _build_subdag(
     return subdag
 
 
+def _binding_source(binding: dict[str, Any]) -> tuple[str, str]:
+    return str(binding["from_node_id"]), str(binding.get("from_param_name") or "output")
+
+
+def _collect_subdag_outputs(
+    subdag: dict[str, Any],
+    bindings: list[dict[str, Any]],
+    branch: set[str],
+) -> dict[tuple[str, str], str]:
+    # A port feeding both local and external consumers must still be exported.
+    consumed = {_binding_source(b) for b in subdag["bindings"]}
+    outputs = {}
+    for binding in bindings:
+        if binding["from_node_id"] in branch and binding["to_node_id"] not in branch:
+            node_id, port = _binding_source(binding)
+            outputs[node_id, port] = f"{node_id}__{port}"
+
+    for node in subdag["nodes"]:
+        node_id = node["node_id"]
+        params = node.get("output_params", node.get("out_params")) or []
+        for param in params:
+            port = param.get("param_name")
+            kind = str(param.get("param_type") or "file").lower()
+            is_file = kind in {"file", "file_artifact", "fileartifact"} or kind.endswith("_file")
+            if port and is_file and (node_id, port) not in consumed:
+                outputs[node_id, port] = f"{node_id}__{port}"
+    return outputs
+
+
+def _append_output_file_save_stops(
+    subdag: dict[str, Any], outputs: dict[tuple[str, str], str],
+) -> None:
+    node_ids = {node["node_id"] for node in subdag["nodes"]}
+    for (node_id, port), name in outputs.items():
+        save_id = result_save_node_id(name)
+        if save_id in node_ids:
+            raise ValueError(f"duplicate result save node id: {save_id}")
+        node_ids.add(save_id)
+        subdag["nodes"].append({
+            "node_id": save_id,
+            "node_name": save_id,
+            "node_type": "sink_stop",
+            "skill": {"skill_id": FILE_SAVE_BUNDLE, "skill_name": "file_save_stop", "version": "1.0.0"},
+            "input_params": [_manual_param("result_output_name", name)],
+            "out_params": [{"param_name": "output", "param_type": "file_artifact"}],
+        })
+        endpoints = {"from_node_id": node_id, "to_node_id": save_id}
+        subdag["edges"].append({**endpoints, "edge_id": f"edge-{save_id}"})
+        subdag["bindings"].append({
+            **endpoints,
+            "binding_id": f"binding-{save_id}",
+            "from_param_name": port,
+            "to_param_name": "output",
+        })
+
+
 def _build_remote_subdag_source_node(
     *,
+    outports: list[str],
     source_remote_grpc_target: str,
     subdag_definition: dict[str, Any],
     source_node: dict[str, Any],
 ) -> dict[str, Any]:
     source_node_id = str(source_node["node_id"])
+    inputs = [
+        _manual_param("remote_grpc_target", source_remote_grpc_target),
+        _manual_param("subdag_definition_json", json.dumps(subdag_definition, ensure_ascii=False)),
+    ]
+    if outports:
+        inputs.append(_manual_param("outport_list", json.dumps(outports, ensure_ascii=False)))
     return {
         "node_id": f"remote-subdag-source-{source_node_id}",
         "node_name": f"Remote subdag source for {source_node.get('node_name', source_node_id)}",
@@ -216,15 +292,10 @@ def _build_remote_subdag_source_node(
             "skill_name": "remoteSubDagSourceNode",
             "version": "1.0.0",
         },
-        "input_params": [
-            _manual_param("remote_grpc_target", source_remote_grpc_target),
-            _manual_param("subdag_definition_json", json.dumps(subdag_definition, ensure_ascii=False)),
-        ],
+        "input_params": inputs,
         "out_params": [
-            {
-                "param_name": "output",
-                "param_type": "file_artifact",
-            }
+            {"param_name": port, "param_type": "file_artifact"}
+            for port in outports or ["output"]
         ],
     }
 

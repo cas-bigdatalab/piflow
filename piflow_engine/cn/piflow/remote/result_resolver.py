@@ -9,6 +9,7 @@ from contextlib import closing
 from dataclasses import dataclass
 from pathlib import Path
 
+from piflow_engine.cn.piflow.engine.local.file_save_stop import result_save_node_id
 from piflow_engine.cn.piflow.runtime.logging import get_logger
 from piflow_engine.cn.piflow.runtime.run_status import RunStatus
 
@@ -83,9 +84,17 @@ class ResultResolver:
             result_node_id or "<default>",
             result_output_name or "<default>",
         )
+        # A named DAG output uses the save job's final path, not its workspace.
+        named_output = not result_node_id and bool(result_output_name)
+        lookup_id = result_node_id
+        if named_output:
+            try:
+                lookup_id = result_save_node_id(result_output_name)
+            except ValueError as exc:
+                raise RemoteExecutionError("INVALID_ARGUMENT", str(exc)) from exc
         row = self._find_result_row(
             run_id=run_id,
-            result_node_id=result_node_id,
+            result_node_id=lookup_id,
         )
         if row is None:
             self._raise_missing_result(
@@ -99,6 +108,12 @@ class ResultResolver:
             raise RemoteExecutionError(
                 "RUN_NOT_FINISHED",
                 f"run {run_id} is not finished successfully: {status}",
+            )
+
+        if named_output and row.get("stop_status") != RunStatus.SUCCESS:
+            raise RemoteExecutionError(
+                "RESULT_NOT_FOUND",
+                f"output {result_output_name} was not saved successfully for run {run_id}",
             )
 
         if result_node_id:
@@ -135,7 +150,7 @@ class ResultResolver:
                 f"{result_output_name or '<default>'}: {path}",
             )
 
-        if path.is_dir():
+        if path.is_dir() and not named_output:
             stop_workspace_path = str(row.get("stop_workspace_path") or "").strip()
             archive_root = (
                 Path(stop_workspace_path).expanduser().resolve()

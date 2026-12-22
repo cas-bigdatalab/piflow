@@ -55,7 +55,7 @@ class RemoteSubDagSourceStop(ConfigurableStop):
     author_email = ""
     description = (
         "Scheduler-internal synthetic source stop that submits a remote sub-DAG "
-        "and exposes its default final result as a FileArtifact."
+        "and exposes its results as file artifacts."
     )
     inport_list: list[str] = []
     outport_list = [OUTPUT_PORT]
@@ -65,6 +65,7 @@ class RemoteSubDagSourceStop(ConfigurableStop):
 
     def __init__(self) -> None:
         super().__init__()
+        self._named_outputs = False
         self.remote_grpc_target = ""
         self.subdag_definition_json = ""
         self.rpc_timeout_seconds = DEFAULT_RPC_TIMEOUT_SECONDS
@@ -82,6 +83,15 @@ class RemoteSubDagSourceStop(ConfigurableStop):
             properties.get("subdag_definition_json", ""),
             name="subdag_definition_json",
         )
+        self._named_outputs = "outport_list" in properties
+        ports = properties.get("outport_list", [OUTPUT_PORT])
+        if isinstance(ports, str):
+            ports = json.loads(ports)
+        if not isinstance(ports, list) or not ports or any(
+            not isinstance(port, str) or not port or port.strip() != port for port in ports
+        ):
+            raise ValueError("outport_list must be a non-empty list of port names")
+        self.outport_list = list(dict.fromkeys(ports))
         for name in (
             "rpc_timeout_seconds", "download_timeout_seconds",
             "wait_timeout_seconds", "poll_interval_seconds",
@@ -106,22 +116,18 @@ class RemoteSubDagSourceStop(ConfigurableStop):
             submit_resp = client.submit_remote_subdag(self.subdag_definition_json)
             run_id = str(submit_resp.run_id)
             self._wait_for_success(client, run_id)
-            meta = client.get_run_result_meta(
-                run_id=run_id,
-                result_node_id="",
-                result_output_name="",
-            )
-            target_path = self._prepare_output_path(ctx, meta.file_name or "remote_result.bin")
-            local_path = client.download_result(
-                run_id=run_id,
-                result_node_id="",
-                result_output_name="",
-                target_path=target_path,
-            )
+            for port in self.outport_list:
+                request = {
+                    "run_id": run_id,
+                    "result_node_id": "",
+                    "result_output_name": port if self._named_outputs else "",
+                }
+                meta = client.get_run_result_meta(**request)
+                target_path = self._prepare_output_path(ctx, meta.file_name or "remote_result.bin")
+                local_path = client.download_result(**request, target_path=target_path)
+                outputs.write(FileArtifact(path=str(local_path)), port)
         finally:
             client.close()
-
-        outputs.write(FileArtifact(path=str(local_path)), OUTPUT_PORT)
 
     def _create_client(self) -> RemoteExecutionGateway:
         factory = getattr(self, "client_factory", None)
