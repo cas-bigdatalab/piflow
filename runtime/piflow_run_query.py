@@ -434,6 +434,7 @@ def list_piflow_processes(
     page: int = 1,
     page_size: int = 20,
     status: str | None = None,
+    run_type: str | None = None,
     dag_task_id: str | None = None,
     running_only: bool | None = None,
     keyword: str | None = None,
@@ -463,6 +464,10 @@ def list_piflow_processes(
             if status:
                 conditions.append("fr.status = %s")
                 params.append(status)
+
+            if run_type:
+                conditions.append("fr.run_type = %s")
+                params.append(run_type)
 
             if running_only:
                 conditions.append("fr.finished_at IS NULL")
