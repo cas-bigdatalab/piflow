@@ -21,6 +21,9 @@ _USER_COLUMNS = """
     closed_at,
     password_changed_at,
     token_version,
+    agreement_version,
+    agreed_at,
+    remark,
     is_deleted,
     create_time,
     update_time
