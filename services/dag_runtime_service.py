@@ -318,13 +318,47 @@ def run_dag_task(
     if definition_json is None:
         raise ValueError(f"dag definition not found: {dag_task_id}")
 
-    process = submit_chemical_dag(
-        definition_json=definition_json,
-        run_type="SINGLE",
-        workspace_root=workspace_root,
-        user_id=create_user_id,
-        python_home=python_home,
+    from runtime.remote_dag_scheduler import _is_remote_source
+    from chemical.piflow_adapter import _default_config_path
+    from chemical.config import load_chemical_config
+
+    config = load_chemical_config(_default_config_path())
+
+    submit_options = {
+        "run_type": "SINGLE",
+        "workspace_root": workspace_root,
+        "user_id": create_user_id,
+        "python_home": python_home,
+    }
+    if any(_is_remote_source(node) for node in definition_json.get("nodes", [])):
+        from runtime.distributed_dag_submitter import submit_cross_domain_dag
+
+        result = submit_cross_domain_dag(
+            definition_json,
+            remote_grpc_target=f"{config.main_node.ip}:{config.main_node.port}",
+            workspace_root=workspace_root,
+            user_id=create_user_id,
+            python_home=python_home,
+        )
+        return {
+            "dag_task_id": dag_task_id,
+            "process_id": result.process_id,
+            "status": result.status,
+        }
+
+    # Route using the configured node list. Database-backed software inventory
+    # is only consulted when chemical mode is actually selected.
+    from runtime.piflow_adapter import submit_frontend_dag
+
+    main_address = f"{config.main_node.ip}:{config.main_node.port}"
+    is_single_main_node = (
+        len(config.nodes) == 1
+        and f"{config.nodes[0].ip}:{config.nodes[0].port}" == main_address
     )
+    if is_single_main_node:
+        process = submit_frontend_dag(definition_json=definition_json, **submit_options)
+    else:
+        process = submit_chemical_dag(definition_json=definition_json, **submit_options)
 
     return {
         "dag_task_id": dag_task_id,

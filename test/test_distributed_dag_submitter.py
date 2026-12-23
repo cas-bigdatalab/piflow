@@ -23,8 +23,9 @@ class _FakeRemoteExecutionClient:
         type(self).last_target = target
         type(self).closed = False
 
-    def submit_remote_root_dag(self, dag_definition_json: str):
+    def submit_remote_root_dag(self, dag_definition_json: str, *, snapshot_definition_json=""):
         type(self).last_payload = json.loads(dag_definition_json)
+        type(self).last_snapshot = json.loads(snapshot_definition_json) if snapshot_definition_json else None
         return _FakeSubmitResponse("remote-process-1", "SUBMITTED")
 
     def close(self) -> None:
@@ -48,6 +49,8 @@ def test_submit_cross_domain_dag_schedules_and_submits_remotely(monkeypatch):
         class _Plan:
             remote_grpc_target = "192.168.1.20:50061"
             dag_definition = scheduled_definition
+            physical_dag_definition = scheduled_definition
+            logical_dag_definition = {"task": {"dag_task_id": "dag-1"}, "nodes": [], "edges": [], "bindings": []}
 
         return _Plan()
 
@@ -72,6 +75,7 @@ def test_submit_cross_domain_dag_schedules_and_submits_remotely(monkeypatch):
     assert result.dag_definition == scheduled_definition
     assert _FakeRemoteExecutionClient.last_target == "192.168.1.20:50061"
     assert _FakeRemoteExecutionClient.last_payload == scheduled_definition
+    assert result.logical_dag_definition == _FakeRemoteExecutionClient.last_snapshot
     assert _FakeRemoteExecutionClient.closed is True
 
 
@@ -143,7 +147,7 @@ def test_client_is_closed_on_remote_timeout(monkeypatch, operation):
                 raise TimeoutError("resource query timed out")
             return SimpleNamespace(cpu_cores=2, available_memory_gb=4, free_disk_gb=10)
 
-        def submit_remote_root_dag(self, dag_definition_json):
+        def submit_remote_root_dag(self, dag_definition_json, *, snapshot_definition_json=""):
             raise TimeoutError("submission timed out")
 
     monkeypatch.setattr("runtime.distributed_dag_submitter.create_remote_execution_client", Client)

@@ -23,8 +23,14 @@ REMOTE_SUBDAG_SOURCE_BUNDLE = (
 
 @dataclass(frozen=True)
 class ScheduledDagPlan:
-    dag_definition: dict[str, Any]
+    logical_dag_definition: dict[str, Any]
+    physical_dag_definition: dict[str, Any]
     remote_grpc_target: str
+
+    @property
+    def dag_definition(self) -> dict[str, Any]:
+        """Backward-compatible alias for the submitted physical DAG."""
+        return self.physical_dag_definition
 
 
 @dataclass(frozen=True)
@@ -42,6 +48,7 @@ def schedule_frontend_dag(
     random_seed: int | None = None,
     resource_resolver: Callable[[dict[str, Any]], RemoteNodeResource] | None = None,
 ) -> ScheduledDagPlan:
+    logical_definition = copy.deepcopy(dag_definition)
     definition = copy.deepcopy(dag_definition)
     nodes = definition.get("nodes", []) or []
     edges = definition.get("edges", []) or []
@@ -75,6 +82,10 @@ def schedule_frontend_dag(
     if root_target is None:
         root_target = _choose_remote_grpc_target(list(candidates.values()), random_seed=random_seed)
 
+    execution_server_by_node = {
+        str(node["node_id"]): root_target for node in nodes if node.get("node_id")
+    }
+
     incoming: dict[str, set[str]] = {node["node_id"]: set() for node in nodes}
     outgoing: dict[str, set[str]] = {node["node_id"]: set() for node in nodes}
     for edge in edges:
@@ -98,6 +109,13 @@ def schedule_frontend_dag(
             incoming=incoming,
             outgoing=outgoing,
         )
+        for node_id in branch_node_ids:
+            existing_target = execution_server_by_node.get(node_id)
+            if existing_target != root_target and existing_target != source_target:
+                raise ValueError(
+                    f"node {node_id} was assigned to multiple execution targets"
+                )
+            execution_server_by_node[node_id] = source_target
         nodes_to_remove.update(branch_node_ids)
 
         subdag = _build_subdag(
@@ -145,8 +163,13 @@ def schedule_frontend_dag(
                     }
                 )
 
+    for node in logical_definition.get("nodes", []):
+        node_id = str(node.get("node_id", ""))
+        if node_id in execution_server_by_node:
+            node["execution_server"] = execution_server_by_node[node_id]
+
     if not nodes_to_remove:
-        return ScheduledDagPlan(definition, root_target)
+        return ScheduledDagPlan(logical_definition, definition, root_target)
 
     definition["nodes"] = [
         node for node in nodes if node["node_id"] not in nodes_to_remove
@@ -164,7 +187,7 @@ def schedule_frontend_dag(
         and str(binding.get("to_node_id", "")) not in nodes_to_remove
     ] + added_bindings
 
-    return ScheduledDagPlan(definition, root_target)
+    return ScheduledDagPlan(logical_definition, definition, root_target)
 
 
 def _collect_remote_branch(

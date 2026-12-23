@@ -21,6 +21,7 @@ class CrossDomainSubmitResult:
     status: str
     remote_grpc_target: str
     dag_definition: dict[str, Any]
+    logical_dag_definition: dict[str, Any]
 
 
 def create_remote_execution_client(remote_grpc_target: str):
@@ -57,7 +58,10 @@ def submit_cross_domain_dag(
     client = create_remote_execution_client(remote_target)
     try:
         response = client.submit_remote_root_dag(
-            json.dumps(plan.dag_definition, ensure_ascii=False)
+            json.dumps(plan.physical_dag_definition, ensure_ascii=False),
+            snapshot_definition_json=json.dumps(
+                plan.logical_dag_definition, ensure_ascii=False
+            ),
         )
     finally:
         client.close()
@@ -66,7 +70,8 @@ def submit_cross_domain_dag(
         process_id=str(response.run_id),
         status=str(response.status),
         remote_grpc_target=remote_target,
-        dag_definition=plan.dag_definition,
+        dag_definition=plan.physical_dag_definition,
+        logical_dag_definition=plan.logical_dag_definition,
     )
 
 

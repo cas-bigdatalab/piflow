@@ -15,9 +15,11 @@ class _FakeFacade:
     def __init__(self, result_file: Path, workspace_root: Path):
         self.result_file = result_file
         self._workspace_root = str(workspace_root)
+        self.snapshot_definition_json = ""
 
-    def submit_dag(self, dag_definition_json: str):
+    def submit_dag(self, dag_definition_json: str, *, snapshot_definition_json: str = ""):
         assert dag_definition_json == '{"nodes":[]}'
+        self.snapshot_definition_json = snapshot_definition_json
         return "process-1", "SUBMITTED"
 
     def get_run_status(self, run_id: str):
@@ -60,17 +62,18 @@ def grpc_target(tmp_path: Path):
     workspace_root.mkdir(parents=True, exist_ok=True)
     result_file.write_text("hello remote execution", encoding="utf-8")
 
-    server = create_server(facade=_FakeFacade(result_file, workspace_root))
+    facade = _FakeFacade(result_file, workspace_root)
+    server = create_server(facade=facade)
     port = server.add_insecure_port("127.0.0.1:0")
     server.start()
     try:
-        yield f"127.0.0.1:{port}", result_file
+        yield f"127.0.0.1:{port}", result_file, facade
     finally:
         server.stop(grace=None)
 
 
 def test_remote_execution_client_roundtrip(grpc_target, tmp_path: Path):
-    target, result_file = grpc_target
+    target, result_file, facade = grpc_target
     client = RemoteExecutionClient(target)
     try:
         submit_resp = client.submit_remote_subdag('{"nodes":[]}')
@@ -80,6 +83,12 @@ def test_remote_execution_client_roundtrip(grpc_target, tmp_path: Path):
         root_submit_resp = client.submit_remote_root_dag('{"nodes":[]}')
         assert root_submit_resp.run_id == "process-1"
         assert root_submit_resp.status == "SUBMITTED"
+
+        snapshot = '{"nodes":[{"node_id":"A","execution_server":"main:50061"}]}'
+        client.submit_remote_root_dag(
+            '{"nodes":[]}', snapshot_definition_json=snapshot
+        )
+        assert facade.snapshot_definition_json == snapshot
 
         status_resp = client.get_run_status("process-1")
         assert status_resp.status == "SUCCESS"
@@ -111,7 +120,7 @@ def test_remote_execution_client_roundtrip(grpc_target, tmp_path: Path):
 
 
 def test_remote_execution_server_maps_not_found(grpc_target):
-    target, _ = grpc_target
+    target, _, _ = grpc_target
     client = RemoteExecutionClient(target)
     try:
         with pytest.raises(grpc.RpcError) as exc_info:
@@ -127,7 +136,7 @@ def test_remote_execution_server_maps_not_found(grpc_target):
 
 
 def test_remote_execution_client_downloads_file(grpc_target, tmp_path: Path):
-    target, _ = grpc_target
+    target, _, _ = grpc_target
     remote_file = tmp_path / "workspace" / "remote_dir" / "nested" / "remote.txt"
     remote_file.parent.mkdir(parents=True, exist_ok=True)
     remote_file.write_text("remote file content", encoding="utf-8")
@@ -147,7 +156,7 @@ def test_remote_execution_client_downloads_file(grpc_target, tmp_path: Path):
 
 
 def test_remote_execution_client_downloads_file_outside_workspace_rejected(grpc_target, tmp_path: Path):
-    target, _ = grpc_target
+    target, _, _ = grpc_target
     remote_file = tmp_path / "outside.txt"
     remote_file.write_text("nope", encoding="utf-8")
 

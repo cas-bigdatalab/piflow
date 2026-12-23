@@ -49,7 +49,12 @@ class RemoteExecutionFacade:
         self._python_home = python_home
         self._result_resolver = result_resolver or ResultResolver()
 
-    def submit_dag(self, dag_definition_json: str) -> tuple[str, str]:
+    def submit_dag(
+        self,
+        dag_definition_json: str,
+        *,
+        snapshot_definition_json: str = "",
+    ) -> tuple[str, str]:
         try:
             definition = json.loads(dag_definition_json)
         except json.JSONDecodeError as exc:
@@ -58,9 +63,23 @@ class RemoteExecutionFacade:
         if not isinstance(definition, dict):
             raise RemoteExecutionError("INVALID_ARGUMENT", "dag_definition_json must decode to a json object")
 
+        snapshot_definition = None
+        if snapshot_definition_json:
+            try:
+                snapshot_definition = json.loads(snapshot_definition_json)
+            except json.JSONDecodeError as exc:
+                raise RemoteExecutionError(
+                    "INVALID_ARGUMENT", "snapshot_definition_json must be valid json"
+                ) from exc
+            if not isinstance(snapshot_definition, dict):
+                raise RemoteExecutionError(
+                    "INVALID_ARGUMENT", "snapshot_definition_json must decode to a json object"
+                )
+
         try:
             process = submit_frontend_dag(
                 definition_json=definition,
+                snapshot_definition=snapshot_definition,
                 workspace_root=self._workspace_root,
                 user_id=self._user_id,
                 python_home=self._python_home,

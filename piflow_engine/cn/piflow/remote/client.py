@@ -46,7 +46,12 @@ class RemoteExecutionClient:
             submission_kind="subdag",
         )
 
-    def submit_remote_root_dag(self, dag_definition_json: str) -> remote_execution_pb2.SubmitDagResponse:
+    def submit_remote_root_dag(
+        self,
+        dag_definition_json: str,
+        *,
+        snapshot_definition_json: str = "",
+    ) -> remote_execution_pb2.SubmitDagResponse:
         # Used when the scheduled root DAG should execute on a remote primary
         # node. Node selection and DAG rewriting should already be completed
         # before this call, so this method only performs remote submission.
@@ -55,6 +60,7 @@ class RemoteExecutionClient:
         return self._submit_remote_dag(
             dag_definition_json,
             submission_kind="root_dag",
+            snapshot_definition_json=snapshot_definition_json,
         )
 
     def submit_dag(self, dag_definition_json: str) -> remote_execution_pb2.SubmitDagResponse:
@@ -68,18 +74,19 @@ class RemoteExecutionClient:
         dag_definition_json: str,
         *,
         submission_kind: Literal["generic", "subdag", "root_dag"],
+        snapshot_definition_json: str = "",
     ) -> remote_execution_pb2.SubmitDagResponse:
-        # The current RPC contract only accepts a raw DAG JSON payload, so all
-        # submission kinds share the same transport today. Keep the semantic
-        # entry points separate so we can later add kind-specific validation,
-        # routing, telemetry, or richer async root-run handling without
-        # changing callers.
+        # Keep the semantic submission entry points separate while sharing the
+        # same RPC transport and optional run-history snapshot payload.
         parsed = json.loads(dag_definition_json)
         if not isinstance(parsed, dict):
             raise ValueError("dag_definition_json must decode to a json object")
 
         return self._stub.SubmitDag(
-            remote_execution_pb2.SubmitDagRequest(dag_definition_json=dag_definition_json),
+            remote_execution_pb2.SubmitDagRequest(
+                dag_definition_json=dag_definition_json,
+                snapshot_definition_json=snapshot_definition_json,
+            ),
             timeout=self._rpc_timeout_seconds,
         )
 

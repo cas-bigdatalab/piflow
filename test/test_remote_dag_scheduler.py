@@ -130,6 +130,8 @@ def test_schedule_frontend_dag_rewrites_remote_branch_into_remote_subdag_source(
     plan = schedule_frontend_dag(dag_definition, remote_grpc_target="10.0.0.1:50061")
 
     assert plan.remote_grpc_target == "10.0.0.1:50061"
+    assert plan.physical_dag_definition == plan.dag_definition
+    assert plan.logical_dag_definition["nodes"][0]["execution_server"] == "10.0.0.1:50061"
     node_ids = {node["node_id"] for node in plan.dag_definition["nodes"]}
     assert "A" in node_ids
     assert "D" in node_ids
@@ -150,6 +152,16 @@ def test_schedule_frontend_dag_rewrites_remote_branch_into_remote_subdag_source(
     subdag = json.loads(params["subdag_definition_json"])
     subdag_node_ids = {node["node_id"] for node in subdag["nodes"]}
     assert subdag_node_ids == {"B", "C", "file_save__C__output"}
+    logical_addresses = {
+        node["node_id"]: node["execution_server"]
+        for node in plan.logical_dag_definition["nodes"]
+    }
+    assert logical_addresses == {
+        "A": "10.0.0.1:50061",
+        "B": "10.0.0.2:50061",
+        "C": "10.0.0.2:50061",
+        "D": "10.0.0.1:50061",
+    }
     assert json.loads(params["outport_list"]) == ["C__output"]
 
     bindings = plan.dag_definition["bindings"]

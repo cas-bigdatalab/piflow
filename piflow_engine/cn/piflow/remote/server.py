@@ -51,7 +51,14 @@ class RemoteExecutionService(remote_execution_pb2_grpc.RemoteExecutionServiceSer
     def SubmitDag(self, request, context):
         try:
             logger.info("SubmitDag request received")
-            run_id, status = self._facade.submit_dag(request.dag_definition_json)
+            snapshot_definition_json = getattr(request, "snapshot_definition_json", "")
+            if snapshot_definition_json:
+                run_id, status = self._facade.submit_dag(
+                    request.dag_definition_json,
+                    snapshot_definition_json=snapshot_definition_json,
+                )
+            else:
+                run_id, status = self._facade.submit_dag(request.dag_definition_json)
             logger.info("SubmitDag completed: run_id=%s status=%s", run_id, status)
             return remote_execution_pb2.SubmitDagResponse(
                 run_id=run_id,

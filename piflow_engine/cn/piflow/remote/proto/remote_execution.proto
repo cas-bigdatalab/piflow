@@ -13,6 +13,7 @@ service RemoteExecutionService {
 
 message SubmitDagRequest {
   string dag_definition_json = 1;
+  string snapshot_definition_json = 2;
 }
 
 message SubmitDagResponse {
