@@ -68,6 +68,7 @@ class RemoteSubDagSourceStop(ConfigurableStop):
         self._named_outputs = False
         self.remote_grpc_target = ""
         self.subdag_definition_json = ""
+        self.logical_stop_uuids: list[str] = []
         self.rpc_timeout_seconds = DEFAULT_RPC_TIMEOUT_SECONDS
         self.download_timeout_seconds = DEFAULT_DOWNLOAD_TIMEOUT_SECONDS
         self.wait_timeout_seconds = DEFAULT_SUBDAG_WAIT_TIMEOUT_SECONDS
@@ -84,6 +85,12 @@ class RemoteSubDagSourceStop(ConfigurableStop):
             name="subdag_definition_json",
         )
         self._named_outputs = "outport_list" in properties
+        raw_stop_ids = properties.get("logical_stop_uuids", "[]")
+        if isinstance(raw_stop_ids, str):
+            raw_stop_ids = json.loads(raw_stop_ids)
+        if not isinstance(raw_stop_ids, list) or any(not isinstance(item, str) for item in raw_stop_ids):
+            raise ValueError("logical_stop_uuids must be a list of strings")
+        self.logical_stop_uuids = list(dict.fromkeys(raw_stop_ids))
         ports = properties.get("outport_list", [OUTPUT_PORT])
         if isinstance(ports, str):
             ports = json.loads(ports)
@@ -115,6 +122,18 @@ class RemoteSubDagSourceStop(ConfigurableStop):
         try:
             submit_resp = client.submit_remote_subdag(self.subdag_definition_json)
             run_id = str(submit_resp.run_id)
+            parent_run_id = str(ctx.get_process_context().get_process().pid())
+            parent_stop_uuid = str(getattr(self, "piflow_stop_uuid", ""))
+            if parent_stop_uuid and self.logical_stop_uuids:
+                from runtime.cross_domain_run_store import register_cross_domain_subdag
+
+                register_cross_domain_subdag(
+                    parent_remote_run_id=parent_run_id,
+                    parent_stop_uuid=parent_stop_uuid,
+                    child_remote_run_id=run_id,
+                    remote_grpc_target=self.remote_grpc_target,
+                    logical_stop_uuids=self.logical_stop_uuids,
+                )
             self._wait_for_success(client, run_id)
             for port in self.outport_list:
                 request = {

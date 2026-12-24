@@ -8,6 +8,7 @@ from security.auth_dependency import get_current_user
 from services.dag_runtime_service import (
     get_dag_task_identity_by_process_id,
     get_dag_run_detail,
+    get_cross_domain_run_status,
     get_dag_run_definition_snapshot,
     create_dag_run_output_archive,
     get_dag_run_executions,
@@ -26,6 +27,27 @@ from services.piflow_batch_service import get_batch_dag_status, submit_batch_dag
 from schemas.dag.batch_runtime_schema import BatchDagSubmitRequest
 
 router = APIRouter(tags=["DAG Runtime"])
+
+
+@router.get("/dag/runtime/cross-domain/execution/status")
+async def get_cross_domain_execution_status_api(
+    process_id: str,
+    current_user=Depends(get_current_user),
+):
+    try:
+        result = get_cross_domain_run_status(process_id=process_id)
+        if result is None:
+            raise HTTPException(status_code=404, detail=f"cross-domain run not found: {process_id}")
+        if not is_dag_task_owned_by_user(
+            dag_task_id=result.get("dag_task_id") or "",
+            user_id=current_user["user_id"],
+        ):
+            raise HTTPException(status_code=403, detail="no permission to access this dag run")
+        return {"message": "success", "result": result, "code": 200}
+    except HTTPException:
+        raise
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=str(exc))
 
 
 @router.post("/dag/runtime/batch/run")

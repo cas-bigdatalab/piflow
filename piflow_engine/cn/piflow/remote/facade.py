@@ -12,7 +12,11 @@ from typing import BinaryIO
 
 from infra.config_loader import resolve_workspace_root
 from runtime.piflow_adapter import submit_frontend_dag
-from runtime.piflow_run_query import get_piflow_run_progress
+from runtime.piflow_run_query import (
+    get_piflow_run_detail,
+    get_piflow_run_progress,
+    get_piflow_run_definition_snapshot,
+)
 
 from .result_resolver import RemoteExecutionError, ResultMeta, ResultResolver
 
@@ -106,6 +110,121 @@ class RemoteExecutionFacade:
             str(result.get("status") or ""),
             str(result.get("error_message") or ""),
         )
+
+    def get_run_status_detail(self, run_id: str) -> dict:
+        """Return logical stop statuses, aggregating registered child sub-DAGs."""
+        summary = get_piflow_run_progress(run_id)
+        detail = get_piflow_run_detail(run_id)
+        if summary is None or detail is None:
+            raise RemoteExecutionError("RUN_NOT_FOUND", f"run not found: {run_id}")
+
+        snapshot = get_piflow_run_definition_snapshot(run_id) or {}
+        definition = snapshot.get("definition_json") or {}
+        logical_nodes = {
+            str(node.get("node_id")): node
+            for node in definition.get("nodes", [])
+            if isinstance(node, dict) and node.get("node_id")
+            and not _is_internal_status_node(node)
+        }
+        children = _load_child_subdags(run_id)
+
+        statuses: dict[str, dict] = {}
+        for stop in detail.get("stops", []):
+            stop_uuid = str(stop.get("stop_uuid") or "")
+            if not stop_uuid or _is_internal_stop(stop_uuid, stop.get("bundle")):
+                continue
+            if logical_nodes and stop_uuid not in logical_nodes:
+                continue
+            node = logical_nodes.get(stop_uuid, {})
+            statuses[stop_uuid] = _serialize_stop_status(
+                stop, str(node.get("execution_server") or "")
+            )
+
+        for child in children:
+            target = str(child["remote_grpc_target"])
+            client = self._create_status_client(target)
+            try:
+                response = client.get_run_status(str(child["child_remote_run_id"]))
+            finally:
+                client.close()
+            allowed = set(child.get("logical_stop_uuids") or [])
+            for remote_stop in response.stops:
+                stop_uuid = str(remote_stop.stop_uuid)
+                if allowed and stop_uuid not in allowed:
+                    continue
+                statuses[stop_uuid] = {
+                    "stop_uuid": stop_uuid,
+                    "job_id": str(remote_stop.job_id),
+                    "status": str(remote_stop.status),
+                    "progress": float(remote_stop.progress),
+                    "error_message": str(remote_stop.error_message),
+                    "execution_server": target,
+                    "started_at": str(remote_stop.started_at),
+                    "finished_at": str(remote_stop.finished_at),
+                }
+
+        ordered_ids = list(logical_nodes) or list(statuses)
+        stops = [statuses[node_id] for node_id in ordered_ids if node_id in statuses]
+        if not logical_nodes:
+            stops.extend(value for key, value in statuses.items() if key not in ordered_ids)
+        completed = sum(stop["status"] in {"SUCCESS", "FAILED", "SKIPPED", "CANCELLED"} for stop in stops)
+        progress = completed / len(ordered_ids) if ordered_ids else float(summary.get("progress") or 0)
+        return {
+            "run_id": run_id,
+            "status": str(summary.get("status") or ""),
+            "message": str(summary.get("error_message") or ""),
+            "progress": progress,
+            "stops": stops,
+        }
+
+    @staticmethod
+    def _create_status_client(target: str):
+        from .client import RemoteExecutionClient
+
+        return RemoteExecutionClient(target)
+
+
+def _load_child_subdags(run_id: str) -> list[dict]:
+    from runtime.cross_domain_run_store import list_cross_domain_subdags
+
+    try:
+        return list_cross_domain_subdags(run_id)
+    except Exception as exc:
+        # Older installations may not have applied the additive cross-domain
+        # schema yet. A local run without child records still remains queryable.
+        if "piflow_cross_domain_subdag" in str(exc):
+            return []
+        raise
+
+
+def _is_internal_status_node(node: dict) -> bool:
+    skill = node.get("skill") or {}
+    return str(skill.get("skill_name") or "").lower() in {
+        "remotesubdagsourcenode", "file_save_stop"
+    }
+
+
+def _is_internal_stop(stop_uuid: str, bundle: str | None) -> bool:
+    return stop_uuid.startswith("file_save__") or "RemoteSubDagSourceStop" in str(bundle or "")
+
+
+def _serialize_stop_status(stop: dict, execution_server: str) -> dict:
+    status = str(stop.get("status") or "")
+    progress = 1.0 if status in {"SUCCESS", "FAILED", "SKIPPED", "CANCELLED"} else 0.0
+    return {
+        "stop_uuid": str(stop.get("stop_uuid") or ""),
+        "job_id": str(stop.get("job_id") or ""),
+        "status": status,
+        "progress": progress,
+        "error_message": str(stop.get("error_message") or ""),
+        "execution_server": execution_server,
+        "started_at": _timestamp(stop.get("started_at")),
+        "finished_at": _timestamp(stop.get("finished_at")),
+    }
+
+
+def _timestamp(value) -> str:
+    return value.isoformat() if hasattr(value, "isoformat") else str(value or "")
 
     def get_server_resource(self) -> ServerResource:
         total_memory_gb, available_memory_gb = _memory_stats()

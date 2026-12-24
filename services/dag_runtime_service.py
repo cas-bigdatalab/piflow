@@ -377,6 +377,64 @@ def get_dag_run_detail(
     return result
 
 
+def get_cross_domain_run_status(*, process_id: str) -> dict[str, Any] | None:
+    """Read logical stop statuses through the registered primary execution node."""
+    from runtime.cross_domain_run_store import get_cross_domain_run
+
+    run = get_cross_domain_run(process_id)
+    if run is None:
+        return None
+
+    from piflow_engine.cn.piflow.remote.client import RemoteExecutionClient
+
+    client = RemoteExecutionClient(str(run["main_execution_server"]))
+    try:
+        response = client.get_run_status(process_id)
+    finally:
+        client.close()
+
+    definition = run.get("logical_definition_json") or {}
+    nodes = [node for node in definition.get("nodes", []) if isinstance(node, dict)]
+    node_by_id = {
+        str(node["node_id"]): node for node in nodes if node.get("node_id")
+    }
+    stop_by_id = {str(stop.stop_uuid): stop for stop in response.stops if stop.stop_uuid}
+    stops = []
+    for stop_uuid, node in node_by_id.items():
+        stop = stop_by_id.get(stop_uuid)
+        if stop is None:
+            continue
+        stops.append({
+            "job_id": str(stop.job_id),
+            "stop_name": str(node.get("node_name") or node.get("name") or stop_uuid),
+            "stop_uuid": stop_uuid,
+            "status": str(stop.status),
+            "progress": round(float(stop.progress) * 100),
+            "error_message": str(stop.error_message),
+            "started_at": str(stop.started_at) or None,
+            "finished_at": str(stop.finished_at) or None,
+            "execution_server": str(stop.execution_server),
+        })
+
+    task = definition.get("task") or {}
+    status = str(response.status)
+    return {
+        "process_id": process_id,
+        "dag_task_id": str(run.get("dag_task_id") or task.get("dag_task_id") or ""),
+        "flow_uuid": str(run.get("dag_task_id") or task.get("dag_task_id") or "") or None,
+        "flow_name": str(task.get("dag_task_name") or task.get("dag_name") or task.get("name") or "跨域流水线"),
+        "status": status,
+        "progress": float(response.progress),
+        "total_stop_count": len(node_by_id),
+        "success_stop_count": sum(s["status"] == "SUCCESS" for s in stops),
+        "failed_stop_count": sum(s["status"] == "FAILED" for s in stops),
+        "skipped_stop_count": sum(s["status"] == "SKIPPED" for s in stops),
+        "error_message": str(response.message),
+        "stops": stops,
+        "final_output_paths": [],
+    }
+
+
 def get_dag_run_definition_snapshot(
     *,
     process_id: str,

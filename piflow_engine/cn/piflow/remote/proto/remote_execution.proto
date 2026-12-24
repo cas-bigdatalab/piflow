@@ -30,6 +30,19 @@ message GetRunStatusResponse {
   string run_id = 1;
   string status = 2;
   string message = 3;
+  double progress = 4;
+  repeated StopRunStatus stops = 5;
+}
+
+message StopRunStatus {
+  string stop_uuid = 1;
+  string job_id = 2;
+  string status = 3;
+  double progress = 4;
+  string error_message = 5;
+  string execution_server = 6;
+  string started_at = 7;
+  string finished_at = 8;
 }
 
 message GetServerResourceRequest {}

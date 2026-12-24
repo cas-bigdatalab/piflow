@@ -66,6 +66,15 @@ def submit_cross_domain_dag(
     finally:
         client.close()
 
+    from runtime.cross_domain_run_store import register_cross_domain_run
+
+    register_cross_domain_run(
+        remote_run_id=str(response.run_id),
+        dag_task_id=str((definition_json.get("task") or {}).get("dag_task_id", "")),
+        main_execution_server=remote_target,
+        logical_definition_json=plan.logical_dag_definition,
+    )
+
     return CrossDomainSubmitResult(
         process_id=str(response.run_id),
         status=str(response.status),

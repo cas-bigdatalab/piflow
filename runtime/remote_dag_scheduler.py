@@ -126,6 +126,7 @@ def schedule_frontend_dag(
         _append_output_file_save_stops(subdag, outputs)
         synthetic_node = _build_remote_subdag_source_node(
             outports=list(outputs.values()),
+            logical_stop_uuids=sorted(branch_node_ids),
             source_remote_grpc_target=source_target,
             subdag_definition=subdag,
             source_node=source,
@@ -293,6 +294,7 @@ def _append_output_file_save_stops(
 def _build_remote_subdag_source_node(
     *,
     outports: list[str],
+    logical_stop_uuids: list[str],
     source_remote_grpc_target: str,
     subdag_definition: dict[str, Any],
     source_node: dict[str, Any],
@@ -304,6 +306,9 @@ def _build_remote_subdag_source_node(
     ]
     if outports:
         inputs.append(_manual_param("outport_list", json.dumps(outports, ensure_ascii=False)))
+    inputs.append(_manual_param(
+        "logical_stop_uuids", json.dumps(logical_stop_uuids, ensure_ascii=False)
+    ))
     return {
         "node_id": f"remote-subdag-source-{source_node_id}",
         "node_name": f"Remote subdag source for {source_node.get('node_name', source_node_id)}",

@@ -48,6 +48,30 @@ CREATE TABLE IF NOT EXISTS piflow_stop_job_run (
     UNIQUE(flow_run_id, job_id)
 );
 
+CREATE TABLE IF NOT EXISTS piflow_cross_domain_run (
+    remote_run_id VARCHAR(128) PRIMARY KEY,
+    dag_task_id VARCHAR(128),
+    main_execution_server VARCHAR(512) NOT NULL,
+    logical_definition_json JSONB NOT NULL,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+CREATE TABLE IF NOT EXISTS piflow_cross_domain_subdag (
+    id BIGSERIAL PRIMARY KEY,
+    parent_remote_run_id VARCHAR(128) NOT NULL,
+    parent_stop_uuid VARCHAR(128) NOT NULL,
+    child_remote_run_id VARCHAR(128) NOT NULL,
+    remote_grpc_target VARCHAR(512) NOT NULL,
+    logical_stop_uuids JSONB NOT NULL DEFAULT '[]',
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    UNIQUE(parent_remote_run_id, parent_stop_uuid)
+);
+
+CREATE INDEX IF NOT EXISTS idx_piflow_cross_domain_subdag_parent
+ON piflow_cross_domain_subdag(parent_remote_run_id);
+
 CREATE TABLE IF NOT EXISTS piflow_batch_run (
     id BIGSERIAL PRIMARY KEY,
     batch_id VARCHAR(128) NOT NULL UNIQUE,
