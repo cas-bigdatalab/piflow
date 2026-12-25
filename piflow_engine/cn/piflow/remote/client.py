@@ -100,6 +100,12 @@ class RemoteExecutionClient:
             remote_execution_pb2.GetRunStatusRequest(run_id=run_id), timeout=timeout
         )
 
+    def get_run_status_detail(self, run_id: str) -> remote_execution_pb2.GetRunStatusDetailResponse:
+        return self._stub.GetRunStatusDetail(
+            remote_execution_pb2.GetRunStatusRequest(run_id=run_id),
+            timeout=self._rpc_timeout_seconds,
+        )
+
     def get_job_log(self, run_id: str, *, job_id: str, stop_uuid: str, log_type: str,
                     max_lines: int = 2000, local_only: bool = False) -> bytes:
         request = remote_execution_pb2.GetJobLogRequest(

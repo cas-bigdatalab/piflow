@@ -338,7 +338,7 @@ def get_cross_domain_run_status(*, process_id: str) -> dict[str, Any] | None:
 
     client = RemoteExecutionClient(str(run["main_execution_server"]))
     try:
-        response = client.get_run_status(process_id)
+        response = client.get_run_status_detail(process_id)
     finally:
         client.close()
 

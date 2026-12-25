@@ -113,6 +113,8 @@ class RemoteExecutionFacade:
 
     def get_run_status_detail(self, run_id: str) -> dict:
         """Return logical stop statuses, aggregating registered child sub-DAGs."""
+        if not run_id.strip():
+            raise RemoteExecutionError("INVALID_ARGUMENT", "run_id is required")
         summary = get_piflow_run_progress(run_id)
         detail = get_piflow_run_detail(run_id)
         if summary is None or detail is None:
@@ -144,7 +146,7 @@ class RemoteExecutionFacade:
             target = str(child["remote_grpc_target"])
             client = self._create_status_client(target)
             try:
-                response = client.get_run_status(str(child["child_remote_run_id"]))
+                response = client.get_run_status_detail(str(child["child_remote_run_id"]))
             finally:
                 client.close()
             allowed = set(child.get("logical_stop_uuids") or [])

@@ -171,3 +171,49 @@ def test_remote_execution_client_downloads_file_outside_workspace_rejected(grpc_
         assert "FILE_OUTSIDE_WORKSPACE" in exc_info.value.details()
     finally:
         client.close()
+
+
+def test_status_polling_skips_detail_and_detail_aggregates_child(tmp_path, monkeypatch):
+    from piflow_engine.cn.piflow.remote import facade
+
+    reads = []
+
+    def summary(run_id):
+        reads.append(("summary", run_id))
+        return {"process_id": run_id, "status": "SUCCESS"}
+
+    def detail(run_id):
+        reads.append(("detail", run_id))
+        return {"stops": [{"stop_uuid": run_id, "job_id": "job", "status": "SUCCESS"}]}
+
+    def snapshot(run_id):
+        reads.append(("snapshot", run_id))
+        ids = ["main", "child"] if run_id == "main" else ["child"]
+        return {"definition_json": {"nodes": [{"node_id": node} for node in ids]}}
+
+    def children(run_id):
+        reads.append(("children", run_id))
+        if run_id == "child":
+            return []
+        return [{"remote_grpc_target": target, "child_remote_run_id": "child",
+                 "logical_stop_uuids": ["child"]}]
+
+    monkeypatch.setattr(facade, "get_piflow_run_progress", summary)
+    monkeypatch.setattr(facade, "get_piflow_run_detail", detail)
+    monkeypatch.setattr(facade, "get_piflow_run_definition_snapshot", snapshot)
+    monkeypatch.setattr(facade, "_load_child_subdags", children)
+    server = create_server(facade=facade.RemoteExecutionFacade(workspace_root=str(tmp_path)))
+    target = f"127.0.0.1:{server.add_insecure_port('127.0.0.1:0')}"
+    server.start()
+    client = RemoteExecutionClient(target)
+    try:
+        status = client.get_run_status("main")
+        assert (status.run_id, status.status, status.message) == ("main", "SUCCESS", "")
+        assert reads == [("summary", "main")]
+        result = client.get_run_status_detail("main")
+        assert result.progress == 1.0
+        assert [stop.stop_uuid for stop in result.stops] == ["main", "child"]
+        assert result.stops[1].execution_server == target
+    finally:
+        client.close()
+        server.stop(0).wait()

@@ -76,19 +76,6 @@ class RemoteExecutionService(remote_execution_pb2_grpc.RemoteExecutionServiceSer
     def GetRunStatus(self, request, context):
         try:
             logger.debug("GetRunStatus request: run_id=%s", request.run_id)
-            get_detail = getattr(self._facade, "get_run_status_detail", None)
-            if callable(get_detail):
-                detail = get_detail(request.run_id)
-                return remote_execution_pb2.GetRunStatusResponse(
-                    run_id=detail["run_id"],
-                    status=detail["status"],
-                    message=detail.get("message", ""),
-                    progress=float(detail.get("progress") or 0),
-                    stops=[
-                        remote_execution_pb2.StopRunStatus(**stop)
-                        for stop in detail.get("stops", [])
-                    ],
-                )
             run_id, status, message = self._facade.get_run_status(request.run_id)
             return remote_execution_pb2.GetRunStatusResponse(
                 run_id=run_id,
@@ -97,6 +84,14 @@ class RemoteExecutionService(remote_execution_pb2_grpc.RemoteExecutionServiceSer
             )
         except Exception as exc:
             logger.exception("GetRunStatus failed: run_id=%s", request.run_id)
+            self._abort(context, exc)
+
+    def GetRunStatusDetail(self, request, context):
+        try:
+            detail = self._facade.get_run_status_detail(request.run_id)
+            return remote_execution_pb2.GetRunStatusDetailResponse(**detail)
+        except Exception as exc:
+            logger.exception("GetRunStatusDetail failed: run_id=%s", request.run_id)
             self._abort(context, exc)
 
     def GetJobLog(self, request, context):

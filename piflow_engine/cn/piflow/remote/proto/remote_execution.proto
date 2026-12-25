@@ -5,6 +5,7 @@ package piflow.remote;
 service RemoteExecutionService {
   rpc SubmitDag(SubmitDagRequest) returns (SubmitDagResponse);
   rpc GetRunStatus(GetRunStatusRequest) returns (GetRunStatusResponse);
+  rpc GetRunStatusDetail(GetRunStatusRequest) returns (GetRunStatusDetailResponse);
   rpc GetJobLog(GetJobLogRequest) returns (stream LogChunk);
   rpc GetRunLog(GetRunLogRequest) returns (stream LogChunk);
   rpc GetServerResource(GetServerResourceRequest) returns (GetServerResourceResponse);
@@ -31,6 +32,14 @@ message GetRunStatusRequest {
 }
 
 message GetRunStatusResponse {
+  string run_id = 1;
+  string status = 2;
+  string message = 3;
+  reserved 4, 5;
+  reserved "progress", "stops";
+}
+
+message GetRunStatusDetailResponse {
   string run_id = 1;
   string status = 2;
   string message = 3;
