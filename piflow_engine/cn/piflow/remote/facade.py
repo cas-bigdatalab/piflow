@@ -183,48 +183,15 @@ class RemoteExecutionFacade:
 
         return RemoteExecutionClient(target)
 
+    def get_job_log(self, request, timeout):
+        from .log_resolver import LogResolver
 
-def _load_child_subdags(run_id: str) -> list[dict]:
-    from runtime.cross_domain_run_store import list_cross_domain_subdags
+        return LogResolver(self._workspace_root).job_log(request, timeout)
 
-    try:
-        return list_cross_domain_subdags(run_id)
-    except Exception as exc:
-        # Older installations may not have applied the additive cross-domain
-        # schema yet. A local run without child records still remains queryable.
-        if "piflow_cross_domain_subdag" in str(exc):
-            return []
-        raise
+    def get_run_log(self, request, timeout):
+        from .log_resolver import LogResolver
 
-
-def _is_internal_status_node(node: dict) -> bool:
-    skill = node.get("skill") or {}
-    return str(skill.get("skill_name") or "").lower() in {
-        "remotesubdagsourcenode", "file_save_stop"
-    }
-
-
-def _is_internal_stop(stop_uuid: str, bundle: str | None) -> bool:
-    return stop_uuid.startswith("file_save__") or "RemoteSubDagSourceStop" in str(bundle or "")
-
-
-def _serialize_stop_status(stop: dict, execution_server: str) -> dict:
-    status = str(stop.get("status") or "")
-    progress = 1.0 if status in {"SUCCESS", "FAILED", "SKIPPED", "CANCELLED"} else 0.0
-    return {
-        "stop_uuid": str(stop.get("stop_uuid") or ""),
-        "job_id": str(stop.get("job_id") or ""),
-        "status": status,
-        "progress": progress,
-        "error_message": str(stop.get("error_message") or ""),
-        "execution_server": execution_server,
-        "started_at": _timestamp(stop.get("started_at")),
-        "finished_at": _timestamp(stop.get("finished_at")),
-    }
-
-
-def _timestamp(value) -> str:
-    return value.isoformat() if hasattr(value, "isoformat") else str(value or "")
+        return LogResolver(self._workspace_root).run_log(request, timeout)
 
     def get_server_resource(self) -> ServerResource:
         total_memory_gb, available_memory_gb = _memory_stats()
@@ -273,6 +240,49 @@ def _timestamp(value) -> str:
             result_node_id=result_node_id,
             result_output_name=result_output_name,
         )
+
+
+def _load_child_subdags(run_id: str) -> list[dict]:
+    from runtime.cross_domain_run_store import list_cross_domain_subdags
+
+    try:
+        return list_cross_domain_subdags(run_id)
+    except Exception as exc:
+        # Older installations may not have applied the additive cross-domain
+        # schema yet. A local run without child records still remains queryable.
+        if "piflow_cross_domain_subdag" in str(exc):
+            return []
+        raise
+
+
+def _is_internal_status_node(node: dict) -> bool:
+    skill = node.get("skill") or {}
+    return str(skill.get("skill_name") or "").lower() in {
+        "remotesubdagsourcenode", "file_save_stop"
+    }
+
+
+def _is_internal_stop(stop_uuid: str, bundle: str | None) -> bool:
+    return stop_uuid.startswith("file_save__") or "RemoteSubDagSourceStop" in str(bundle or "")
+
+
+def _serialize_stop_status(stop: dict, execution_server: str) -> dict:
+    status = str(stop.get("status") or "")
+    progress = 1.0 if status in {"SUCCESS", "FAILED", "SKIPPED", "CANCELLED"} else 0.0
+    return {
+        "stop_uuid": str(stop.get("stop_uuid") or ""),
+        "job_id": str(stop.get("job_id") or ""),
+        "status": status,
+        "progress": progress,
+        "error_message": str(stop.get("error_message") or ""),
+        "execution_server": execution_server,
+        "started_at": _timestamp(stop.get("started_at")),
+        "finished_at": _timestamp(stop.get("finished_at")),
+    }
+
+
+def _timestamp(value) -> str:
+    return value.isoformat() if hasattr(value, "isoformat") else str(value or "")
 
 
 def _cpu_cores() -> float:

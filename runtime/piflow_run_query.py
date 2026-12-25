@@ -581,3 +581,18 @@ def get_piflow_process_status_counts(
         "completed_count": row.get("completed_count", 0) if row else 0,
         "failed_count": row.get("failed_count", 0) if row else 0,
     }
+
+
+def get_run_job_log_paths(process_id: str, stop_uuid: str, job_id: str) -> dict[str, Any] | None:
+    """Job IDs are unique only within a physical run."""
+    with closing(get_connection()) as conn:
+        with conn.cursor(cursor_factory=RealDictCursor) as cursor:
+            cursor.execute(
+                """SELECT j.log_path, j.stdout_log_path, j.stderr_log_path
+                   FROM piflow_stop_job_run j
+                   JOIN piflow_flow_run f ON f.id = j.flow_run_id
+                   WHERE f.process_id = %s AND j.stop_uuid = %s AND j.job_id = %s""",
+                (process_id, stop_uuid, job_id),
+            )
+            row = cursor.fetchone()
+    return dict(row) if row else None

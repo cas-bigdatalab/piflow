@@ -5,6 +5,8 @@ package piflow.remote;
 service RemoteExecutionService {
   rpc SubmitDag(SubmitDagRequest) returns (SubmitDagResponse);
   rpc GetRunStatus(GetRunStatusRequest) returns (GetRunStatusResponse);
+  rpc GetJobLog(GetJobLogRequest) returns (stream LogChunk);
+  rpc GetRunLog(GetRunLogRequest) returns (stream LogChunk);
   rpc GetServerResource(GetServerResourceRequest) returns (GetServerResourceResponse);
   rpc GetRunResultMeta(GetRunResultMetaRequest) returns (GetRunResultMetaResponse);
   rpc DownloadResult(DownloadResultRequest) returns (stream DownloadResultChunk);
@@ -91,4 +93,24 @@ message DownloadFileRequest {
 
 message DownloadFileChunk {
   bytes content = 1;
+}
+
+message GetJobLogRequest {
+  string run_id = 1;
+  string job_id = 2;
+  string stop_uuid = 3;
+  string log_type = 4;
+  int32 max_lines = 5;
+  bool local_only = 6;
+}
+
+message GetRunLogRequest {
+  string run_id = 1;
+  int32 max_lines = 2;
+  // Child nodes return raw JSON lines for chronological merging by the primary.
+  bool local_only = 3;
+}
+
+message LogChunk {
+  bytes data = 1;
 }

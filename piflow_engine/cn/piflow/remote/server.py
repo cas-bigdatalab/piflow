@@ -26,6 +26,9 @@ if TYPE_CHECKING:
 
 _ERROR_CODE_MAP = {
     "INVALID_ARGUMENT": grpc.StatusCode.INVALID_ARGUMENT,
+    "DEADLINE_EXCEEDED": grpc.StatusCode.DEADLINE_EXCEEDED,
+    "LOG_NOT_FOUND": grpc.StatusCode.NOT_FOUND,
+    "LOG_PENDING": grpc.StatusCode.FAILED_PRECONDITION,
     "RUN_NOT_FOUND": grpc.StatusCode.NOT_FOUND,
     "RUN_NOT_FINISHED": grpc.StatusCode.FAILED_PRECONDITION,
     "RESULT_NOT_FOUND": grpc.StatusCode.NOT_FOUND,
@@ -94,6 +97,27 @@ class RemoteExecutionService(remote_execution_pb2_grpc.RemoteExecutionServiceSer
         except Exception as exc:
             logger.exception("GetRunStatus failed: run_id=%s", request.run_id)
             self._abort(context, exc)
+
+    def GetJobLog(self, request, context):
+        yield from self._stream_log(self._facade.get_job_log, request, context)
+
+    def GetRunLog(self, request, context):
+        yield from self._stream_log(self._facade.get_run_log, request, context)
+
+    def _stream_log(self, read, request, context):
+        try:
+            content = read(request, context.time_remaining())
+            for offset in range(0, len(content), self._chunk_size):
+                if not context.is_active():
+                    return
+                yield remote_execution_pb2.LogChunk(data=content[offset:offset + self._chunk_size])
+        except RemoteExecutionError as exc:
+            self._abort(context, exc)
+        except grpc.RpcError as exc:
+            context.abort(exc.code(), "child log query failed")
+        except Exception:
+            logger.exception("Log query failed for run %s", request.run_id)
+            context.abort(grpc.StatusCode.INTERNAL, "log query failed")
 
     def GetServerResource(self, request, context):
         try:

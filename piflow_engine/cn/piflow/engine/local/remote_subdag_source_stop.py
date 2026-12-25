@@ -122,13 +122,12 @@ class RemoteSubDagSourceStop(ConfigurableStop):
         try:
             submit_resp = client.submit_remote_subdag(self.subdag_definition_json)
             run_id = str(submit_resp.run_id)
-            parent_run_id = str(ctx.get_process_context().get_process().pid())
             parent_stop_uuid = str(getattr(self, "piflow_stop_uuid", ""))
             if parent_stop_uuid and self.logical_stop_uuids:
                 from runtime.cross_domain_run_store import register_cross_domain_subdag
 
                 register_cross_domain_subdag(
-                    parent_remote_run_id=parent_run_id,
+                    parent_remote_run_id=str(ctx.get_process_context().get_process().pid()),
                     parent_stop_uuid=parent_stop_uuid,
                     child_remote_run_id=run_id,
                     remote_grpc_target=self.remote_grpc_target,

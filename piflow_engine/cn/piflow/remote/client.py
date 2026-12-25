@@ -100,6 +100,24 @@ class RemoteExecutionClient:
             remote_execution_pb2.GetRunStatusRequest(run_id=run_id), timeout=timeout
         )
 
+    def get_job_log(self, run_id: str, *, job_id: str, stop_uuid: str, log_type: str,
+                    max_lines: int = 2000, local_only: bool = False) -> bytes:
+        request = remote_execution_pb2.GetJobLogRequest(
+            run_id=run_id, job_id=job_id, stop_uuid=stop_uuid, log_type=log_type,
+            max_lines=max_lines, local_only=local_only,
+        )
+        return b"".join(chunk.data for chunk in self._stub.GetJobLog(
+            request, timeout=self._rpc_timeout_seconds
+        ))
+
+    def get_run_log(self, run_id: str, *, max_lines: int = 2000, local_only: bool = False) -> bytes:
+        request = remote_execution_pb2.GetRunLogRequest(
+            run_id=run_id, max_lines=max_lines, local_only=local_only,
+        )
+        return b"".join(chunk.data for chunk in self._stub.GetRunLog(
+            request, timeout=self._rpc_timeout_seconds
+        ))
+
     def get_server_resource(self) -> remote_execution_pb2.GetServerResourceResponse:
         return self._stub.GetServerResource(
             remote_execution_pb2.GetServerResourceRequest(), timeout=self._rpc_timeout_seconds

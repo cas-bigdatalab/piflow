@@ -1,14 +1,13 @@
 from __future__ import annotations
 
-import json
 import re
 import uuid
 import zipfile
 from collections import deque
 from pathlib import Path
 from typing import Any
-from datetime import datetime
-from zoneinfo import ZoneInfo
+
+from piflow_engine.cn.piflow.runtime.logging.event_formatter import format_log_event_line as _format_log_event_line
 
 from services.dag_panel_service import get_panel_dag_json
 from runtime.dag_manager import get_dag_task
@@ -230,56 +229,6 @@ def _read_log_tail(
     if format_events:
         lines = [_format_log_event_line(line) for line in lines]
     return "\n".join(lines), len(lines)
-
-
-_LOG_EVENT_LABELS = {
-    "FLOW_SUBMITTED": "流程已提交",
-    "FLOW_STARTED": "流程开始执行",
-    "FLOW_COMPLETED": "流程执行完成",
-    "FLOW_FAILED": "流程执行失败",
-    "FLOW_ABORTED": "流程已取消",
-    "STOP_INITIALIZED": "已初始化",
-    "STOP_STARTED": "开始执行",
-    "STOP_COMPLETED": "执行完成",
-    "STOP_FAILED": "执行失败",
-}
-_LOG_DISPLAY_ZONE = ZoneInfo("Asia/Shanghai")
-
-
-def _format_log_event_line(raw_line: str) -> str:
-    try:
-        record = json.loads(raw_line)
-    except (TypeError, json.JSONDecodeError):
-        return raw_line
-
-    if not isinstance(record, dict):
-        return raw_line
-
-    raw_time = str(record.get("time") or "")
-    try:
-        display_time = datetime.fromisoformat(raw_time).astimezone(_LOG_DISPLAY_ZONE)
-        time_text = display_time.strftime("%Y-%m-%d %H:%M:%S")
-    except (TypeError, ValueError):
-        time_text = raw_time
-
-    level = str(record.get("level") or "INFO").upper()
-    event = str(record.get("event") or "")
-    payload = record.get("payload")
-    payload = payload if isinstance(payload, dict) else {}
-    stop_name = str(record.get("stop_name") or payload.get("stop_name") or "").strip()
-    flow_name = str(payload.get("flow_name") or "").strip()
-    label = _LOG_EVENT_LABELS.get(event, event or "运行事件")
-    message = str(record.get("message") or "").strip()
-
-    if stop_name:
-        text = f"{time_text} [{level}] 节点「{stop_name}」{label}"
-    elif flow_name:
-        text = f"{time_text} [{level}] 流程「{flow_name}」{label}"
-    else:
-        text = f"{time_text} [{level}] {label}"
-    if message:
-        text += f"：{message}"
-    return text
 
 
 def _to_user_relative_output_path(raw_path: str | None) -> str | None:
@@ -601,3 +550,21 @@ def stop_dag_run(
         "status": "CANCELLED",
         "message": "stop requested",
     }
+
+
+def get_cross_domain_log_content(*, process_id: str, user_id: str, log_type: str,
+                                 stop_uuid: str | None = None, job_id: str | None = None) -> bytes:
+    from contextlib import closing
+    from runtime.cross_domain_run_store import get_cross_domain_log_route
+    from piflow_engine.cn.piflow.remote.client import RemoteExecutionClient
+
+    route = get_cross_domain_log_route(process_id, stop_uuid)
+    if not route:
+        raise LookupError("cross-domain run or stop not found")
+    if not is_dag_task_owned_by_user(dag_task_id=route["dag_task_id"], user_id=user_id):
+        raise PermissionError("no permission to access this dag run log")
+
+    with closing(RemoteExecutionClient(route["main_execution_server"])) as client:
+        if log_type == "flow":
+            return client.get_run_log(process_id)
+        return client.get_job_log(process_id, stop_uuid=stop_uuid, job_id=job_id, log_type=log_type)

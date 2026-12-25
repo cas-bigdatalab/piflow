@@ -77,3 +77,18 @@ def list_cross_domain_subdags(parent_remote_run_id: str) -> list[dict[str, Any]]
             )
             rows = cursor.fetchall()
     return [dict(row) for row in rows]
+
+
+def get_cross_domain_log_route(process_id: str, stop_uuid: str | None) -> dict[str, Any] | None:
+    """Check logical membership without loading the entire snapshot into the API."""
+    with closing(get_connection()) as conn:
+        with conn.cursor(cursor_factory=RealDictCursor) as cursor:
+            cursor.execute(
+                """SELECT dag_task_id, main_execution_server
+                   FROM piflow_cross_domain_run
+                   WHERE remote_run_id = %s AND
+                     (%s::text IS NULL OR logical_definition_json->'nodes' @> %s::jsonb)""",
+                (process_id, stop_uuid, json.dumps([{"node_id": stop_uuid}])),
+            )
+            row = cursor.fetchone()
+    return dict(row) if row else None

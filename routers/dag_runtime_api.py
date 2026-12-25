@@ -514,3 +514,56 @@ async def get_dag_runtime_stop_stderr_log_api(
         log_type="stderr",
         current_user=current_user,
     )
+
+
+def _cross_domain_log_response(process_id, current_user, log_type, stop_uuid=None, job_id=None):
+    import grpc
+    from services.dag_runtime_service import get_cross_domain_log_content
+
+    try:
+        content = get_cross_domain_log_content(
+            process_id=process_id, user_id=current_user["user_id"], log_type=log_type,
+            stop_uuid=stop_uuid, job_id=job_id,
+        )
+    except LookupError as exc:
+        raise HTTPException(404, "cross-domain run or stop not found") from exc
+    except PermissionError as exc:
+        raise HTTPException(403, "no permission to access this dag run log") from exc
+    except grpc.RpcError as exc:
+        if exc.code() == grpc.StatusCode.FAILED_PRECONDITION:
+            return PlainTextResponse("", status_code=204, headers={"X-Log-Line-Count": "0"})
+        code, message = {
+            grpc.StatusCode.INVALID_ARGUMENT: (400, "invalid log parameters"),
+            grpc.StatusCode.NOT_FOUND: (404, "run, job or log file not found"),
+            grpc.StatusCode.PERMISSION_DENIED: (403, "log access denied"),
+            grpc.StatusCode.DEADLINE_EXCEEDED: (504, "log query timed out"),
+            grpc.StatusCode.UNAVAILABLE: (503, "execution node unavailable"),
+        }.get(exc.code(), (502, "remote log query failed"))
+        raise HTTPException(code, message) from exc
+
+    filename = "stop.log" if log_type == "business" else f"{log_type}.log"
+    return PlainTextResponse(content, headers={
+        "Content-Disposition": f'inline; filename="{filename}"',
+        "X-Log-Line-Count": str(len(content.splitlines())),
+        "Cache-Control": "no-store",
+    })
+
+
+@router.get("/dag/runtime/cross-domain/execution/log", response_class=PlainTextResponse)
+def cross_domain_run_log(process_id: str, current_user=Depends(get_current_user)):
+    return _cross_domain_log_response(process_id, current_user, "flow")
+
+
+@router.get("/dag/runtime/cross-domain/stop/business-log", response_class=PlainTextResponse)
+def cross_domain_business_log(process_id: str, stop_uuid: str, job_id: str, current_user=Depends(get_current_user)):
+    return _cross_domain_log_response(process_id, current_user, "business", stop_uuid, job_id)
+
+
+@router.get("/dag/runtime/cross-domain/stop/stdout-log", response_class=PlainTextResponse)
+def cross_domain_stdout_log(process_id: str, stop_uuid: str, job_id: str, current_user=Depends(get_current_user)):
+    return _cross_domain_log_response(process_id, current_user, "stdout", stop_uuid, job_id)
+
+
+@router.get("/dag/runtime/cross-domain/stop/stderr-log", response_class=PlainTextResponse)
+def cross_domain_stderr_log(process_id: str, stop_uuid: str, job_id: str, current_user=Depends(get_current_user)):
+    return _cross_domain_log_response(process_id, current_user, "stderr", stop_uuid, job_id)

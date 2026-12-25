@@ -44,6 +44,16 @@ class RemoteExecutionServiceStub:
                 request_serializer=remote__execution__pb2.GetRunStatusRequest.SerializeToString,
                 response_deserializer=remote__execution__pb2.GetRunStatusResponse.FromString,
                 _registered_method=True)
+        self.GetJobLog = channel.unary_stream(
+                '/piflow.remote.RemoteExecutionService/GetJobLog',
+                request_serializer=remote__execution__pb2.GetJobLogRequest.SerializeToString,
+                response_deserializer=remote__execution__pb2.LogChunk.FromString,
+                _registered_method=True)
+        self.GetRunLog = channel.unary_stream(
+                '/piflow.remote.RemoteExecutionService/GetRunLog',
+                request_serializer=remote__execution__pb2.GetRunLogRequest.SerializeToString,
+                response_deserializer=remote__execution__pb2.LogChunk.FromString,
+                _registered_method=True)
         self.GetServerResource = channel.unary_unary(
                 '/piflow.remote.RemoteExecutionService/GetServerResource',
                 request_serializer=remote__execution__pb2.GetServerResourceRequest.SerializeToString,
@@ -76,6 +86,18 @@ class RemoteExecutionServiceServicer:
         raise NotImplementedError('Method not implemented!')
 
     def GetRunStatus(self, request, context):
+        """Missing associated documentation comment in .proto file."""
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
+    def GetJobLog(self, request, context):
+        """Missing associated documentation comment in .proto file."""
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
+    def GetRunLog(self, request, context):
         """Missing associated documentation comment in .proto file."""
         context.set_code(grpc.StatusCode.UNIMPLEMENTED)
         context.set_details('Method not implemented!')
@@ -117,6 +139,16 @@ def add_RemoteExecutionServiceServicer_to_server(servicer, server):
                     servicer.GetRunStatus,
                     request_deserializer=remote__execution__pb2.GetRunStatusRequest.FromString,
                     response_serializer=remote__execution__pb2.GetRunStatusResponse.SerializeToString,
+            ),
+            'GetJobLog': grpc.unary_stream_rpc_method_handler(
+                    servicer.GetJobLog,
+                    request_deserializer=remote__execution__pb2.GetJobLogRequest.FromString,
+                    response_serializer=remote__execution__pb2.LogChunk.SerializeToString,
+            ),
+            'GetRunLog': grpc.unary_stream_rpc_method_handler(
+                    servicer.GetRunLog,
+                    request_deserializer=remote__execution__pb2.GetRunLogRequest.FromString,
+                    response_serializer=remote__execution__pb2.LogChunk.SerializeToString,
             ),
             'GetServerResource': grpc.unary_unary_rpc_method_handler(
                     servicer.GetServerResource,
@@ -193,6 +225,60 @@ class RemoteExecutionService:
             '/piflow.remote.RemoteExecutionService/GetRunStatus',
             remote__execution__pb2.GetRunStatusRequest.SerializeToString,
             remote__execution__pb2.GetRunStatusResponse.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def GetJobLog(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_stream(
+            request,
+            target,
+            '/piflow.remote.RemoteExecutionService/GetJobLog',
+            remote__execution__pb2.GetJobLogRequest.SerializeToString,
+            remote__execution__pb2.LogChunk.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def GetRunLog(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_stream(
+            request,
+            target,
+            '/piflow.remote.RemoteExecutionService/GetRunLog',
+            remote__execution__pb2.GetRunLogRequest.SerializeToString,
+            remote__execution__pb2.LogChunk.FromString,
             options,
             channel_credentials,
             insecure,
