@@ -568,3 +568,16 @@ def get_cross_domain_log_content(*, process_id: str, user_id: str, log_type: str
         if log_type == "flow":
             return client.get_run_log(process_id)
         return client.get_job_log(process_id, stop_uuid=stop_uuid, job_id=job_id, log_type=log_type)
+
+
+def get_cross_domain_output_client(*, process_id: str, user_id: str):
+    """Authorize against the control plane before contacting the primary."""
+    from runtime.cross_domain_run_store import get_cross_domain_run
+    from piflow_engine.cn.piflow.remote.client import RemoteExecutionClient
+
+    run = get_cross_domain_run(process_id)
+    if not run:
+        raise LookupError("cross-domain run not found")
+    if not is_dag_task_owned_by_user(dag_task_id=run["dag_task_id"], user_id=user_id):
+        raise PermissionError("no permission to access this dag run")
+    return RemoteExecutionClient(run["main_execution_server"])

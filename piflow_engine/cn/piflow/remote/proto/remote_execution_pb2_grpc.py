@@ -64,6 +64,16 @@ class RemoteExecutionServiceStub:
                 request_serializer=remote__execution__pb2.GetRunResultMetaRequest.SerializeToString,
                 response_deserializer=remote__execution__pb2.GetRunResultMetaResponse.FromString,
                 _registered_method=True)
+        self.ListRunOutputs = channel.unary_unary(
+                '/piflow.remote.RemoteExecutionService/ListRunOutputs',
+                request_serializer=remote__execution__pb2.ListRunOutputsRequest.SerializeToString,
+                response_deserializer=remote__execution__pb2.ListRunOutputsResponse.FromString,
+                _registered_method=True)
+        self.DownloadRunOutput = channel.unary_stream(
+                '/piflow.remote.RemoteExecutionService/DownloadRunOutput',
+                request_serializer=remote__execution__pb2.DownloadRunOutputRequest.SerializeToString,
+                response_deserializer=remote__execution__pb2.DownloadResultChunk.FromString,
+                _registered_method=True)
         self.DownloadResult = channel.unary_stream(
                 '/piflow.remote.RemoteExecutionService/DownloadResult',
                 request_serializer=remote__execution__pb2.DownloadResultRequest.SerializeToString,
@@ -115,6 +125,18 @@ class RemoteExecutionServiceServicer:
         context.set_details('Method not implemented!')
         raise NotImplementedError('Method not implemented!')
 
+    def ListRunOutputs(self, request, context):
+        """Missing associated documentation comment in .proto file."""
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
+    def DownloadRunOutput(self, request, context):
+        """Missing associated documentation comment in .proto file."""
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
     def DownloadResult(self, request, context):
         """Missing associated documentation comment in .proto file."""
         context.set_code(grpc.StatusCode.UNIMPLEMENTED)
@@ -159,6 +181,16 @@ def add_RemoteExecutionServiceServicer_to_server(servicer, server):
                     servicer.GetRunResultMeta,
                     request_deserializer=remote__execution__pb2.GetRunResultMetaRequest.FromString,
                     response_serializer=remote__execution__pb2.GetRunResultMetaResponse.SerializeToString,
+            ),
+            'ListRunOutputs': grpc.unary_unary_rpc_method_handler(
+                    servicer.ListRunOutputs,
+                    request_deserializer=remote__execution__pb2.ListRunOutputsRequest.FromString,
+                    response_serializer=remote__execution__pb2.ListRunOutputsResponse.SerializeToString,
+            ),
+            'DownloadRunOutput': grpc.unary_stream_rpc_method_handler(
+                    servicer.DownloadRunOutput,
+                    request_deserializer=remote__execution__pb2.DownloadRunOutputRequest.FromString,
+                    response_serializer=remote__execution__pb2.DownloadResultChunk.SerializeToString,
             ),
             'DownloadResult': grpc.unary_stream_rpc_method_handler(
                     servicer.DownloadResult,
@@ -333,6 +365,60 @@ class RemoteExecutionService:
             '/piflow.remote.RemoteExecutionService/GetRunResultMeta',
             remote__execution__pb2.GetRunResultMetaRequest.SerializeToString,
             remote__execution__pb2.GetRunResultMetaResponse.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def ListRunOutputs(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/piflow.remote.RemoteExecutionService/ListRunOutputs',
+            remote__execution__pb2.ListRunOutputsRequest.SerializeToString,
+            remote__execution__pb2.ListRunOutputsResponse.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def DownloadRunOutput(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_stream(
+            request,
+            target,
+            '/piflow.remote.RemoteExecutionService/DownloadRunOutput',
+            remote__execution__pb2.DownloadRunOutputRequest.SerializeToString,
+            remote__execution__pb2.DownloadResultChunk.FromString,
             options,
             channel_credentials,
             insecure,

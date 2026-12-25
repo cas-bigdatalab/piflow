@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import argparse
+import os
 import time
 from concurrent import futures
 from pathlib import Path
@@ -170,6 +171,34 @@ class RemoteExecutionService(remote_execution_pb2_grpc.RemoteExecutionServiceSer
         except Exception as exc:
             logger.exception("GetRunResultMeta failed: run_id=%s", request.run_id)
             self._abort(context, exc)
+
+    def ListRunOutputs(self, request, context):
+        try:
+            files = self._facade.list_run_outputs(request.run_id)
+            return remote_execution_pb2.ListRunOutputsResponse(files=files)
+        except RemoteExecutionError as exc:
+            self._abort(context, exc)
+        except Exception:
+            logger.exception("ListRunOutputs failed for run %s", request.run_id)
+            context.abort(grpc.StatusCode.INTERNAL, "output query failed")
+
+    def DownloadRunOutput(self, request, context):
+        try:
+            with self._facade.open_run_output(request.run_id, request.job_id) as stream:
+                context.send_initial_metadata((
+                    ("file-name-bin", Path(stream.name).name.encode("utf-8")),
+                    ("file-size", str(os.fstat(stream.fileno()).st_size)),
+                ))
+                while context.is_active():
+                    data = stream.read(self._chunk_size)
+                    if not data:
+                        break
+                    yield remote_execution_pb2.DownloadResultChunk(content=data)
+        except RemoteExecutionError as exc:
+            self._abort(context, exc)
+        except Exception:
+            logger.exception("DownloadRunOutput failed for run %s", request.run_id)
+            context.abort(grpc.StatusCode.INTERNAL, "output download failed")
 
     def DownloadResult(self, request, context) -> Iterator[remote_execution_pb2.DownloadResultChunk]:
         try:

@@ -30,6 +30,40 @@ class ResultMeta:
 
 
 class ResultResolver:
+    def _run_outputs(self, workspace_root: str, run_id: str, job_id: str | None = None):
+        from runtime.piflow_run_query import get_piflow_run_output_files
+
+        if not run_id.strip() or (job_id is not None and not job_id.strip()):
+            raise RemoteExecutionError("INVALID_ARGUMENT", "missing run or job ID")
+        root = Path(workspace_root).resolve()
+        # Only this physical run, never follow sub-DAG registrations.
+        for row in get_piflow_run_output_files(run_id):
+            if job_id is not None and row["job_id"] != job_id:
+                continue
+            try:
+                path = Path(row["final_output_path"])
+                path = (root / path).resolve(strict=True)
+                if not path.is_relative_to(root) or not path.is_file():
+                    continue
+                size = path.stat().st_size
+            except (OSError, ValueError, RuntimeError):
+                continue
+            yield path, {
+                "job_id": row["job_id"], "stop_name": row["stop_name"],
+                "file_name": path.name, "file_size": size,
+            }
+
+    def list_run_outputs(self, workspace_root: str, run_id: str) -> list[dict]:
+        return [info for _, info in self._run_outputs(workspace_root, run_id)]
+
+    def open_run_output(self, workspace_root: str, run_id: str, job_id: str):
+        for path, _ in self._run_outputs(workspace_root, run_id, job_id):
+            try:
+                return path.open("rb")
+            except FileNotFoundError:
+                break
+        raise RemoteExecutionError("RESULT_NOT_FOUND", "output not found for this run and job")
+
     def get_result_meta(
         self,
         *,

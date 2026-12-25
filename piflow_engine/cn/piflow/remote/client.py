@@ -123,6 +123,31 @@ class RemoteExecutionClient:
             remote_execution_pb2.GetServerResourceRequest(), timeout=self._rpc_timeout_seconds
         )
 
+    def list_run_outputs(self, run_id: str) -> remote_execution_pb2.ListRunOutputsResponse:
+        return self._stub.ListRunOutputs(
+            remote_execution_pb2.ListRunOutputsRequest(run_id=run_id),
+            timeout=self._rpc_timeout_seconds,
+        )
+
+    def download_run_output(self, run_id: str, job_id: str):
+        call = self._stub.DownloadRunOutput(
+            remote_execution_pb2.DownloadRunOutputRequest(run_id=run_id, job_id=job_id),
+            timeout=self._download_timeout_seconds,
+        )
+        # Surface missing files before the HTTP response sends its headers.
+        first = next(call, None)
+        metadata = dict(call.initial_metadata())
+        name = metadata["file-name-bin"].decode("utf-8")
+        size = int(metadata["file-size"])
+
+        def chunks():
+            if first is not None:
+                yield first.content
+            for chunk in call:
+                yield chunk.content
+
+        return name, size, chunks()
+
     def get_run_result_meta(
         self,
         *,

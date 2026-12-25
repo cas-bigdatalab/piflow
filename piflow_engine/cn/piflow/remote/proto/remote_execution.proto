@@ -9,6 +9,8 @@ service RemoteExecutionService {
   rpc GetRunLog(GetRunLogRequest) returns (stream LogChunk);
   rpc GetServerResource(GetServerResourceRequest) returns (GetServerResourceResponse);
   rpc GetRunResultMeta(GetRunResultMetaRequest) returns (GetRunResultMetaResponse);
+  rpc ListRunOutputs(ListRunOutputsRequest) returns (ListRunOutputsResponse);
+  rpc DownloadRunOutput(DownloadRunOutputRequest) returns (stream DownloadResultChunk);
   rpc DownloadResult(DownloadResultRequest) returns (stream DownloadResultChunk);
   rpc DownloadFile(DownloadFileRequest) returns (stream DownloadFileChunk);
 }
@@ -113,4 +115,25 @@ message GetRunLogRequest {
 
 message LogChunk {
   bytes data = 1;
+}
+
+message ListRunOutputsRequest {
+  string run_id = 1;
+}
+
+message RunOutputFile {
+  string job_id = 1;
+  string stop_name = 2;
+  string file_name = 3;
+  int64 file_size = 4;
+}
+
+message ListRunOutputsResponse {
+  repeated RunOutputFile files = 1;
+}
+
+// Initial metadata carries file-name-bin (UTF-8) and file-size, even for empty files.
+message DownloadRunOutputRequest {
+  string run_id = 1;
+  string job_id = 2;
 }

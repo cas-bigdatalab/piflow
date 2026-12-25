@@ -215,6 +215,12 @@ class RemoteExecutionFacade:
             os_version=platform.release(),
         )
 
+    def list_run_outputs(self, run_id: str) -> list[dict]:
+        return self._result_resolver.list_run_outputs(self._workspace_root, run_id)
+
+    def open_run_output(self, run_id: str, job_id: str) -> BinaryIO:
+        return self._result_resolver.open_run_output(self._workspace_root, run_id, job_id)
+
     def get_run_result_meta(
         self,
         *,

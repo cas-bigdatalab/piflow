@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from fastapi import APIRouter, Body, Depends, HTTPException, logger
-from fastapi.responses import FileResponse, PlainTextResponse
+from fastapi.responses import FileResponse, PlainTextResponse, StreamingResponse
 from starlette.background import BackgroundTask
 
 from security.auth_dependency import get_current_user
@@ -567,3 +567,64 @@ def cross_domain_stdout_log(process_id: str, stop_uuid: str, job_id: str, curren
 @router.get("/dag/runtime/cross-domain/stop/stderr-log", response_class=PlainTextResponse)
 def cross_domain_stderr_log(process_id: str, stop_uuid: str, job_id: str, current_user=Depends(get_current_user)):
     return _cross_domain_log_response(process_id, current_user, "stderr", stop_uuid, job_id)
+
+
+def _output_client(process_id: str, current_user=Depends(get_current_user)):
+    from services.dag_runtime_service import get_cross_domain_output_client
+
+    try:
+        client = get_cross_domain_output_client(process_id=process_id, user_id=current_user["user_id"])
+    except LookupError as exc:
+        raise HTTPException(404, "cross-domain run not found") from exc
+    except PermissionError as exc:
+        raise HTTPException(403, "no permission to access this dag run") from exc
+    try:
+        yield client
+    finally:
+        # Request-scoped dependency stays open until streaming completes or disconnects.
+        client.close()
+
+
+def _output_error(exc):
+    import grpc
+
+    code, message = {
+        grpc.StatusCode.INVALID_ARGUMENT: (400, "invalid run or job ID"),
+        grpc.StatusCode.NOT_FOUND: (404, "output not found for this run and job"),
+        grpc.StatusCode.PERMISSION_DENIED: (403, "output access denied"),
+        grpc.StatusCode.DEADLINE_EXCEEDED: (504, "output request timed out"),
+        grpc.StatusCode.UNAVAILABLE: (503, "execution node unavailable"),
+    }.get(exc.code(), (502, "remote output request failed"))
+    return HTTPException(code, message)
+
+
+@router.get("/dag/runtime/cross-domain/execution/outputs")
+def cross_domain_outputs(process_id: str, client=Depends(_output_client)):
+    import grpc
+
+    try:
+        response = client.list_run_outputs(process_id)
+    except grpc.RpcError as exc:
+        raise _output_error(exc) from exc
+    files = [
+        {"job_id": item.job_id, "stop_name": item.stop_name,
+         "file_name": item.file_name, "file_size": item.file_size}
+        for item in response.files
+    ]
+    return {"code": 200, "message": "success", "result": {"process_id": process_id, "files": files}}
+
+
+@router.get("/dag/runtime/cross-domain/execution/output/download", response_class=StreamingResponse)
+def download_cross_domain_output(process_id: str, job_id: str, client=Depends(_output_client)):
+    import grpc
+    from urllib.parse import quote
+
+    try:
+        name, size, chunks = client.download_run_output(process_id, job_id)
+    except grpc.RpcError as exc:
+        raise _output_error(exc) from exc
+    return StreamingResponse(chunks, media_type="application/octet-stream", headers={
+        "Content-Disposition": "attachment; filename*=UTF-8''" + quote(name, safe=""),
+        "Content-Length": str(size),
+        "Cache-Control": "no-store",
+    })
