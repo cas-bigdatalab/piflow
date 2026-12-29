@@ -151,7 +151,6 @@ def init_dag_db():
         "CREATE INDEX IF NOT EXISTS idx_dag_skills_skill_type ON dag_skills(skill_type)",
         "CREATE INDEX IF NOT EXISTS idx_dag_skills_language ON dag_skills(language)",
         "CREATE UNIQUE INDEX IF NOT EXISTS idx_dag_skills_name_version ON dag_skills(skill_name, version)",
-        "CREATE INDEX IF NOT EXISTS idx_dag_skills_publisher_id ON dag_skills(publisher_id)",
 
         # user
         """
