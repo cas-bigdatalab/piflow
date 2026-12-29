@@ -6,17 +6,18 @@ import json
 import time
 from pathlib import Path
 
+from infra.config_loader import get_local_piflow_target
 from piflow_engine.cn.piflow.engine.local.file_save_stop import result_save_node_id
 from piflow_engine.cn.piflow.remote.client import RemoteExecutionClient
 from runtime.distributed_dag_submitter import submit_cross_domain_dag
 from runtime.remote_dag_scheduler import FILE_SAVE_BUNDLE, REMOTE_SOURCE_BUNDLE, schedule_frontend_dag
 
+ROOT_TARGET = get_local_piflow_target()
 CENTERS = {
-    "lanzhou": ("兰州数据中心", "10.0.87.111:50062"),
+    "lanzhou": ("兰州数据中心", ROOT_TARGET),
     "tashkent": ("塔什干数据中心", "10.0.87.112:50061"),
     "kathmandu": ("加德满都数据中心", "10.0.87.113:50061"),
 }
-ROOT_TARGET = CENTERS["lanzhou"][1]
 RESULT = "scene2_lai_summary"
 OUTPUT_DIR = Path("workspace/outputs/scene2_lai")
 
@@ -45,7 +46,7 @@ def build_demo_dag() -> dict:
             "from_param_name": "output", "to_param_name": port,
         })
 
-    # Each server starts in its own project root. Never embed the submitter's absolute paths.
+    # Each execution server resolves the versioned dag_skills.skill_id locally.
     for region, (center, target) in CENTERS.items():
         source, local = f"source_{region}", f"lai_{region}"
         add_node(
@@ -53,12 +54,11 @@ def build_demo_dag() -> dict:
             file_path=f"workspace/cross_domain_test/scene2_lai/ndvi_{region}.tif",
             node_id=center, remote_grpc_target=target,
         )
-        add_node(local, f"{center}分区 LAI", "LaiLocal", "workspace/skills/LaiLocal/skill.json")
+        add_node(local, f"{center}分区 LAI", "LaiLocal", "LaiLocal_1.0.0")
         connect(source, local, "ndvi")
         connect(local, "aggregate_lai", region)
 
-    add_node("aggregate_lai", "全域 LAI 汇总", "AggregateLai",
-             "workspace/skills/AggregateLai/skill.json")
+    add_node("aggregate_lai", "全域 LAI 汇总", "AggregateLai", "AggregateLai_1.0.0")
     sink = result_save_node_id(RESULT)
     add_node(sink, "保存全域 LAI", "sink_stop", FILE_SAVE_BUNDLE, result_output_name=RESULT)
     connect("aggregate_lai", sink, "output")

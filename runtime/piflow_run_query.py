@@ -58,6 +58,8 @@ def _serialize_flow_run_summary(
     }
     if include_run_type:
         summary["run_type"] = flow_run.get("run_type") or "SINGLE"
+    if "is_cross_domain" in flow_run:
+        summary["is_cross_domain"] = flow_run["is_cross_domain"]
     return summary
 
 
@@ -497,6 +499,10 @@ def list_piflow_processes(
                     fr.flow_uuid,
                     fr.flow_name,
                     fr.run_type,
+                    EXISTS (
+                        SELECT 1 FROM piflow_cross_domain_run cr
+                        WHERE cr.remote_run_id = fr.process_id
+                    ) AS is_cross_domain,
                     fr.status,
                     fr.progress,
                     fr.total_stop_count,

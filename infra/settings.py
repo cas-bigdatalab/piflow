@@ -28,6 +28,7 @@ class WorkspaceConfig(BaseModel):
 
 class PiFlowEngineConfig(BaseModel):
     sandbox_enabled: bool = False
+    local_grpc_target: str = ""
 
 
 class AgentsConfig(BaseModel):

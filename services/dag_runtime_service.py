@@ -268,10 +268,6 @@ def run_dag_task(
         raise ValueError(f"dag definition not found: {dag_task_id}")
 
     from runtime.remote_dag_scheduler import _is_remote_source
-    from chemical.piflow_adapter import _default_config_path
-    from chemical.config import load_chemical_config
-
-    config = load_chemical_config(_default_config_path())
 
     submit_options = {
         "run_type": "SINGLE",
@@ -280,11 +276,12 @@ def run_dag_task(
         "python_home": python_home,
     }
     if any(_is_remote_source(node) for node in definition_json.get("nodes", [])):
+        from infra.config_loader import get_local_piflow_target
         from runtime.distributed_dag_submitter import submit_cross_domain_dag
 
         result = submit_cross_domain_dag(
             definition_json,
-            remote_grpc_target=f"{config.main_node.ip}:{config.main_node.port}",
+            remote_grpc_target=get_local_piflow_target(),
             workspace_root=workspace_root,
             user_id=create_user_id,
             python_home=python_home,
@@ -297,8 +294,11 @@ def run_dag_task(
 
     # Route using the configured node list. Database-backed software inventory
     # is only consulted when chemical mode is actually selected.
+    from chemical.piflow_adapter import _default_config_path
+    from chemical.config import load_chemical_config
     from runtime.piflow_adapter import submit_frontend_dag
 
+    config = load_chemical_config(_default_config_path())
     main_address = f"{config.main_node.ip}:{config.main_node.port}"
     is_single_main_node = (
         len(config.nodes) == 1
@@ -324,6 +324,21 @@ def get_dag_run_detail(
     if result is None:
         raise ValueError(f"piflow run not found: {process_id}")
     return result
+
+
+def get_cross_domain_definition_snapshot(*, process_id: str) -> dict[str, Any] | None:
+    from runtime.cross_domain_run_store import get_cross_domain_run
+
+    run = get_cross_domain_run(process_id)
+    if not run or run.get("logical_definition_json") is None:
+        return None
+    return {
+        "process_id": process_id,
+        "dag_task_id": run["dag_task_id"],
+        "flow_uuid": run["dag_task_id"],
+        "is_cross_domain": True,
+        "definition_json": run["logical_definition_json"],
+    }
 
 
 def get_cross_domain_run_status(*, process_id: str) -> dict[str, Any] | None:

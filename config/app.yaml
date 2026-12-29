@@ -18,6 +18,8 @@ workspace:
     logs: logs
 
 piflow_engine:
+  # 跨域主执行引擎，需与平台共用运行历史数据库
+  local_grpc_target: "10.0.87.111:50062"
   sandbox_enabled: false
 
 minio:

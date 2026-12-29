@@ -73,6 +73,14 @@ def get_settings() -> Settings:
     return _settings
 
 
+def get_local_piflow_target() -> str:
+    """Cross-domain submissions must stay on the engine sharing the platform DB."""
+    target = get_settings().piflow_engine.local_grpc_target.strip()
+    if not target:
+        raise RuntimeError("Cross-domain submission requires piflow_engine.local_grpc_target in config/app.yaml")
+    return target
+
+
 def resolve_workspace_root(root: str | Path | None = None) -> Path:
     raw_root = Path(root if root is not None else get_settings().workspace.root)
     if raw_root.is_absolute():
