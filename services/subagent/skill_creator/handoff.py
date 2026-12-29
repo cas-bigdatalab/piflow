@@ -9,12 +9,17 @@ from agents.subagent.skill_creator.prompt import (
 )
 
 
-def build_skill_creator_handoff_message(skill_creator_text: str, thread_id: str | None = None) -> dict[str, str]:
+def build_skill_creator_handoff_message(
+    skill_creator_text: str,
+    thread_id: str | None = None,
+    user_id: str | None = None,
+) -> dict[str, str]:
     """Build a handoff message that instructs the main agent to use the official
     piflow-skill-generator unified entrypoint, then auto-replace any
     ``missing_operator_stop`` placeholders with the newly generated skill.
     """
     thread_clause = f" --thread-id {thread_id}" if thread_id else ""
+    user_clause = f" --user-id {user_id}" if user_id else ""
     return {
         "role": "system",
         "content": (
@@ -22,7 +27,7 @@ def build_skill_creator_handoff_message(skill_creator_text: str, thread_id: str 
             f"{skill_creator_text}\n\n"
             "spec 收集阶段已经完成。请务必使用 PiFlow 官方 skill 生成器统一入口完成创建，不要手写 SKILL.md / skill.json / scripts。正确步骤为：\n"
             f"1. 基于收集结果组装一份完整的 skill spec JSON（字段包括 name、name_zh、description、version、tag、input_params、output_params、script、dependencies 等，script 必须包含 path 和 content 或 source），写入 artifacts/<skill_name>_spec.json。\n"
-            f"2. 执行 Shell 命令：python skills/piflow-skill-generator/scripts/generate_piflow_skill.py --spec artifacts/<skill_name>_spec.json --output-root skills/generated --overwrite{thread_clause}\n"
+            f"2. 执行 Shell 命令：python skills/piflow-skill-generator/scripts/generate_piflow_skill.py --spec artifacts/<skill_name>_spec.json --output-root skills/generated --overwrite{thread_clause}{user_clause}\n"
             "3. 统一入口会自动完成：规范化 spec、校验 SKILL.md + skill.json + scripts、写入 skills/generated/<skill_name>/、更新 docs/skill分类.txt、同步 storage/skills 图标、写入 dag_skills 数据库、写入 generating_skills 临时库。\n"
             "4. 命令 exit_code=0 后，skill 创建才算完成。如果执行失败，读取 stderr 中的错误信息修正 spec 后重试。\n"
             "不要直接用 write_file 创建 skill 目录下的任何文件——那会绕过校验、分类注册、数据库入库等必要环节。\n\n"

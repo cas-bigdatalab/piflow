@@ -1292,14 +1292,14 @@ def register_skill_artifacts(spec: dict, skill_dir: Path) -> dict:
     }
 
 
-def register_generated_dag_skill(skill_dir: Path) -> dict:
+def register_generated_dag_skill(skill_dir: Path, publisher_id: str | None = None) -> dict:
     project_root = Path(__file__).resolve().parents[4]
     if str(project_root) not in sys.path:
         sys.path.insert(0, str(project_root))
 
     from runtime.skill_manage import update_generated_dag_skills_in_database
 
-    result = update_generated_dag_skills_in_database(skill_dir=skill_dir)
+    result = update_generated_dag_skills_in_database(skill_dir=skill_dir, publisher_id=publisher_id)
     skills = result.get("skills", []) if isinstance(result, dict) else []
     first_skill = skills[0] if skills else {}
     return {
@@ -1418,7 +1418,7 @@ def build_usage(spec: dict) -> dict:
     }
 
 
-def generate(spec: dict, output_root: Path, overwrite: bool, thread_id: str | None = None) -> dict:
+def generate(spec: dict, output_root: Path, overwrite: bool, thread_id: str | None = None, user_id: str | None = None) -> dict:
     spec = normalize_spec(spec)
 
     existing_publisher = None
@@ -1445,7 +1445,7 @@ def generate(spec: dict, output_root: Path, overwrite: bool, thread_id: str | No
         raise
 
     registration_result = register_skill_artifacts(spec, skill_dir)
-    dag_skill_result = register_generated_dag_skill(skill_dir)
+    dag_skill_result = register_generated_dag_skill(skill_dir, publisher_id=user_id)
     generating_skill = None
     if thread_id:
         try:
@@ -1477,6 +1477,7 @@ def main():
     parser.add_argument("--output-root", default=DEFAULT_OUTPUT_ROOT, help="Skill output root relative to workspace")
     parser.add_argument("--overwrite", action="store_true")
     parser.add_argument("--thread-id", help="Chat thread ID used to record the generated skill into generating_skills")
+    parser.add_argument("--user-id", help="Creator user id recorded as dag_skills.publisher_id")
     args = parser.parse_args()
 
     spec = read_spec_input(
@@ -1484,7 +1485,7 @@ def main():
         flow_path=resolve_source_path(args.flow) if args.flow else None,
         restored_spec_path=resolve_source_path(args.restored_spec_out) if args.restored_spec_out else None,
     )
-    result = generate(spec, resolve_output_root(args.output_root), args.overwrite, args.thread_id)
+    result = generate(spec, resolve_output_root(args.output_root), args.overwrite, args.thread_id, args.user_id)
     print(json.dumps(result, ensure_ascii=False, indent=2, default=str))
 
 

@@ -205,7 +205,7 @@ class GenerateSkillFilesTests(unittest.TestCase):
         import types
 
         fake_module = types.SimpleNamespace(
-            update_generated_dag_skills_in_database=lambda *, skill_dir: {
+            update_generated_dag_skills_in_database=lambda *, skill_dir, publisher_id=None: {
                 "count": 1,
                 "skills": [{"id": 1, "skill_id": "generated-skill-id"}],
             }

@@ -140,6 +140,7 @@ def init_dag_db():
             version VARCHAR(64),
             disciplinary_field VARCHAR(255),
             publisher VARCHAR(32) NOT NULL DEFAULT 'PRIVATE',
+            publisher_id VARCHAR(64),
             create_time TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
             update_time TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
             is_deleted INT NOT NULL DEFAULT 0
@@ -222,6 +223,15 @@ def migrate_dag_skills(cursor):
     cursor.execute("""
         ALTER TABLE dag_skills
         ADD COLUMN IF NOT EXISTS display_name_en VARCHAR(128);
+    """)
+
+    # 新增 publisher_id（私有算子的创建人 user_id）
+    cursor.execute("""
+        ALTER TABLE dag_skills
+        ADD COLUMN IF NOT EXISTS publisher_id VARCHAR(64);
+    """)
+    cursor.execute("""
+        CREATE INDEX IF NOT EXISTS idx_dag_skills_publisher_id ON dag_skills(publisher_id);
     """)
 
 def migrate_dag_task(cursor):
@@ -724,6 +734,7 @@ def list_dag_skills_by_type(
     version: str = None,
     disciplinary_field: str = None,
     publisher: str = None,
+    publisher_id: str = None,
     is_type_filter: bool = True,
     exclude_skill_types: Optional[List[str]] = None,
     exclude_skill_names: Optional[List[str]] = None,
@@ -754,6 +765,11 @@ def list_dag_skills_by_type(
                 if publisher:
                     conditions.append("publisher = %s")
                     params.append(publisher)
+
+                if publisher_id:
+                    # 私有算子按创建人隔离：历史 publisher_id 为空的记录保持对所有用户可见
+                    conditions.append("(publisher_id = %s OR publisher_id IS NULL)")
+                    params.append(publisher_id)
 
                 if exclude_skill_types:
                     placeholders = ", ".join(["%s"] * len(exclude_skill_types))
@@ -1192,12 +1208,21 @@ def get_dag_task_id_by_message_id(message_id: str) -> Optional[str]:
 def get_skill_type_counts(
     exclude_skill_types: Optional[List[str]] = None,
     exclude_skill_names: Optional[List[str]] = None,
+    publisher: str = None,
+    publisher_id: str = None,
 ) -> list:
     try:
         with closing(get_connection()) as conn:
             with conn.cursor(cursor_factory=RealDictCursor) as cursor:
                 conditions = ["is_deleted = 0"]
                 params = []
+                if publisher:
+                    conditions.append("publisher = %s")
+                    params.append(publisher)
+                if publisher_id:
+                    # 私有算子按创建人隔离：历史 publisher_id 为空的记录保持对所有用户可见
+                    conditions.append("(publisher_id = %s OR publisher_id IS NULL)")
+                    params.append(publisher_id)
                 if exclude_skill_types:
                     placeholders = ", ".join(["%s"] * len(exclude_skill_types))
                     conditions.append(f"COALESCE(skill_type, '') NOT IN ({placeholders})")

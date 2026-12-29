@@ -335,6 +335,8 @@ async def list_skills_api(
     include_placeholder: bool = False,
 ):
     try:
+        user_id = current_user["user_id"]
+
         result = get_dag_skills_by_condition(
             page=page,
             page_size=page_size,
@@ -343,6 +345,7 @@ async def list_skills_api(
             version=version,
             disciplinary_field=disciplinary_field,
             publisher=publisher,
+            publisher_id=user_id if str(publisher or "").upper() == "PRIVATE" else None,
             is_type_filter=is_type_filter,
             exclude_skill_types=None if (include_placeholder or keyword) else ["占位"],
             exclude_skill_names=None if (include_placeholder or keyword) else ["missing_operator_stop"],
@@ -386,9 +389,16 @@ async def get_json_by_message_id(
 
 
 @router.get("/dag/skill/getSkillTypeCounts", tags=["Skill Management"])
-async def get_skill_type_counts_api():
+async def get_skill_type_counts_api(
+    publisher: str = None,
+    current_user=Depends(get_current_user),
+):
     try:
-        data = get_skill_type_counts(exclude_skill_names=["missing_operator_stop"])
+        data = get_skill_type_counts(
+            exclude_skill_names=["missing_operator_stop"],
+            publisher=publisher,
+            publisher_id=current_user["user_id"] if str(publisher or "").upper() == "PRIVATE" else None,
+        )
         return {
             "code": 200,
             "data": data,
@@ -486,7 +496,7 @@ async def upload_skill_package_api(
 ):
     try:
         file_bytes = await file.read()
-        result = upload_skill_package(file_bytes, file.filename or "upload.zip")
+        result = upload_skill_package(file_bytes, file.filename or "upload.zip", current_user["user_id"])
         if not result.get("success"):
             return {
                 "message": result.get("message", "upload failed"),

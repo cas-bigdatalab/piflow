@@ -237,6 +237,7 @@ def insert_dag_skill(
     version: str = '1.0.0',
     disciplinary_field: str = "基础",
     publisher: str = "PRIVATE",
+    publisher_id: str = None,
 ):
     # skill_id = uuid.uuid4().hex
     if skill_name=='' or skill_name is None:
@@ -254,9 +255,9 @@ def insert_dag_skill(
                             skill_id, skill_name, name_zh, display_name_en, description, skill_path, file_path,
                             input_params, output_params, dynamic_ports, skill_type,
                             language, command, icon_path, version,
-                            disciplinary_field, publisher
+                            disciplinary_field, publisher, publisher_id
                         )
-                        VALUES (%s, %s, %s, %s, %s, %s, %s, %s::jsonb, %s::jsonb, %s::jsonb, %s, %s, %s, %s, %s, %s, %s)
+                        VALUES (%s, %s, %s, %s, %s, %s, %s, %s::jsonb, %s::jsonb, %s::jsonb, %s, %s, %s, %s, %s, %s, %s, %s)
 
 
                         ON CONFLICT (skill_name, version)
@@ -277,6 +278,7 @@ def insert_dag_skill(
                             icon_path = EXCLUDED.icon_path,
                             version = EXCLUDED.version,
                             disciplinary_field = EXCLUDED.disciplinary_field,
+                            publisher_id = COALESCE(EXCLUDED.publisher_id, dag_skills.publisher_id),
                             update_time = CURRENT_TIMESTAMP,
                             is_deleted = 0
                         RETURNING id, skill_id
@@ -287,7 +289,7 @@ def insert_dag_skill(
                             psycopg2.extras.Json(output_params or {}),
                             psycopg2.extras.Json(dynamic_ports or {}),
                             skill_type, language or "", command or "", icon_path, version,
-                            disciplinary_field, publisher,
+                            disciplinary_field, publisher, publisher_id or None,
                         ),
                     )
                     row = cursor.fetchone()
@@ -447,7 +449,7 @@ def _extract_command_from_skill_md(skill_dir: Path, skill_name: str, input_param
     return ""
 
 
-def _process_single_skill_dir(skill_dir: Path, path_prefix: str) -> dict | None:
+def _process_single_skill_dir(skill_dir: Path, path_prefix: str, publisher_id: str = None) -> dict | None:
     if not skill_dir.exists() or not skill_dir.is_dir():
         return None
     if skill_dir.name == "__init__":
@@ -496,16 +498,17 @@ def _process_single_skill_dir(skill_dir: Path, path_prefix: str) -> dict | None:
         version="1.0.0",
         disciplinary_field=disciplinary_field,
         publisher=publisher,
+        publisher_id=publisher_id,
     )
 
 
-def _process_skill_dirs(base_dir: Path, path_prefix: str) -> dict:
+def _process_skill_dirs(base_dir: Path, path_prefix: str, publisher_id: str = None) -> dict:
     if not base_dir.exists():
         return {"count": 0, "skills": []}
 
     skills = []
     for skill_dir in sorted(base_dir.iterdir()):
-        result = _process_single_skill_dir(skill_dir, path_prefix)
+        result = _process_single_skill_dir(skill_dir, path_prefix, publisher_id)
         if result:
             skills.append(result)
 
@@ -542,12 +545,14 @@ def update_generated_dag_skills_in_database(
     *,
     skill_name: str | None = None,
     skill_dir: str | Path | None = None,
+    publisher_id: str | None = None,
 ) -> dict:
     """
     更新 workspace/skills/generated 下的技能到数据库。
 
     - 不传参数：全量同步 generated 目录
     - 传 skill_name 或 skill_dir：仅定向同步一个用户生成 skill
+    - publisher_id：私有算子创建人 user_id，仅在定向同步时写入
     """
     target_dir = _resolve_generated_skill_dir(skill_name=skill_name, skill_dir=skill_dir)
     if target_dir is None:
@@ -561,7 +566,7 @@ def update_generated_dag_skills_in_database(
     if len(relative.parts) != 1:
         raise ValueError("generated skill dir must point to a single skill directory")
 
-    result = _process_single_skill_dir(target_dir, "skills/generated")
+    result = _process_single_skill_dir(target_dir, "skills/generated", publisher_id)
     if not result:
         return {"count": 0, "skills": []}
     return {"count": 1, "skills": [result]}
@@ -643,7 +648,7 @@ def get_generating_skill_by_thread_id(thread_id: str) -> Optional[Dict]:
         raise RuntimeError("get_generating_skill_by_thread_id failed") from e
 
 
-def init_skill_to_database(skill_dir: Path, version: str, path_prefix: str = "skills", publisher: str = "PRIVATE") -> dict | None:
+def init_skill_to_database(skill_dir: Path, version: str, path_prefix: str = "skills", publisher: str = "PRIVATE", publisher_id: str = None) -> dict | None:
     info = _parse_dag_skill_frontmatter(skill_dir)
     if info is None:
         return None
@@ -681,4 +686,5 @@ def init_skill_to_database(skill_dir: Path, version: str, path_prefix: str = "sk
         version=version,
         disciplinary_field=disciplinary_field,
         publisher=publisher,
+        publisher_id=publisher_id,
     )

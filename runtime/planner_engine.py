@@ -100,7 +100,7 @@ def _assert_planner_sources_allowed(
             raise ValueError(f"planner spec source is outside the upload directory: {raw}") from exc
 
 
-def _generate_planner_skill(spec: dict[str, Any], thread_id: str) -> dict[str, Any]:
+def _generate_planner_skill(spec: dict[str, Any], thread_id: str, user_id: str | None = None) -> dict[str, Any]:
     if not _PLANNER_SKILL_SCRIPT.is_file():
         raise FileNotFoundError(f"planner skill entrypoint not found: {_PLANNER_SKILL_SCRIPT}")
 
@@ -112,7 +112,7 @@ def _generate_planner_skill(spec: dict[str, Any], thread_id: str) -> dict[str, A
     module = importlib.util.module_from_spec(module_spec)
     module_spec.loader.exec_module(module)
     output_root = module.resolve_output_root(str(spec.get("output_root") or module.DEFAULT_OUTPUT_ROOT))
-    return module.generate(spec, output_root, bool(spec.get("overwrite", False)), thread_id)
+    return module.generate(spec, output_root, bool(spec.get("overwrite", False)), thread_id, user_id)
 
 
 def _marker_safe_length(text: str) -> int:
@@ -852,7 +852,7 @@ class PlannerEngine:
 
         result_holder: dict[str, Any] = {}
         try:
-            task = asyncio.create_task(asyncio.to_thread(_generate_planner_skill, spec, thread_id))
+            task = asyncio.create_task(asyncio.to_thread(_generate_planner_skill, spec, thread_id, user_id))
             async for event in _pump_task(task, request_id, "executing_skill", result_holder):
                 yield event
             result = result_holder["result"]
@@ -898,7 +898,7 @@ class PlannerEngine:
             retry_holder: dict[str, Any] = {}
             try:
                 retry_task = asyncio.create_task(
-                    asyncio.to_thread(_generate_planner_skill, repaired_spec, thread_id)
+                    asyncio.to_thread(_generate_planner_skill, repaired_spec, thread_id, user_id)
                 )
                 async for event in _pump_task(retry_task, request_id, "executing_skill", retry_holder):
                     yield event
@@ -926,7 +926,7 @@ class PlannerEngine:
                 _save_pending_spec(thread_id, retry_spec)
                 retry_holder = {}
                 retry_task = asyncio.create_task(
-                    asyncio.to_thread(_generate_planner_skill, retry_spec, thread_id)
+                    asyncio.to_thread(_generate_planner_skill, retry_spec, thread_id, user_id)
                 )
                 async for event in _pump_task(retry_task, request_id, "executing_skill", retry_holder):
                     yield event
