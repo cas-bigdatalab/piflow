@@ -1,0 +1,10 @@
+{
+  "a": 6.0,
+  "b": -0.55,
+  "ndvi_clip": [
+    0.0,
+    1.0
+  ],
+  "lai_min": 0.0,
+  "formula": "LAI = a * NDVI + b"
+}

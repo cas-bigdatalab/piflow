@@ -1,0 +1,49 @@
+{
+  "name": "LaiLocal",
+  "name_zh": "分区叶面积指数计算",
+  "version": "1.0.0",
+  "description": "读取单个分区的 NDVI 栅格，用内置系数逐像元计算 LAI，输出分区统计 JSON。",
+  "tag": "统计分析",
+  "input_params": [
+    {
+      "name": "ndvi",
+      "name_zh": "分区 NDVI 栅格",
+      "role": "input_data",
+      "type": "file",
+      "required": true,
+      "description": "单波段 float32 TIFF，保留测试集原始文件名"
+    },
+    {
+      "name": "output",
+      "name_zh": "分区统计",
+      "role": "output_data",
+      "type": "json_file",
+      "required": true,
+      "description": "分区叶面积指数计算结果 JSON",
+      "default": "scene2_lai_local.json"
+    }
+  ],
+  "output_params": [
+    {
+      "name": "output",
+      "name_zh": "分区统计",
+      "role": "output_data",
+      "type": "json_file",
+      "required": true,
+      "description": "分区叶面积指数计算结果 JSON",
+      "default": "scene2_lai_local.json"
+    }
+  ],
+  "display_name_en": "LaiLocal",
+  "language": "python",
+  "script_path": "scripts/lai_local.py",
+  "entrypoint": "python scripts/lai_local.py",
+  "command_template": [
+    "python",
+    "{script_path}",
+    "--ndvi",
+    "{ndvi}",
+    "--output",
+    "{output}"
+  ]
+}
