@@ -298,6 +298,7 @@ def get_dag_skills_by_condition(
     version: str = None,
     disciplinary_field: str = None,
     publisher: str = None,
+    publisher_id: str = None,
     is_type_filter = True,
     exclude_skill_types: list = None,
     exclude_skill_names: list = None,
@@ -310,6 +311,7 @@ def get_dag_skills_by_condition(
         version=version,
         disciplinary_field=disciplinary_field,
         publisher=publisher,
+        publisher_id=publisher_id,
         is_type_filter=is_type_filter,
         exclude_skill_types=exclude_skill_types,
         exclude_skill_names=exclude_skill_names,
@@ -545,7 +547,7 @@ def download_skill_package(skill_id: str) -> dict:
     return {"success": True, "zip_path": str(zip_path), "filename": zip_name}
 
 
-def upload_skill_package(file_bytes: bytes, filename: str) -> dict:
+def upload_skill_package(file_bytes: bytes, filename: str, user_id: str = None) -> dict:
     TEMP_COMMUNITY_SKILLS_DIR.mkdir(parents=True, exist_ok=True)
     zip_path = TEMP_COMMUNITY_SKILLS_DIR / filename
     zip_path.write_bytes(file_bytes)
@@ -623,7 +625,7 @@ def upload_skill_package(file_bytes: bytes, filename: str) -> dict:
             except PermissionError:
                 log.warning("failed to remove temp zip after retries: %s", zip_path)
 
-    result = init_skill_to_database(target_dir, version, path_prefix="skills/generated", publisher="PRIVATE")
+    result = init_skill_to_database(target_dir, version, path_prefix="skills/generated", publisher="PRIVATE", publisher_id=user_id)
     if not result:
         return {
             "success": False,

@@ -1154,7 +1154,7 @@ class AgentEngine:
                 messages=input_message["messages"],
             )
             handoff_messages = _copy_messages(input_message["messages"])
-            handoff_messages.insert(0, build_skill_creator_handoff_message(skill_creator_text, thread_id))
+            handoff_messages.insert(0, build_skill_creator_handoff_message(skill_creator_text, thread_id, user_id))
             handoff_input = {"messages": handoff_messages}
             events = []
             event_count = 0
@@ -1661,7 +1661,7 @@ class AgentEngine:
 
             skill_creator_text, skill_creator_token_usage = await skill_creator_task
             handoff_messages = _copy_messages(input_message["messages"])
-            handoff_messages.insert(0, build_skill_creator_handoff_message(skill_creator_text, thread_id))
+            handoff_messages.insert(0, build_skill_creator_handoff_message(skill_creator_text, thread_id, user_id))
             handoff_input = {"messages": handoff_messages}
             latest_answer = ""
             latest_reasoning = ""
