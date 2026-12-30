@@ -4,6 +4,7 @@ from fastapi import APIRouter, Body, Depends, HTTPException, logger
 from fastapi.responses import FileResponse, PlainTextResponse, StreamingResponse
 from starlette.background import BackgroundTask
 
+from infra.config_loader import get_cross_domain_nodes
 from security.auth_dependency import get_current_user
 from services.dag_runtime_service import (
     get_dag_task_identity_by_process_id,
@@ -28,6 +29,11 @@ from services.piflow_batch_service import get_batch_dag_status, submit_batch_dag
 from schemas.dag.batch_runtime_schema import BatchDagSubmitRequest
 
 router = APIRouter(tags=["DAG Runtime"])
+
+
+@router.get("/dag/runtime/cross-domain/nodes")
+def list_cross_domain_nodes(current_user=Depends(get_current_user)):
+    return {"code": 200, "message": "success", "result": get_cross_domain_nodes()}
 
 
 @router.get("/dag/runtime/cross-domain/execution/definition")

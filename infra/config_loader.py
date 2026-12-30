@@ -5,6 +5,7 @@ import yaml
 from infra.settings import (
     CommunityServerConfig,
     CorpusRouteConfig,
+    CrossDomainNode,
     DatabaseConfig,
     PolicyConfig,
     RustFSAdminConfig,
@@ -71,6 +72,11 @@ def get_settings() -> Settings:
         _settings = load_settings()
 
     return _settings
+
+
+def get_cross_domain_nodes() -> list[CrossDomainNode]:
+    config = load_yaml(CONFIG_DIR / "cross_domain_nodes.yaml")
+    return [CrossDomainNode(**node) for node in config.get("nodes", [])]
 
 
 def get_local_piflow_target() -> str:

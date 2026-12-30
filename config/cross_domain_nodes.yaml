@@ -1,0 +1,10 @@
+nodes:
+  - node_name: 兰州数据中心
+    remote_grpc_target: "10.0.87.111:50062"
+    description: 负责兰州分区计算和跨域结果汇总。
+  - node_name: 塔什干数据中心
+    remote_grpc_target: "10.0.87.112:50061"
+    description: 负责塔什干分区计算并回传结果。
+  - node_name: 加德满都数据中心
+    remote_grpc_target: "10.0.87.113:50061"
+    description: 负责加德满都分区计算并回传结果。

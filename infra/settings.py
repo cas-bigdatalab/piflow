@@ -26,6 +26,12 @@ class WorkspaceConfig(BaseModel):
     dirs: WorkspaceDirs = Field(default_factory=WorkspaceDirs)
 
 
+class CrossDomainNode(BaseModel):
+    node_name: str = Field(min_length=1)
+    remote_grpc_target: str = Field(min_length=1)
+    description: str
+
+
 class PiFlowEngineConfig(BaseModel):
     sandbox_enabled: bool = False
     local_grpc_target: str = ""
