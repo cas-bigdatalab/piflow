@@ -217,6 +217,34 @@ class RemoteExecutionFacade:
             os_version=platform.release(),
         )
 
+    def list_directory(self, path: str) -> list[dict]:
+        """Expose only the existing shared input tree, never run logs or skills."""
+        if not self._workspace_root:
+            raise PermissionError("workspace not configured")
+        if "\\" in path or "\x00" in path or ".." in path.split("/") or path.startswith("//"):
+            raise ValueError("invalid path")
+        if any(part.startswith(".") for part in Path(path).parts):
+            raise ValueError("hidden directory")
+        root = Path(self._workspace_root).resolve()
+        directory = root / "cross_domain_test" / path.lstrip("/")
+        if directory.resolve() != directory:
+            raise PermissionError("symbolic links are not allowed")
+
+        items = []
+        for entry in directory.iterdir():
+            if entry.is_symlink() or entry.name.startswith(".") or "\\" in entry.name:
+                continue
+            is_dir = entry.is_dir()
+            if not is_dir and not entry.is_file():
+                continue
+            items.append({
+                "name": entry.name,
+                "is_directory": is_dir,
+                "size": 0 if is_dir else entry.stat().st_size,
+                "file_path": "" if is_dir else f"workspace/{entry.relative_to(root).as_posix()}",
+            })
+        return sorted(items, key=lambda item: (not item["is_directory"], item["name"]))
+
     def list_run_outputs(self, run_id: str) -> list[dict]:
         return self._result_resolver.list_run_outputs(self._workspace_root, run_id)
 

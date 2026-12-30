@@ -84,6 +84,11 @@ class RemoteExecutionServiceStub:
                 request_serializer=remote__execution__pb2.DownloadResultRequest.SerializeToString,
                 response_deserializer=remote__execution__pb2.DownloadResultChunk.FromString,
                 _registered_method=True)
+        self.ListDirectory = channel.unary_unary(
+                '/piflow.remote.RemoteExecutionService/ListDirectory',
+                request_serializer=remote__execution__pb2.ListDirectoryRequest.SerializeToString,
+                response_deserializer=remote__execution__pb2.ListDirectoryResponse.FromString,
+                _registered_method=True)
         self.DownloadFile = channel.unary_stream(
                 '/piflow.remote.RemoteExecutionService/DownloadFile',
                 request_serializer=remote__execution__pb2.DownloadFileRequest.SerializeToString,
@@ -154,6 +159,12 @@ class RemoteExecutionServiceServicer:
         context.set_details('Method not implemented!')
         raise NotImplementedError('Method not implemented!')
 
+    def ListDirectory(self, request, context):
+        """Missing associated documentation comment in .proto file."""
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
     def DownloadFile(self, request, context):
         """Missing associated documentation comment in .proto file."""
         context.set_code(grpc.StatusCode.UNIMPLEMENTED)
@@ -212,6 +223,11 @@ def add_RemoteExecutionServiceServicer_to_server(servicer, server):
                     servicer.DownloadResult,
                     request_deserializer=remote__execution__pb2.DownloadResultRequest.FromString,
                     response_serializer=remote__execution__pb2.DownloadResultChunk.SerializeToString,
+            ),
+            'ListDirectory': grpc.unary_unary_rpc_method_handler(
+                    servicer.ListDirectory,
+                    request_deserializer=remote__execution__pb2.ListDirectoryRequest.FromString,
+                    response_serializer=remote__execution__pb2.ListDirectoryResponse.SerializeToString,
             ),
             'DownloadFile': grpc.unary_stream_rpc_method_handler(
                     servicer.DownloadFile,
@@ -489,6 +505,33 @@ class RemoteExecutionService:
             '/piflow.remote.RemoteExecutionService/DownloadResult',
             remote__execution__pb2.DownloadResultRequest.SerializeToString,
             remote__execution__pb2.DownloadResultChunk.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def ListDirectory(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/piflow.remote.RemoteExecutionService/ListDirectory',
+            remote__execution__pb2.ListDirectoryRequest.SerializeToString,
+            remote__execution__pb2.ListDirectoryResponse.FromString,
             options,
             channel_credentials,
             insecure,

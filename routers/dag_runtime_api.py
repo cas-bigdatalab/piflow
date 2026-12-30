@@ -36,6 +36,47 @@ def list_cross_domain_nodes(current_user=Depends(get_current_user)):
     return {"code": 200, "message": "success", "result": get_cross_domain_nodes()}
 
 
+@router.get("/dag/runtime/cross-domain/files/list")
+def list_cross_domain_files(node_name: str, path: str = "/", current_user=Depends(get_current_user)):
+    from contextlib import closing
+    from pathlib import PurePosixPath
+
+    import grpc
+    from piflow_engine.cn.piflow.remote.client import RemoteExecutionClient
+
+    node = next((n for n in get_cross_domain_nodes() if n.node_name == node_name), None)
+    if node is None:
+        raise HTTPException(404, "cross-domain node not found")
+    try:
+        with closing(RemoteExecutionClient(node.remote_grpc_target)) as client:
+            listing = client.list_directory(path)
+    except grpc.RpcError as exc:
+        code, detail = {
+            grpc.StatusCode.INVALID_ARGUMENT: (400, "invalid directory"),
+            grpc.StatusCode.PERMISSION_DENIED: (403, "directory access denied"),
+            grpc.StatusCode.NOT_FOUND: (404, "directory not found"),
+            grpc.StatusCode.UNAVAILABLE: (503, "execution node unavailable"),
+            grpc.StatusCode.DEADLINE_EXCEEDED: (504, "directory query timed out"),
+        }.get(exc.code(), (502, "remote directory query failed"))
+        raise HTTPException(code, detail) from exc
+
+    current = PurePosixPath("/") / path
+    items = [
+        {
+            "name": item.name,
+            "type": "directory" if item.is_directory else "file",
+            "path": str(current / item.name),
+            "size": None if item.is_directory else item.size,
+            "file_path": None if item.is_directory else item.file_path,
+        }
+        for item in listing.items
+    ]
+    return {"code": 200, "message": "success", "result": {
+        "node_name": node.node_name, "remote_grpc_target": node.remote_grpc_target,
+        "path": str(current), "items": items,
+    }}
+
+
 @router.get("/dag/runtime/cross-domain/execution/definition")
 def get_cross_domain_execution_definition_api(
     process_id: str,

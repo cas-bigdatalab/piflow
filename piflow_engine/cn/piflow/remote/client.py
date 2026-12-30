@@ -194,6 +194,12 @@ class RemoteExecutionClient:
                     fp.write(chunk.content)
         return str(target)
 
+    def list_directory(self, path: str):
+        return self._stub.ListDirectory(
+            remote_execution_pb2.ListDirectoryRequest(path=path),
+            timeout=self._rpc_timeout_seconds,
+        )
+
     def download_file(
         self,
         *,

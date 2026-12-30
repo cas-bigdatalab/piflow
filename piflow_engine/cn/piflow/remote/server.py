@@ -223,6 +223,20 @@ class RemoteExecutionService(remote_execution_pb2_grpc.RemoteExecutionServiceSer
                 yield remote_execution_pb2.DownloadResultChunk(content=chunk)
             logger.info("DownloadResult completed: run_id=%s chunks=%s", request.run_id, chunk_count)
 
+    def ListDirectory(self, request, context):
+        try:
+            return remote_execution_pb2.ListDirectoryResponse(
+                items=self._facade.list_directory(request.path)
+            )
+        except ValueError:
+            context.abort(grpc.StatusCode.INVALID_ARGUMENT, "invalid directory")
+        except (FileNotFoundError, NotADirectoryError):
+            context.abort(grpc.StatusCode.NOT_FOUND, "directory not found")
+        except PermissionError:
+            context.abort(grpc.StatusCode.PERMISSION_DENIED, "directory access denied")
+        except OSError:
+            context.abort(grpc.StatusCode.INTERNAL, "directory listing failed")
+
     def DownloadFile(
         self,
         request,

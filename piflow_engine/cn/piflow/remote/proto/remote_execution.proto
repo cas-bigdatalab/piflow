@@ -13,6 +13,7 @@ service RemoteExecutionService {
   rpc ListRunOutputs(ListRunOutputsRequest) returns (ListRunOutputsResponse);
   rpc DownloadRunOutput(DownloadRunOutputRequest) returns (stream DownloadResultChunk);
   rpc DownloadResult(DownloadResultRequest) returns (stream DownloadResultChunk);
+  rpc ListDirectory(ListDirectoryRequest) returns (ListDirectoryResponse);
   rpc DownloadFile(DownloadFileRequest) returns (stream DownloadFileChunk);
 }
 
@@ -145,4 +146,19 @@ message ListRunOutputsResponse {
 message DownloadRunOutputRequest {
   string run_id = 1;
   string job_id = 2;
+}
+
+message ListDirectoryRequest {
+  string path = 1;
+}
+
+message DirectoryEntry {
+  string name = 1;
+  bool is_directory = 2;
+  int64 size = 3;
+  string file_path = 4;
+}
+
+message ListDirectoryResponse {
+  repeated DirectoryEntry items = 1;
 }
