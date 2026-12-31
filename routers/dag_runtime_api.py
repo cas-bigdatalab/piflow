@@ -7,6 +7,7 @@ from starlette.background import BackgroundTask
 from infra.config_loader import get_cross_domain_nodes
 from security.auth_dependency import get_current_user
 from services.dag_runtime_service import (
+    get_dag_execution_type,
     get_dag_task_identity_by_process_id,
     get_dag_run_detail,
     get_cross_domain_run_status,
@@ -175,6 +176,17 @@ async def run_dag_runtime_api(
         raise
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
+
+
+@router.get("/dag/runtime/execution/type")
+def get_dag_execution_type_api(process_id: str, current_user=Depends(get_current_user)):
+    try:
+        result = get_dag_execution_type(process_id=process_id, user_id=current_user["user_id"])
+    except PermissionError as exc:
+        raise HTTPException(403, "no permission to access this dag run") from exc
+    if result is None:
+        raise HTTPException(404, "piflow run not found")
+    return {"code": 200, "message": "success", "result": result}
 
 
 @router.get("/dag/runtime/execution/detail")

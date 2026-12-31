@@ -93,6 +93,26 @@ def _build_flow_run_filters(
     return where_clause, params
 
 
+def get_piflow_execution_type(process_id: str) -> dict[str, Any] | None:
+    """Use the same primary-run registration as the process history list."""
+    with closing(get_connection()) as conn:
+        with conn.cursor(cursor_factory=RealDictCursor) as cursor:
+            cursor.execute(
+                """
+                SELECT fr.process_id, fr.flow_uuid AS dag_task_id,
+                       EXISTS (
+                           SELECT 1 FROM piflow_cross_domain_run cr
+                           WHERE cr.remote_run_id = fr.process_id
+                       ) AS is_cross_domain
+                FROM piflow_flow_run fr
+                WHERE fr.process_id = %s
+                """,
+                (process_id,),
+            )
+            row = cursor.fetchone()
+    return dict(row) if row else None
+
+
 def get_piflow_run_detail(process_id: str) -> dict[str, Any] | None:
     with closing(get_connection()) as conn:
         with conn.cursor(cursor_factory=RealDictCursor) as cursor:

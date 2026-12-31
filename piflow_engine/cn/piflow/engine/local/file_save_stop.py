@@ -128,16 +128,39 @@ class FileSaveStop(ConfigurableStop):
 
     def _resolve_destination(self) -> Path:
         raw_path = self.absolute_path
+        if not self._user_id:
+            return self._resolve_workspace_output(raw_path)
         if self._workspace_root is not None:
             if raw_path == "workspace" or raw_path.startswith("workspace/") or raw_path.startswith("/workspace/"):
                 relative_path = raw_path.removeprefix("workspace").removeprefix("/workspace").lstrip("/")
                 return (self._workspace_root / relative_path).resolve()
-            if self._user_id:
-                return self._resolve_user_workspace_path(raw_path)
-            if raw_path.startswith("/users/"):
-                relative_path = raw_path.removeprefix("/").lstrip("/")
-                return (self._workspace_root / relative_path).resolve()
+            return self._resolve_user_workspace_path(raw_path)
         return Path(raw_path).expanduser().resolve()
+
+    def _resolve_workspace_output(self, raw_path: str) -> Path:
+        root = self._workspace_root
+        if root is None:
+            raise RuntimeError("workspace root is required for file outputs without a user")
+        path = Path(raw_path)
+        if ".." in path.parts:
+            raise ValueError("file save path cannot contain '..'")
+
+        # Preserve absolute paths already inside the workspace and UI path prefixes.
+        if path.is_relative_to(root):
+            destination = path
+        elif raw_path.startswith(("/outputs/", "/users/")):
+            destination = root / raw_path.lstrip("/")
+        elif path.is_relative_to("/workspace"):
+            destination = root / path.relative_to("/workspace")
+        elif path.is_relative_to("workspace"):
+            destination = root / path.relative_to("workspace")
+        else:
+            destination = root / path
+
+        destination = destination.resolve()
+        if not destination.is_relative_to(root) or destination.is_dir():
+            raise ValueError("file save path must name a file inside the workspace")
+        return destination
 
     def _resolve_user_workspace_path(self, raw_path: str) -> Path:
         if self._workspace_root is None:

@@ -18,6 +18,7 @@ from runtime.piflow_run_query import (
     get_piflow_stop_output_path_by_job_id,
     get_piflow_run_output_files,
     get_piflow_flow_log_path,
+    get_piflow_execution_type,
     get_piflow_run_detail,
     get_piflow_run_definition_snapshot,
     get_piflow_run_progress,
@@ -58,6 +59,15 @@ def is_dag_task_owned_by_user(
         return False
 
     return dag_task.create_user_id == user_id
+
+
+def get_dag_execution_type(*, process_id: str, user_id: str) -> dict[str, Any] | None:
+    run = get_piflow_execution_type(process_id)
+    if run is None:
+        return None
+    if not is_dag_task_owned_by_user(dag_task_id=run["dag_task_id"], user_id=user_id):
+        raise PermissionError("no permission to access this dag run")
+    return {"process_id": run["process_id"], "is_cross_domain": run["is_cross_domain"]}
 
 
 def get_stop_log_paths_by_job_id(

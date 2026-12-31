@@ -95,7 +95,7 @@ def _workspace_skill_json(skill_name: str) -> Path:
 
 
 def _output_root() -> Path:
-    return (Path(__file__).resolve().parent / "output").resolve()
+    return _workspace_root() / "output"
 
 
 def _skip_if_command_dependencies_missing(python_executable: Path) -> None:

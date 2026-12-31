@@ -6,16 +6,17 @@ from pathlib import Path
 
 import pytest
 
-from cn.piflow.core.artifact import FileArtifact
-from cn.piflow.core.flow import FlowImpl
-from cn.piflow.core.path import Path as FlowPath
-from cn.piflow.core.runner import Runner
-from cn.piflow.core.runtime_context import JobContext, ProcessContext
-from cn.piflow.core.stop import ConfigurableStop
-from cn.piflow.core.stream import JobInputStream, JobOutputStream
-from cn.piflow.engine.local.file_save_stop import FileSaveStop
-from cn.piflow.runtime import RunStatus, RunTrackingListener
-from cn.piflow.runtime.run_store import RunStore
+from piflow_engine.cn.piflow.core.artifact import FileArtifact
+from piflow_engine.cn.piflow.core.flow import FlowImpl
+from piflow_engine.cn.piflow.core.path import Path as FlowPath
+from piflow_engine.cn.piflow.core.runner import Runner
+from piflow_engine.cn.piflow.core.runtime_context import JobContext, ProcessContext
+from piflow_engine.cn.piflow.core.stop import ConfigurableStop
+from piflow_engine.cn.piflow.core.stream import JobInputStream, JobOutputStream
+from piflow_engine.cn.piflow.engine.local.constants import RUNNER_CONTEXT_WORKSPACE_ROOT
+from piflow_engine.cn.piflow.engine.local.file_save_stop import FileSaveStop
+from piflow_engine.cn.piflow.runtime import RunStatus, RunTrackingListener
+from piflow_engine.cn.piflow.runtime.run_store import RunStore
 
 
 class _BlockingSourceStop(ConfigurableStop):
@@ -185,7 +186,7 @@ def test_file_save_stop_records_final_output_path(tmp_path: Path) -> None:
     target_path = tmp_path / "nested" / "output.txt"
 
     store = _MemoryRunStore()
-    runner = Runner.create()
+    runner = Runner.create().bind(RUNNER_CONTEXT_WORKSPACE_ROOT, str(tmp_path))
     runner.add_listener(RunTrackingListener(run_store=store))
 
     flow = FlowImpl(name="demo", uuid="flow-1")
@@ -201,7 +202,7 @@ def test_file_save_stop_records_final_output_path(tmp_path: Path) -> None:
         "save",
         save_stop,
     )
-    flow.add_path(FlowPath.from_("source").to("save"))
+    flow.add_path(FlowPath.from_("source").via("output", "input").to("save"))
 
     process = runner.start(flow)
     process.await_termination(timeout=2)
