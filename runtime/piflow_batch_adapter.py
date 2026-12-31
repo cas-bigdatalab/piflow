@@ -249,13 +249,10 @@ def submit_batch_frontend_dag(
 
     item_specs = []
     for index, (input_virtual_path, file_path) in enumerate(input_files, start=1):
-        if len(sink_stops) == 1:
-            filesystem_output_paths = [output_base / f"{index:04d}_{file_path.name}"]
-        else:
-            item_output_dir = output_base / f"{index:04d}_{file_path.name}"
-            filesystem_output_paths = [
-                item_output_dir / sink_name for sink_name in sink_output_names
-            ]
+        item_output_dir = output_base / f"{index:04d}_{file_path.stem}"
+        filesystem_output_paths = [
+            item_output_dir / sink_name for sink_name in sink_output_names
+        ]
         output_virtual_paths = [
             workspace.to_user_virtual_path(
                 user_id,
