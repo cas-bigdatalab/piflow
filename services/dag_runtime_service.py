@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import logging
 import re
 import uuid
 import zipfile
@@ -351,6 +352,20 @@ def get_cross_domain_definition_snapshot(*, process_id: str) -> dict[str, Any] |
     }
 
 
+def _execution_server_names() -> dict[str, str]:
+    from infra.config_loader import get_cross_domain_nodes
+
+    try:
+        return {
+            node.remote_grpc_target.strip(): node.node_name.strip()
+            for node in get_cross_domain_nodes()
+            if node.remote_grpc_target.strip()
+        }
+    except Exception:
+        logging.getLogger(__name__).warning("Failed to load cross-domain node names", exc_info=True)
+        return {}
+
+
 def get_cross_domain_run_status(*, process_id: str) -> dict[str, Any] | None:
     """Read logical stop statuses through the registered primary execution node."""
     from runtime.cross_domain_run_store import get_cross_domain_run
@@ -372,6 +387,7 @@ def get_cross_domain_run_status(*, process_id: str) -> dict[str, Any] | None:
     node_by_id = {
         str(node["node_id"]): node for node in nodes if node.get("node_id")
     }
+    server_names = _execution_server_names()
     stop_by_id = {str(stop.stop_uuid): stop for stop in response.stops if stop.stop_uuid}
     stops = []
     for stop_uuid, node in node_by_id.items():
@@ -388,6 +404,7 @@ def get_cross_domain_run_status(*, process_id: str) -> dict[str, Any] | None:
             "started_at": str(stop.started_at) or None,
             "finished_at": str(stop.finished_at) or None,
             "execution_server": str(stop.execution_server),
+            "execution_server_name": server_names.get(str(stop.execution_server).strip(), ""),
         })
 
     task = definition.get("task") or {}
